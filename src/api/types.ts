@@ -51,11 +51,23 @@ export interface AgentProfile {
 }
 
 /** 成员——人类与 Agent 共用同一张表，这正是"Agent 一等成员"的落点。 */
+/**
+ * 工作区内的角色。权限矩阵见服务端 `permissions.rs`：
+ * owner 全能；admin 能管成员/频道/webhook/审计/Agent；member 能发消息建频道；
+ * guest 只能在自己被邀请的频道里读和发言。
+ */
+export type Role = 'owner' | 'admin' | 'member' | 'guest'
+
 export interface Member {
   id: string
+  /** 所属工作区。跨工作区同一个人是两条记录（独立身份）。 */
+  workspace_id: string
   username: string
   display_name: string
   kind: MemberKind
+  role: Role
+  /** 被停用的账号不能登录、不能发言。 */
+  disabled: boolean
   presence: Presence
   avatar?: string | null
   title?: string | null
@@ -75,9 +87,15 @@ export type ChannelKind = 'public' | 'private' | 'dm'
 
 export interface Channel {
   id: string
+  workspace_id: string
   name: string
   topic: string
   kind: ChannelKind
+  /**
+   * 加密频道（M4）：服务端只存密文块与密钥信封，**Agent 不能加入**。
+   * 客户端要用频道密钥解密 `encrypted` 块后才能显示正文。
+   */
+  encrypted: boolean
   member_ids: string[]
   pinned: boolean
   archived: boolean
@@ -88,7 +106,7 @@ export interface Channel {
   last_seq: number
 }
 
-export type MessageState = 'streaming' | 'final' | 'cancelled' | 'failed'
+export type MessageState = 'streaming' | 'final' | 'cancelled' | 'failed' | 'deleted'
 
 export type ToolStatus = 'running' | 'succeeded' | 'failed'
 
@@ -130,7 +148,27 @@ export interface AttachmentBlock {
  * 消息内容是 Block 列表而不是一段字符串：Agent 的产出天然异构
  * （正文 / 思考 / 工具调用），塞进字符串就只能靠魔法分隔符再解析回来。
  */
-export type Block = TextBlock | ReasoningBlock | ToolBlock | NoticeBlock | AttachmentBlock
+/**
+ * 密文块（M4）。内容是客户端用频道密钥 AES-GCM 加密后的字节，
+ * 服务端只搬运不解读。
+ */
+export interface EncryptedBlock {
+  type: 'encrypted'
+  /** base64(AES-GCM 密文) */
+  ciphertext: string
+  /** base64(12 字节 IV) */
+  nonce: string
+  /** 频道密钥版本（轮换时递增） */
+  key_version: number
+}
+
+export type Block =
+  | TextBlock
+  | ReasoningBlock
+  | ToolBlock
+  | NoticeBlock
+  | AttachmentBlock
+  | EncryptedBlock
 
 export interface AgentRunMeta {
   agent_id: string
@@ -157,6 +195,12 @@ export interface Message {
   updated_at: number
   reply_to?: string | null
   meta?: MessageMeta
+  /** M2：Agent 触发链深度（0 = 人类发言）。服务端限制 ≤ 3。 */
+  depth: number
+  /** 最后一次编辑时间；`null`/undefined = 从未编辑。 */
+  edited_at?: number | null
+  /** 撤回时间（软删：正文被清空、state 变 deleted）。 */
+  deleted_at?: number | null
 }
 
 export interface ServerInfo {
@@ -170,6 +214,8 @@ export interface ServerInfo {
 export interface LoginRequest {
   username: string
   password: string
+  /** 指定进入哪个工作区；缺省 = 该账号的第一个工作区。 */
+  workspace_id?: string
 }
 
 export interface LoginResponse {
@@ -183,6 +229,15 @@ export interface LoginResponse {
    */
   expires_at: number
   me: Member
+  /** 该用户名可进入的全部身份（含当前这个）。 */
+  workspaces?: WorkspaceMembership[]
+}
+
+/** 登录响应里返回的一个身份（同一用户名可属于多个工作区）。 */
+export interface WorkspaceMembership {
+  workspace: Workspace
+  member_id: string
+  role: Role
 }
 
 export interface BootstrapResponse {
@@ -215,6 +270,149 @@ export interface MessagesResponse {
 }
 
 /** HTTP / WS 错误统一形状；UI 要求原样展示 `message`。 */
+// ─────────────────────────── M1-M4 新增 DTO ───────────────────────────
+
+/** 未读汇总（服务端在连接/发消息后主动推）。 */
+export interface UnreadCount {
+  channel_id: string
+  count: number
+  /** 第一条未读的 seq（0 = 无未读）；点红点跳转时用。 */
+  first_seq: number
+}
+
+/** 单频道未读详情。 */
+export interface ChannelUnread {
+  channel_id: string
+  count: number
+  first_seq: number
+  read_seq: number
+}
+
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'expired'
+
+/** 一次工具审批请求（M2）。 */
+export interface ApprovalView {
+  id: string
+  channel_id: string
+  message_id?: string | null
+  agent_id: string
+  tool_name: string
+  tool_input: string
+  /** Agent 侧的工具调用 id：与消息里 ToolBlock.call_id 对应。 */
+  call_id: string
+  reason?: string | null
+  status: ApprovalStatus
+  requested_at: number
+  decided_at?: number | null
+  decided_by?: string | null
+  note?: string | null
+}
+
+/** 审计日志条目（M3）。 */
+export interface AuditEntry {
+  id: number
+  actor_id?: string | null
+  actor_name?: string | null
+  action: string
+  target_type?: string | null
+  target_id?: string | null
+  /** 服务端存的是 JSON 文本解析后的任意结构。 */
+  detail?: unknown
+  created_at: number
+}
+
+/** Webhook 订阅（M3）。`secret` 只在创建时返回明文。 */
+export interface WebhookView {
+  id: string
+  url: string
+  events: string[]
+  enabled: boolean
+  created_at: number
+  secret: string
+}
+
+/** 附件元信息（M1）。 */
+export interface AttachmentView {
+  id: string
+  filename: string
+  mime: string
+  size: number
+  sha256: string
+  created_at: number
+  message_id?: string
+}
+
+export interface UploadResponse {
+  attachment: AttachmentView
+  /** 可直接放进 `Block.attachment.url` */
+  url: string
+}
+
+export interface StorageUsage {
+  used_bytes: number
+  quota_bytes: number
+  max_upload_bytes: number
+}
+
+/** Web Push 状态（M4）。 */
+export interface VapidView {
+  enabled: boolean
+  /** base64url 未压缩 P-256 公钥，用于 `pushManager.subscribe({ applicationServerKey })` */
+  public_key: string
+  subject: string
+  subscriptions: number
+}
+
+/** E2EE 成员的公开身份（M4）。 */
+export interface E2eeIdentity {
+  member_id: string
+  /** base64url 的 ECDH P-256 公钥（65 字节未压缩） */
+  public_key: string
+  updated_at: number
+}
+
+/** 频道密钥信封。 */
+export interface KeyEnvelope {
+  member_id: string
+  wrapped_key: string
+  created_at: number
+}
+
+export interface ChannelKeysResponse {
+  channel_id: string
+  keys: KeyEnvelope[]
+  /** 还没有信封的成员（需要一名在线成员补发密钥）。 */
+  missing_members: string[]
+}
+
+export type CallKind = 'audio' | 'video'
+export type CallStateKind = 'ringing' | 'active' | 'ended'
+
+/** 通话（M4）。媒体是 P2P，服务端只转发信令。 */
+export interface CallView {
+  id: string
+  channel_id: string
+  initiator_id: string
+  kind: CallKind
+  state: CallStateKind
+  started_at: number
+  ended_at?: number | null
+  participants: string[]
+}
+
+/** 搜索结果项（M1）。 */
+export interface SearchHit {
+  message: Message
+  channel: Channel
+}
+
+/** Agent 状态（含在线与活跃任务数）。 */
+export interface AgentStatusSummary {
+  member: Member
+  online: boolean
+  active_tasks: number
+}
+
 export interface ApiError {
   code: string
   message: string
@@ -249,8 +447,14 @@ export type ClientFrame =
     }
   | { type: 'edit'; message_id: string; blocks: Block[] }
   | { type: 'cancel'; message_id: string }
+  | { type: 'recall'; message_id: string }
+  | { type: 'load_more'; channel_id: string; before_seq: number; limit?: number }
   | { type: 'typing'; channel_id: string }
   | { type: 'read'; channel_id: string; seq: number }
+  | { type: 'call_start'; channel_id: string; kind: CallKind }
+  | { type: 'call_accept'; call_id: string }
+  | { type: 'call_signal'; call_id: string; payload: unknown }
+  | { type: 'call_end'; call_id: string }
   | { type: 'ping' }
 
 // ─────────────────────────── 人类客户端 WS：下行帧 ───────────────────────────
@@ -274,6 +478,13 @@ export type ServerFrame =
   | { type: 'channel_changed'; channel: Channel }
   | { type: 'typing'; channel_id: string; member_id: string }
   | { type: 'ack'; client_msg_id: string; message_id: string }
+  | { type: 'member_changed'; member: Member }
+  | { type: 'member_removed'; member_id: string }
+  | { type: 'approval_requested'; approval: ApprovalView }
+  | { type: 'approval_decided'; approval: ApprovalView }
+  | { type: 'unread_summary'; counts: UnreadCount[] }
+  | { type: 'call_state'; call: CallView }
+  | { type: 'call_signal'; call_id: string; from: string; payload: unknown }
   | { type: 'error'; code: string; message: string }
   | { type: 'pong' }
 
@@ -351,9 +562,17 @@ function isPresence(value: unknown): value is Presence {
   return value === 'online' || value === 'away' || value === 'busy' || value === 'offline'
 }
 
+function isRole(value: unknown): value is Role {
+  return value === 'owner' || value === 'admin' || value === 'member' || value === 'guest'
+}
+
 function isMessageState(value: unknown): value is MessageState {
   return (
-    value === 'streaming' || value === 'final' || value === 'cancelled' || value === 'failed'
+    value === 'streaming' ||
+    value === 'final' ||
+    value === 'cancelled' ||
+    value === 'failed' ||
+    value === 'deleted'
   )
 }
 
@@ -406,6 +625,11 @@ export function isMember(value: unknown): value is Member {
     (value.kind === 'human' || value.kind === 'agent') &&
     isPresence(value.presence) &&
     isNumber(value.created_at) &&
+    // role / workspace_id / disabled 是 M3 新增；守卫保持宽松以兼容
+    // "服务端还没升级"的场景，缺省由 store 兜底成 member / 空串 / false。
+    (value.role === undefined || isRole(value.role)) &&
+    (value.workspace_id === undefined || isString(value.workspace_id)) &&
+    (value.disabled === undefined || isBoolean(value.disabled)) &&
     (value.agent === undefined || value.agent === null || isAgentProfile(value.agent))
   )
 }
@@ -414,6 +638,8 @@ export function isChannel(value: unknown): value is Channel {
   if (!isRecord(value)) return false
   return (
     isString(value.id) &&
+    (value.encrypted === undefined || isBoolean(value.encrypted)) &&
+    (value.workspace_id === undefined || isString(value.workspace_id)) &&
     isString(value.name) &&
     isString(value.topic) &&
     isChannelKind(value.kind) &&
@@ -500,6 +726,9 @@ export function isMessage(value: unknown): value is Message {
     isMessageState(value.state) &&
     isNumber(value.created_at) &&
     isNumber(value.updated_at) &&
+    (value.depth === undefined || isNumber(value.depth)) &&
+    (value.edited_at === undefined || value.edited_at === null || isNumber(value.edited_at)) &&
+    (value.deleted_at === undefined || value.deleted_at === null || isNumber(value.deleted_at)) &&
     (value.reply_to === undefined || value.reply_to === null || isString(value.reply_to)) &&
     (value.meta === undefined || isMessageMeta(value.meta))
   )
@@ -513,6 +742,37 @@ export function isApiError(value: unknown): value is ApiError {
  * WS 下行帧守卫：按 `type` 分派，保证每个变体的关键字段可用。
  * 只在边界调用一次，领域代码之后就能信任类型。
  */
+export function isUnreadCount(value: unknown): value is UnreadCount {
+  return isRecord(value) && isString(value.channel_id) && isNumber(value.count) && isNumber(value.first_seq)
+}
+
+export function isApprovalView(value: unknown): value is ApprovalView {
+  return (
+    isRecord(value) &&
+    isString(value.id) &&
+    isString(value.channel_id) &&
+    isString(value.agent_id) &&
+    isString(value.tool_name) &&
+    isString(value.tool_input) &&
+    isString(value.call_id) &&
+    isString(value.status) &&
+    isNumber(value.requested_at)
+  )
+}
+
+export function isCallView(value: unknown): value is CallView {
+  return (
+    isRecord(value) &&
+    isString(value.id) &&
+    isString(value.channel_id) &&
+    isString(value.initiator_id) &&
+    isString(value.kind) &&
+    isString(value.state) &&
+    isNumber(value.started_at) &&
+    Array.isArray(value.participants)
+  )
+}
+
 export function isServerFrame(value: unknown): value is ServerFrame {
   if (!isRecord(value) || !isString(value.type)) return false
   switch (value.type) {
@@ -558,6 +818,19 @@ export function isServerFrame(value: unknown): value is ServerFrame {
       return isString(value.channel_id) && isString(value.member_id)
     case 'ack':
       return isString(value.client_msg_id) && isString(value.message_id)
+    case 'member_changed':
+      return isMember(value.member)
+    case 'member_removed':
+      return isString(value.member_id)
+    case 'approval_requested':
+    case 'approval_decided':
+      return isApprovalView(value.approval)
+    case 'unread_summary':
+      return Array.isArray(value.counts) && value.counts.every(isUnreadCount)
+    case 'call_state':
+      return isCallView(value.call)
+    case 'call_signal':
+      return isString(value.call_id) && isString(value.from) && 'payload' in value
     case 'error':
       return isString(value.code) && isString(value.message)
     case 'pong':

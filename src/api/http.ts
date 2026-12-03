@@ -8,17 +8,33 @@
  */
 
 import type {
-  AgentStatus,
+  AgentStatusSummary,
   ApiError,
+  ApprovalView,
+  AuditEntry,
   BootstrapResponse,
+  CallView,
   Channel,
+  ChannelKeysResponse,
+  ChannelUnread,
   CreateChannelRequest,
+  E2eeIdentity,
   HealthResponse,
   LoginResponse,
+  Member,
   Message,
   MessagesResponse,
   PostMessageRequest,
+  Role,
+  SearchHit,
   ServerInfo,
+  StorageUsage,
+  UnreadCount,
+  UploadResponse,
+  VapidView,
+  WebhookView,
+  Workspace,
+  WorkspaceMembership,
 } from './types'
 import { isApiError } from './types'
 
@@ -95,11 +111,15 @@ export function errorCode(error: unknown): string | null {
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST'
+  method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
   body?: unknown
   query?: Record<string, string | number | boolean | undefined>
   /** false 用于登录这类免鉴权端点 */
   auth?: boolean
+  /** 原始 body（附件上传用）；给了它就不再 JSON 序列化 body */
+  raw?: BodyInit
+  /** 额外的请求头（上传时要带 content-type） */
+  headers?: Record<string, string>
 }
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -118,13 +138,19 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   }
 
   if (options.body !== undefined) headers['content-type'] = 'application/json'
+  if (options.headers !== undefined) Object.assign(headers, options.headers)
 
   let response: Response
   try {
     response = await fetch(url, {
       method: options.method ?? 'GET',
       headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body:
+        options.raw !== undefined
+          ? options.raw
+          : options.body === undefined
+            ? undefined
+            : JSON.stringify(options.body),
     })
   } catch (cause) {
     // 网络层失败（断网、代理挂了）也要变成统一形状，UI 只有一种错误处理路径
@@ -152,11 +178,23 @@ function describeCause(cause: unknown): string {
 
 // ─────────────────────────── 端点 ───────────────────────────
 
-export function login(username: string, password: string): Promise<LoginResponse> {
+export function login(
+  username: string,
+  password: string,
+  workspaceId?: string,
+): Promise<LoginResponse> {
   return request<LoginResponse>('/api/auth/login', {
     method: 'POST',
     auth: false,
-    body: { username, password },
+    body: { username, password, workspace_id: workspaceId },
+  })
+}
+
+/** 切换工作区：换身份 = 换令牌。 */
+export function switchWorkspace(workspaceId: string): Promise<LoginResponse> {
+  return request<LoginResponse>('/api/auth/switch', {
+    method: 'POST',
+    body: { workspace_id: workspaceId },
   })
 }
 
@@ -168,8 +206,8 @@ export function listMembers(): Promise<BootstrapResponse['members']> {
   return request<BootstrapResponse['members']>('/api/members')
 }
 
-export function listAgents(): Promise<AgentStatus[]> {
-  return request<AgentStatus[]>('/api/agents')
+export function listAgents(): Promise<AgentStatusSummary[]> {
+  return request<AgentStatusSummary[]>('/api/agents')
 }
 
 export function listChannels(): Promise<Channel[]> {
@@ -205,6 +243,277 @@ export function health(): Promise<HealthResponse> {
 export function serverInfo(): Promise<ServerInfo> {
   return request<ServerInfo>('/api/server', { auth: false })
 }
+
+// ─────────────────────────── M1：未读 / 搜索 / 编辑 / 撤回 ───────────────────────────
+
+export function listUnread(): Promise<UnreadCount[]> {
+  return request<UnreadCount[]>('/api/unread')
+}
+
+export function channelUnread(channelId: string): Promise<ChannelUnread> {
+  return request<ChannelUnread>(`/api/channels/${encodeURIComponent(channelId)}/unread`)
+}
+
+export function searchMessages(query: string, limit = 30, channelId?: string): Promise<SearchHit[]> {
+  return request<SearchHit[]>('/api/search', { query: { q: query, limit, channel_id: channelId } })
+}
+
+/** 编辑自己的消息（重发全量块）。 */
+export function editMessage(messageId: string, blocks: Message['blocks']): Promise<Message> {
+  return request<Message>(`/api/messages/${encodeURIComponent(messageId)}`, {
+    method: 'PATCH',
+    body: { blocks },
+  })
+}
+
+/** 撤回消息（软删：服务端清空正文、保留 seq）。 */
+export function recallMessage(messageId: string): Promise<Message> {
+  return request<Message>(`/api/messages/${encodeURIComponent(messageId)}`, { method: 'DELETE' })
+}
+
+export function listReplies(messageId: string): Promise<Message[]> {
+  return request<Message[]>(`/api/messages/${encodeURIComponent(messageId)}/replies`)
+}
+
+// ─────────────────────────── M1：成员 / 密码 / 附件 ───────────────────────────
+
+export function updateMe(input: {
+  display_name?: string
+  title?: string
+  avatar?: string
+}): Promise<Member> {
+  return request<Member>('/api/me', { method: 'PATCH', body: input })
+}
+
+export function changePassword(currentPassword: string, newPassword: string): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>('/api/me/password', {
+    method: 'POST',
+    body: { current_password: currentPassword, new_password: newPassword },
+  })
+}
+
+export function inviteMember(input: {
+  username: string
+  display_name?: string
+  role?: Role
+  password?: string
+}): Promise<{ member: Member; password?: string }> {
+  return request<{ member: Member; password?: string }>('/api/members', {
+    method: 'POST',
+    body: input,
+  })
+}
+
+export function updateMember(
+  memberId: string,
+  input: {
+    display_name?: string
+    title?: string
+    avatar?: string
+    role?: Role
+    disabled?: boolean
+  },
+): Promise<Member> {
+  return request<Member>(`/api/members/${encodeURIComponent(memberId)}`, {
+    method: 'PATCH',
+    body: input,
+  })
+}
+
+export function removeMember(memberId: string): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(`/api/members/${encodeURIComponent(memberId)}`, {
+    method: 'DELETE',
+  })
+}
+
+export function transferOwnership(memberId: string): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(`/api/members/${encodeURIComponent(memberId)}/transfer`, {
+    method: 'POST',
+  })
+}
+
+/**
+ * 上传附件（裸 body）。
+ *
+ * 用裸 body 而不是 multipart：服务端只存字节，不需要解析 multipart；
+ * 文件名与 MIME 走 query / header，比构造 FormData 更少一层解析。
+ */
+export function uploadAttachment(
+  file: File,
+  channelId?: string,
+): Promise<UploadResponse> {
+  return request<UploadResponse>('/api/attachments', {
+    method: 'POST',
+    query: { filename: file.name, channel_id: channelId },
+    raw: file,
+    headers: { 'content-type': file.type || 'application/octet-stream' },
+  })
+}
+
+export function deleteAttachment(id: string): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(`/api/attachments/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  })
+}
+
+export function storageUsage(): Promise<StorageUsage> {
+  return request<StorageUsage>('/api/storage')
+}
+
+/** 附件的可访问 URL（下载走 <img src> / <a href>，靠 query token 鉴权）。 */
+export function attachmentUrl(url: string): string {
+  const token = currentToken
+  if (token === null) return url
+  return url.includes('?') ? `${url}&token=${encodeURIComponent(token)}` : `${url}?token=${encodeURIComponent(token)}`
+}
+
+// ─────────────────────────── M2：Agent / 审批 ───────────────────────────
+
+export function createAgent(input: {
+  username: string
+  display_name?: string
+  description?: string
+  model?: string
+  capabilities?: Record<string, boolean>
+  tools?: Array<{ name: string; description: string; requires_approval: boolean }>
+  subscriptions?: string[]
+}): Promise<{ me: Member; token: string }> {
+  return request<{ me: Member; token: string }>('/api/agents', { method: 'POST', body: input })
+}
+
+export function updateAgent(
+  memberId: string,
+  input: {
+    description?: string
+    model?: string
+    capabilities?: Record<string, boolean>
+    tools?: Array<{ name: string; description: string; requires_approval: boolean }>
+    subscriptions?: string[]
+  },
+): Promise<Member> {
+  return request<Member>(`/api/agents/${encodeURIComponent(memberId)}`, {
+    method: 'PATCH',
+    body: input,
+  })
+}
+
+export function rotateAgentToken(memberId: string): Promise<{ token: string }> {
+  return request<{ token: string }>(`/api/agents/${encodeURIComponent(memberId)}/token`, {
+    method: 'POST',
+  })
+}
+
+export function listApprovals(status?: string): Promise<ApprovalView[]> {
+  return request<ApprovalView[]>('/api/approvals', { query: { status } })
+}
+
+export function decideApproval(
+  approvalId: string,
+  approved: boolean,
+  note?: string,
+): Promise<ApprovalView> {
+  return request<ApprovalView>(`/api/approvals/${encodeURIComponent(approvalId)}`, {
+    method: 'POST',
+    body: { approved, note },
+  })
+}
+
+// ─────────────────────────── M3：多工作区 / 审计 / Webhook ───────────────────────────
+
+export function listWorkspaces(): Promise<WorkspaceMembership[]> {
+  return request<WorkspaceMembership[]>('/api/workspaces')
+}
+
+export function createWorkspace(name: string, withDemoAgent = false): Promise<Workspace> {
+  return request<Workspace>('/api/workspaces', {
+    method: 'POST',
+    body: { name, with_demo_agent: withDemoAgent },
+  })
+}
+
+export function listAudit(options: {
+  action?: string
+  actorId?: string
+  limit?: number
+  beforeId?: number
+} = {}): Promise<AuditEntry[]> {
+  return request<AuditEntry[]>('/api/audit', {
+    query: {
+      action: options.action,
+      actor_id: options.actorId,
+      limit: options.limit,
+      before_id: options.beforeId,
+    },
+  })
+}
+
+export function listWebhooks(): Promise<WebhookView[]> {
+  return request<WebhookView[]>('/api/webhooks')
+}
+
+export function createWebhook(url: string, events: string[]): Promise<WebhookView> {
+  return request<WebhookView>('/api/webhooks', { method: 'POST', body: { url, events } })
+}
+
+export function deleteWebhook(id: string): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(`/api/webhooks/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+export function toggleWebhook(id: string, enabled: boolean): Promise<{ ok: boolean; enabled: boolean }> {
+  return request<{ ok: boolean; enabled: boolean }>(`/api/webhooks/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: { enabled },
+  })
+}
+
+// ─────────────────────────── M4：E2EE / 推送 / 通话 ───────────────────────────
+
+export function getVapid(): Promise<VapidView> {
+  return request<VapidView>('/api/push/vapid')
+}
+
+export function subscribePush(input: {
+  endpoint: string
+  p256dh: string
+  auth: string
+}): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>('/api/push/subscriptions', { method: 'POST', body: input })
+}
+
+export function unsubscribePush(endpoint: string): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>('/api/push/subscriptions', {
+    method: 'DELETE',
+    query: { endpoint },
+  })
+}
+
+export function listE2eeIdentities(): Promise<E2eeIdentity[]> {
+  return request<E2eeIdentity[]>('/api/e2ee/identity')
+}
+
+export function putE2eeIdentity(publicKey: string): Promise<E2eeIdentity> {
+  return request<E2eeIdentity>('/api/e2ee/identity', {
+    method: 'PUT',
+    body: { public_key: publicKey },
+  })
+}
+
+export function getChannelKeys(channelId: string): Promise<ChannelKeysResponse> {
+  return request<ChannelKeysResponse>(`/api/e2ee/channels/${encodeURIComponent(channelId)}/keys`)
+}
+
+export function putChannelKeys(
+  channelId: string,
+  keys: Array<{ member_id: string; wrapped_key: string }>,
+): Promise<ChannelKeysResponse> {
+  return request<ChannelKeysResponse>(`/api/e2ee/channels/${encodeURIComponent(channelId)}/keys`, {
+    method: 'PUT',
+    body: { keys },
+  })
+}
+
+/** 通话状态（当前通话由 WS 的 `call_state` 帧驱动，这只是补拉入口）。 */
+export type { CallView }
 
 /** 导出错误类型别名，方便组件只 import 一个模块。 */
 export type { ApiError }

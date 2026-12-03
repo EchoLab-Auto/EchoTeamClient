@@ -209,6 +209,8 @@ export function addLocalMessage(input: LocalMessageInput): Message {
     updated_at: now,
     reply_to: null,
     meta: { client_msg_id: input.clientMsgId },
+    // 本地气泡不参与 Agent 触发链计算，depth 固定 0
+    depth: 0,
   }
   const list = ensureList(input.channelId)
   list.push(message)
