@@ -1,0 +1,25 @@
+{
+  "name": "echoteam-client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "EchoTeam 客户端：类飞书的即时通讯界面，Agent 为一等成员",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "vue-tsc --noEmit"
+  },
+  "dependencies": {
+    "@echolab-auto/ui-frame": "file:/root/src/ui-frame",
+    "vue": "^3.5.42"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@vitejs/plugin-vue": "^5.2.4",
+    "sass": "^1.104.0",
+    "typescript": "^5.9.3",
+    "vite": "^5.4.21",
+    "vue-tsc": "^2.2.12"
+  }
+}
