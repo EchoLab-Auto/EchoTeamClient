@@ -57,6 +57,8 @@ node scripts/smoke.mjs   # 协议契约回归（需要后端与 echo 在线）
 
 ```text
 src/
+├── crypto/
+│   └── e2ee.ts         # WebCrypto：ECDH 封装/解包、AES-GCM 正文加解密
 ├── api/
 │   ├── types.ts      # protocol.md 的 TS 镜像：Member/Channel/Message/Block/所有帧 + 运行时守卫
 │   ├── http.ts       # fetch 封装：自动 Bearer、统一 {code,message} 错误、401 清 token
@@ -172,3 +174,88 @@ ui-frame 是一个已构建好的外部库（`dist/` + `d.ts`），本项目**�
 - **私有频道/单聊的成员管理**：创建弹窗可以选成员，但创建后不能增删成员（M1）。
 - **断线期间的消息**：重连后靠 `history` 补最近 60 条；如果断开期间消息很多，中间段可能缺失，
   需要后续用 `before_seq` 补拉。
+
+---
+
+## 目录结构（完整）
+
+```text
+src/
+├── api/
+│   ├── types.ts      # 协议 TS 镜像（含所有帧与 DTO 的运行时守卫）
+│   ├── http.ts       # fetch 封装 + 全部 HTTP 端点
+│   └── ws.ts         # WS 客户端（重连/心跳/帧分发，不依赖框架）
+├── crypto/
+│   └── e2ee.ts       # WebCrypto：P-256 ECDH + HKDF + AES-GCM
+├── stores/
+│   ├── session.ts    # token / me / 登录登出
+│   ├── channels.ts   # 频道、成员、presence、agent 活跃度
+│   ├── messages.ts   # 按频道缓存消息、增量合并、乐观发送
+│   ├── unread.ts     # 未读汇总（WS 推送 + 本地清零）
+│   ├── approvals.ts  # 待审批请求
+│   ├── workspace.ts  # 多工作区与切换
+│   ├── audit.ts      # 审计分页（游标 before_id）
+│   ├── webhooks.ts   # Webhook CRUD
+│   ├── push.ts       # Web Push 订阅（SW + VAPID）
+│   ├── call.ts       # 通话状态 + WebRTC 协商
+│   └── e2ee.ts       # 频道密钥分发/解包/明文缓存
+├── views/LoginView.vue
+├── components/
+│   ├── AppShell.vue          # 三栏 + 帧分发 + 全局弹层
+│   ├── ChannelSidebar.vue    # 频道列表 + 未读 + 搜索/设置入口
+│   ├── MessageList.vue / MessageRow.vue / BlockView.vue
+│   ├── ComposerBar.vue       # 输入 + @补全 + 附件 + 加密发送
+│   ├── MemberPanel.vue / MemberManageModal.vue
+│   ├── ApprovalCard.vue      # 审批卡片（M2）
+│   ├── SearchPanel.vue       # 搜索面板（M1）
+│   ├── AuditPanel.vue        # 审计（M3）
+│   ├── SettingsDrawer.vue    # 五页设置抽屉（M3/M4）
+│   ├── CallOverlay.vue / CallBar.vue  # 通话（M4）
+│   ├── ThreadPanel.vue / EditMessageModal.vue / NewChannelModal.vue
+│   └── NewWorkspaceModal.vue / MentionSuggest.vue / ConnectionBadge.vue
+└── styles/app.scss
+public/sw.js                  # Service Worker（接收推送）
+scripts/
+├── smoke.mjs                 # 协议契约回归（对真实服务端）
+└── e2ee-test.mjs             # E2EE 双实现往返验证（WebCrypto ↔ node:crypto）
+```
+
+## 端到端加密的工作方式
+
+```text
+① 每个成员生成 ECDH P-256 密钥对；私钥存 IndexedDB，公钥上传服务端
+② 建私有频道时勾「端到端加密」
+③ 创建者生成 32 字节频道密钥，对每个成员用 ECDH+HKDF+AES-GCM 封成信封
+   （信封自带发送者公钥，所以接收方只凭信封 + 自己私钥就能解）
+④ 发消息：正文 AES-GCM 加密成 EncryptedBlock；服务端只存密文
+⑤ 收消息：拉信封 → 解出频道密钥 → 解密渲染
+```
+
+**服务端读不到正文**，代价是：
+
+- Agent 不能进加密频道（它需要明文上下文）；
+- 新成员加入需要一名在线成员补发信封；
+- 换设备历史不可读（私钥在本地）。
+
+`scripts/e2ee-test.mjs` 用 node:crypto 独立实现同一套算法做交叉验证——
+任何一边改了曲线、HKDF info、AAD 或信封布局，这个脚本会红。
+
+## 验收
+
+```bash
+npm run typecheck   # 零错误
+npm run build       # 零错误
+node scripts/smoke.mjs      # 协议契约（50 项）
+node scripts/e2ee-test.mjs  # E2EE 双实现（8 项）
+```
+
+浏览器实测（本地脚本，不入库）：主界面 16 项、E2EE 8 项、双端通话 8 项。
+
+## 已知限制
+
+- 视觉细节未经设计评审：配色与间距走 ui-frame 的令牌，但没有做过专门的视觉打磨。
+- 消息只拉最近 60 条 + 向上翻页；没有虚拟滚动（几千条以上会卡）。
+- 搜索是服务端 LIKE，无高亮定位到具体消息位置（只切到频道）。
+- 通话只配 STUN：跨 NAT 需要自建 TURN；>4 人需要 SFU（未做）。
+- 推送需要 HTTPS：本地 http 下浏览器不允许注册 Service Worker，界面会明确提示"不支持"。
+- 单工作区内的消息量没有分页优化；`audit` 页一次最多 50 条，靠游标翻页。
