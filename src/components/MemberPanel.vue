@@ -1,0 +1,342 @@
+<script setup lang="ts">
+/**
+ * 右栏：成员面板。
+ *
+ * 分「成员」「Agent」两组不是装饰：Agent 有普通成员没有的信息（能力声明、
+ * 模型、活跃任务数），混在一列里会让这些字段无处安放。分组后 Agent 可以
+ * 用卡片形态展示能力标签，人类成员保持单行紧凑。
+ */
+import { computed } from 'vue'
+import {
+  NeumorphismAvatar,
+  NeumorphismStatusDot,
+  NeumorphismTag,
+} from '@echolab-auto/ui-frame'
+import type { AgentCapabilities, Channel, Member } from '../api/types'
+import { agentActivityOf, membersOfChannel } from '../stores/channels'
+import { initialsOf } from '../utils/format'
+
+const props = defineProps<{ channel: Channel | null }>()
+
+const channelMembers = computed(() => membersOfChannel(props.channel))
+const humans = computed(() => channelMembers.value.filter(member => member.kind === 'human'))
+const agents = computed(() => channelMembers.value.filter(member => member.kind === 'agent'))
+
+function presenceStatus(member: Member): 'online' | 'offline' | 'busy' | 'connecting' {
+  switch (member.presence) {
+    case 'online':
+      return 'online'
+    case 'busy':
+      return 'busy'
+    case 'away':
+      // StatusDot 没有 away 档：用 busy 的视觉语义（"不在最佳响应状态"）
+      return 'busy'
+    default:
+      return 'offline'
+  }
+}
+
+function presenceLabel(member: Member): string {
+  switch (member.presence) {
+    case 'online':
+      return '在线'
+    case 'away':
+      return '离开'
+    case 'busy':
+      return member.kind === 'agent' ? '执行任务中' : '忙碌'
+    default:
+      return '离线'
+  }
+}
+
+/** 能力标签：只展示 Agent 声明支持的项，未声明的能力显示出来只会误导。 */
+const capabilityLabels: Array<{ key: keyof AgentCapabilities; label: string }> = [
+  { key: 'streaming', label: '流式' },
+  { key: 'reasoning', label: '推理' },
+  { key: 'tool_calls', label: '工具' },
+  { key: 'proactive', label: '主动' },
+]
+
+function capabilitiesOf(member: Member): Array<{ key: string; label: string }> {
+  const capabilities = member.agent?.capabilities
+  if (capabilities === undefined) return []
+  return capabilityLabels
+    .filter(item => capabilities[item.key])
+    .map(item => ({ key: item.key, label: item.label }))
+}
+
+function activeTasksOf(member: Member): number {
+  return agentActivityOf(member.id)
+}
+</script>
+
+<template>
+  <aside class="member-panel">
+    <header class="member-panel__head">
+      <span class="member-panel__title">成员</span>
+      <span class="member-panel__count">{{ channelMembers.length }}</span>
+    </header>
+
+    <div class="member-panel__scroll">
+      <section class="member-group" aria-label="人类成员">
+        <h3 class="member-group__title">成员 · {{ humans.length }}</h3>
+        <div
+          v-for="member in humans"
+          :key="member.id"
+          class="human"
+          :title="presenceLabel(member)"
+        >
+          <NeumorphismAvatar :initials="initialsOf(member.display_name)" :size="26" shape="circle" />
+          <div class="human__text">
+            <span class="human__name">{{ member.display_name }}</span>
+            <span class="human__username">@{{ member.username }}</span>
+          </div>
+          <NeumorphismStatusDot
+            :status="presenceStatus(member)"
+            :size="8"
+            :pulse="false"
+            :label="presenceLabel(member)"
+          />
+        </div>
+        <p v-if="humans.length === 0" class="member-group__empty">没有人类成员</p>
+      </section>
+
+      <section class="member-group" aria-label="Agent">
+        <h3 class="member-group__title">Agent · {{ agents.length }}</h3>
+        <article
+          v-for="agent in agents"
+          :key="agent.id"
+          class="agent"
+          :class="{ 'agent--busy': activeTasksOf(agent) > 0 }"
+        >
+          <div class="agent__head">
+            <NeumorphismAvatar :initials="initialsOf(agent.display_name)" :size="28" shape="circle" />
+            <div class="agent__text">
+              <span class="agent__name">
+                {{ agent.display_name }}
+                <NeumorphismStatusDot
+                  :status="presenceStatus(agent)"
+                  :size="7"
+                  :pulse="agent.presence === 'online'"
+                  :label="presenceLabel(agent)"
+                />
+              </span>
+              <span class="agent__username">@{{ agent.username }}</span>
+            </div>
+          </div>
+
+          <p v-if="agent.agent?.description" class="agent__desc">{{ agent.agent.description }}</p>
+
+          <div class="agent__caps">
+            <NeumorphismTag
+              v-for="capability in capabilitiesOf(agent)"
+              :key="capability.key"
+              variant="default"
+              :size="10"
+              rounded
+            >
+              {{ capability.label }}
+            </NeumorphismTag>
+            <span v-if="capabilitiesOf(agent).length === 0" class="agent__caps-empty">未声明能力</span>
+          </div>
+
+          <div class="agent__foot">
+            <span class="agent__model">{{ agent.agent?.model ?? '未标注模型' }}</span>
+            <span class="agent__tasks" :class="{ 'agent__tasks--busy': activeTasksOf(agent) > 0 }">
+              {{ activeTasksOf(agent) > 0 ? `${activeTasksOf(agent)} 个任务执行中` : '空闲' }}
+            </span>
+          </div>
+        </article>
+        <p v-if="agents.length === 0" class="member-group__empty">当前频道没有 Agent</p>
+      </section>
+    </div>
+  </aside>
+</template>
+
+<style scoped lang="scss">
+.member-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: var(--nm-spacing-md) var(--nm-spacing-sm) var(--nm-spacing-sm);
+  gap: var(--nm-spacing-sm);
+  background-color: var(--nm-surface-color);
+  border-left: 1px solid var(--nm-shadow-dark);
+  box-shadow: -1px 0 0 var(--nm-shadow-light);
+}
+
+.member-panel__head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--nm-spacing-xs);
+  padding: 0 var(--nm-spacing-xs);
+}
+
+.member-panel__title {
+  font-size: var(--nm-font-lg);
+  font-weight: 700;
+  color: var(--nm-text-primary);
+}
+
+.member-panel__count {
+  font-size: var(--nm-font-sm);
+  color: var(--nm-text-placeholder);
+  font-variant-numeric: tabular-nums;
+}
+
+.member-panel__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--nm-spacing-md);
+  padding: var(--nm-spacing-xs);
+  scrollbar-width: thin;
+}
+
+.member-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nm-spacing-xs);
+}
+
+.member-group__title {
+  margin: 0;
+  padding: 0 var(--nm-spacing-xs);
+  font-size: var(--nm-font-xs);
+  font-weight: 600;
+  color: var(--nm-text-placeholder);
+  letter-spacing: 0.06em;
+}
+
+.member-group__empty {
+  margin: 0;
+  padding: 0 var(--nm-spacing-xs);
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-disabled);
+}
+
+.human {
+  display: flex;
+  align-items: center;
+  gap: var(--nm-spacing-sm);
+  padding: 4px var(--nm-spacing-xs);
+  border-radius: var(--nm-border-radius-sm);
+}
+
+.human__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.human__name {
+  font-size: var(--nm-font-sm);
+  color: var(--nm-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.human__username {
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-placeholder);
+  font-family: var(--nm-font-mono);
+}
+
+.agent {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nm-spacing-xs);
+  padding: var(--nm-spacing-sm);
+  border-radius: var(--nm-border-radius-md);
+  background-color: var(--nm-surface-raised);
+  box-shadow:
+    3px 3px 10px var(--nm-shadow-dark),
+    -2px -2px 8px var(--nm-shadow-light);
+
+  // 有任务在跑时给一点主色底，让"Agent 正在工作"在右栏可见
+  &--busy {
+    background-color: var(--nm-chat-user-bg);
+  }
+}
+
+.agent__head {
+  display: flex;
+  align-items: center;
+  gap: var(--nm-spacing-sm);
+}
+
+.agent__text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.agent__name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--nm-spacing-xs);
+  font-size: var(--nm-font-base);
+  font-weight: 600;
+  color: var(--nm-text-primary);
+}
+
+.agent__username {
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-placeholder);
+  font-family: var(--nm-font-mono);
+}
+
+.agent__desc {
+  margin: 0;
+  font-size: var(--nm-font-xs);
+  line-height: 1.5;
+  color: var(--nm-text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.agent__caps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.agent__caps-empty {
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-disabled);
+}
+
+.agent__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--nm-spacing-xs);
+  font-size: var(--nm-font-xs);
+}
+
+.agent__model {
+  color: var(--nm-text-disabled);
+  font-family: var(--nm-font-mono);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent__tasks {
+  flex: none;
+  color: var(--nm-text-placeholder);
+
+  &--busy {
+    color: var(--nm-accent-text);
+    font-weight: 600;
+  }
+}
+</style>

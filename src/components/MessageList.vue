@@ -1,0 +1,207 @@
+<script setup lang="ts">
+/**
+ * 消息流：滚动井 + 消息行 + 吸底滚动 + 输入中提示。
+ *
+ * 吸底行为直接复用 ui-frame 的 headless `useChatScroll`：
+ * 用户向上翻阅历史时不打断，回到底部时新内容才跟随。
+ * `watchSource` 用 messages store 的 revision（每次 delta/增删 +1），
+ * 而不是深监听整个消息数组——流式输出时每帧都会变，深监听会带来不必要的开销。
+ */
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { NeumorphismButton, NeumorphismEmpty } from '@echolab-auto/ui-frame'
+import { useChatScroll } from '@echolab-auto/ui-frame/composables/useChatScroll'
+import type { Member } from '../api/types'
+import { messageState, messagesOf } from '../stores/messages'
+import { typingMembers } from '../stores/channels'
+import { session } from '../stores/session'
+import MessageRow from './MessageRow.vue'
+
+const props = defineProps<{ channelId: string }>()
+
+const listRef = ref<HTMLElement | null>(null)
+const messages = computed(() => messagesOf(props.channelId))
+
+const { showJumpButton, handleScroll, scrollToBottom } = useChatScroll({
+  container: listRef,
+  watchSource: () => messageState.revision,
+})
+
+const meId = computed(() => session.me?.id ?? '')
+
+/**
+ * typing 提示没有服务端"停止输入"事件，只能按时间窗口过期。
+ * 用一个 1.5s 的心跳驱动重算：比给每个 typing 帧挂 setTimeout 更容易清理。
+ */
+const now = ref(Date.now())
+let ticker: ReturnType<typeof setInterval> | null = null
+
+onMounted(() => {
+  ticker = setInterval(() => {
+    now.value = Date.now()
+  }, 1500)
+})
+
+onBeforeUnmount(() => {
+  if (ticker !== null) clearInterval(ticker)
+})
+
+const typing = computed<Member[]>(() => {
+  const me = meId.value
+  return typingMembers(props.channelId, now.value).filter(member => member.id !== me)
+})
+
+const typingLabel = computed<string>(() => {
+  const names = typing.value.map(member => member.display_name)
+  if (names.length === 0) return ''
+  if (names.length <= 2) return `${names.join('、')} 正在输入…`
+  return `${names.slice(0, 2).join('、')} 等 ${names.length} 人正在输入…`
+})
+
+// 切换频道 / 首次进入：直接落到底部（unmount 后的图片等异步内容不追，可接受）
+watch(
+  () => props.channelId,
+  async () => {
+    await nextTick()
+    scrollToBottom('auto')
+  }
+)
+
+onMounted(async () => {
+  await nextTick()
+  scrollToBottom('auto')
+})
+</script>
+
+<template>
+  <div class="message-list">
+    <div
+      ref="listRef"
+      class="message-list__scroll"
+      role="log"
+      aria-live="polite"
+      aria-label="消息流"
+      @scroll="handleScroll"
+    >
+      <NeumorphismEmpty
+        v-if="messages.length === 0"
+        class="message-list__empty"
+        description="还没有消息。发一条，或者 @ 一下 Agent。"
+        :size="80"
+      />
+
+      <MessageRow
+        v-for="message in messages"
+        :key="message.id"
+        :message="message"
+        :me-id="meId"
+      />
+
+      <div v-if="typingLabel" class="typing">
+        <span class="typing__dots" aria-hidden="true">
+          <i /><i /><i />
+        </span>
+        {{ typingLabel }}
+      </div>
+    </div>
+
+    <NeumorphismButton
+      v-if="showJumpButton"
+      class="message-list__jump"
+      shape="pill"
+      :size="30"
+      aria-label="回到底部"
+      title="回到底部"
+      @click="scrollToBottom()"
+    >
+      ↓
+    </NeumorphismButton>
+  </div>
+</template>
+
+<style scoped lang="scss">
+.message-list {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.message-list__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--nm-spacing-12);
+  padding: 18px var(--nm-spacing-md) var(--nm-spacing-lg);
+  background-color: var(--nm-chat-tray-bg);
+  // 凹陷滚动井：与新拟态的凸起卡片形成"内容在井里"的层次
+  box-shadow:
+    inset 2px 2px 6px var(--nm-shadow-dark),
+    inset -1px -1px 4px var(--nm-shadow-light);
+  scrollbar-width: thin;
+  scrollbar-color: var(--nm-neutral-300) transparent;
+  overscroll-behavior: contain;
+}
+
+.message-list__empty {
+  margin: auto;
+}
+
+.message-list__jump {
+  position: absolute;
+  right: var(--nm-spacing-md);
+  bottom: var(--nm-spacing-md);
+}
+
+.typing {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--nm-spacing-xs);
+  padding: 2px var(--nm-spacing-sm);
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-placeholder);
+}
+
+.typing__dots {
+  display: inline-flex;
+  gap: 2px;
+
+  i {
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background-color: var(--nm-text-placeholder);
+    animation: typing-bounce 1.2s infinite ease-in-out;
+
+    &:nth-child(2) {
+      animation-delay: 0.15s;
+    }
+
+    &:nth-child(3) {
+      animation-delay: 0.3s;
+    }
+  }
+}
+
+@keyframes typing-bounce {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.4;
+  }
+  30% {
+    transform: translateY(-2px);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .typing__dots i {
+    animation: none;
+  }
+}
+</style>

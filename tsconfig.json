@@ -3,7 +3,11 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
@@ -14,9 +18,39 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["vite/client", "node"],
+    "types": [
+      "vite/client",
+      "node"
+    ],
     "baseUrl": ".",
-    "paths": { "@/*": ["src/*"] }
+    "paths": {
+      "@/*": [
+        "src/*"
+      ],
+      "vue": [
+        "./node_modules/vue"
+      ],
+      "vue/*": [
+        "./node_modules/vue/*"
+      ],
+      "@vue/reactivity": [
+        "./node_modules/@vue/reactivity"
+      ],
+      "@vue/runtime-core": [
+        "./node_modules/@vue/runtime-core"
+      ],
+      "@vue/runtime-dom": [
+        "./node_modules/@vue/runtime-dom"
+      ],
+      "@vue/shared": [
+        "./node_modules/@vue/shared"
+      ]
+    }
   },
-  "include": ["src/**/*.ts", "src/**/*.d.ts", "src/**/*.vue", "vite.config.ts"]
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.d.ts",
+    "src/**/*.vue",
+    "vite.config.ts"
+  ]
 }

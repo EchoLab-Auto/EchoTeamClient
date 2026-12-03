@@ -21,6 +21,16 @@ export default defineConfig({
       '/ws': { target: BACKEND, ws: true, changeOrigin: true },
     },
   },
+  // `npm run preview` 与 dev 使用同一套代理：本地验收生产构建时，
+  // /api 与 /ws 仍然打到同一个后端，不需要另起反向代理。
+  preview: {
+    host: '0.0.0.0',
+    port: 4173,
+    proxy: {
+      '/api': { target: BACKEND, changeOrigin: true },
+      '/ws': { target: BACKEND, ws: true, changeOrigin: true },
+    },
+  },
   build: {
     outDir: 'dist',
     sourcemap: true,

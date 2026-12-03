@@ -1,4 +1,10 @@
-/* 应用级样式：只放全局重置与三栏布局的地基，组件样式一律 scoped。 */
+/*
+ * 应用级样式地基：只放全局重置、字体与滚动条。
+ * 组件样式一律 scoped；全局层出现业务选择器会破坏组件的样式边界。
+ *
+ * 颜色全部来自 ui-frame 的 CSS 变量（tokens.scss），深浅色由
+ * [data-theme='dark'] 自动切换——这里不写任何具体色值。
+ */
 :root {
   color-scheme: light dark;
 }
@@ -10,8 +16,47 @@ body,
   margin: 0;
 }
 
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
 body {
   font-family:
     'Inter', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  background: var(--nm-bg, #e8ecf2);
+  background-color: var(--nm-bg-color);
+  color: var(--nm-text-primary);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background-color: var(--nm-selection-bg);
+}
+
+/* 细滚动条：消息流与频道列表都是长滚动区，默认滚动条会破坏新拟态的柔和感 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--nm-neutral-300) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background-color: color-mix(in srgb, var(--nm-neutral-400) 55%, transparent);
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* 键盘可达性：新拟态的凹陷/凸起对焦点提示不够，补一个主色描边 */
+:focus-visible {
+  outline: 2px solid var(--nm-accent-text);
+  outline-offset: 2px;
 }
