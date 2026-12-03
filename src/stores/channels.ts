@@ -165,6 +165,47 @@ export function setPresence(memberId: string, presence: Presence): void {
   if (member !== undefined) member.presence = presence
 }
 
+/**
+ * `member_changed`：成员新增（邀请）或资料/角色/停用状态变更。
+ *
+ * 用"有则替换、无则追加"而不是整表重拉：成员表是消息发送者、@ 补全、
+ * 成员面板的共同来源，一次 HTTP 重拉会让这三处同时闪一下。
+ */
+export function upsertMember(member: Member): void {
+  const index = channelState.members.findIndex(item => item.id === member.id)
+  if (index >= 0) channelState.members.splice(index, 1, member)
+  else channelState.members.push(member)
+}
+
+/**
+ * `member_removed`：成员被移出工作区。
+ *
+ * 除了从成员表删掉，还要把他从各频道的 `member_ids` 里摘掉：
+ * 服务端不会为每个受影响频道单独广播一次 `channel_changed`，本地不清会留下
+ * "私有频道成员数算上了已离职的人"这类错数据（`membersOfChannel` 虽然会过滤
+ * 查不到的 id，但频道成员数仍然按数组长度展示）。
+ */
+export function removeMemberById(memberId: string): void {
+  const index = channelState.members.findIndex(item => item.id === memberId)
+  if (index >= 0) channelState.members.splice(index, 1)
+
+  for (const channel of channelState.channels) {
+    const at = channel.member_ids.indexOf(memberId)
+    if (at >= 0) channel.member_ids.splice(at, 1)
+  }
+
+  // 顺带清掉他的输入中提示与 Agent 忙碌度，避免面板上出现"幽灵成员"
+  for (const [channelId, entries] of Object.entries(channelState.typing)) {
+    const filtered = entries.filter(entry => entry.memberId !== memberId)
+    if (filtered.length !== entries.length) channelState.typing[channelId] = filtered
+  }
+  if (channelState.agentActivity[memberId] !== undefined) {
+    const next = { ...channelState.agentActivity }
+    delete next[memberId]
+    channelState.agentActivity = next
+  }
+}
+
 export function setAgentActivity(memberId: string, activeTasks: number): void {
   channelState.agentActivity = { ...channelState.agentActivity, [memberId]: activeTasks }
 }

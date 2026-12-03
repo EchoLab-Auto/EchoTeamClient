@@ -1,0 +1,990 @@
+<script setup lang="ts">
+/**
+ * 设置抽屉（M3 + M4）：工作区 / 审计 / Webhook / 通知 / 加密身份。
+ *
+ * 为什么是抽屉而不是独立页面：这些操作都是"看一眼、改一下"的旁路配置，
+ * 用户不想为此离开当前频道（消息滚动位置、正在输入的内容都会丢）。抽屉从右侧
+ * 滑出，背景仍是当前会话，关掉就回到原位。
+ *
+ * 数据加载策略：**按 Tab 懒加载**。审计与 Webhook 都需要管理员权限，大多数人
+ * 打开抽屉只是切换工作区；一进来就把 5 个接口全打一遍既慢又容易刷出 403 噪音。
+ *
+ * 审计面板用的是他人提供的 `AuditPanel.vue`（约定接口：entries / loading /
+ * actionFilter / hasMore + update:actionFilter / load-more / refresh）：
+ * 它只管画和 emit，取数与游标留在 audit store，这样一个抽屉和一个全局面板
+ * 可以共用同一份缓存与分页状态。
+ */
+import { computed, ref, watch } from 'vue'
+import {
+  NeumorphismAlert,
+  NeumorphismAvatar,
+  NeumorphismButton,
+  NeumorphismCheckbox,
+  NeumorphismDrawer,
+  NeumorphismInput,
+  NeumorphismSwitch,
+  NeumorphismTabs,
+  useToast,
+} from '@echolab-auto/ui-frame'
+import type { TabItem } from '@echolab-auto/ui-frame'
+import * as http from '../api/http'
+import { errorMessage } from '../api/http'
+import type { WorkspaceMembership } from '../api/types'
+import { ensureIdentity, isSupported as e2eeSupported, publicKeyB64 } from '../crypto/e2ee'
+import {
+  auditState,
+  load as loadAudit,
+  refresh as refreshAudit,
+  setActionFilter,
+} from '../stores/audit'
+import {
+  isSupported as pushIsSupported,
+  loadStatus as loadPushStatus,
+  pushState,
+  subscribe as subscribePush,
+  unsubscribe as unsubscribePush,
+  unsupportedReason,
+} from '../stores/push'
+import { session } from '../stores/session'
+import {
+  create as createWebhook,
+  list as loadWebhooks,
+  webhooksState,
+  remove as removeWebhook,
+  toggle as toggleWebhook,
+} from '../stores/webhooks'
+import {
+  canManage,
+  load as loadWorkspaces,
+  switchTo,
+  workspaceState,
+} from '../stores/workspace'
+import { initialsOf } from '../utils/format'
+import AuditPanel from './AuditPanel.vue'
+import NewWorkspaceModal from './NewWorkspaceModal.vue'
+
+const props = defineProps<{ modelValue: boolean }>()
+
+const emit = defineEmits<{ (e: 'update:modelValue', value: boolean): void }>()
+
+const toast = useToast({ maxCount: 4 })
+
+const open = computed({
+  get: () => props.modelValue,
+  set: value => emit('update:modelValue', value),
+})
+
+// ─────────────────────────── Tab 定义 ───────────────────────────
+
+const TABS: TabItem[] = [
+  { key: 'workspace', label: '工作区' },
+  { key: 'audit', label: '审计' },
+  { key: 'webhook', label: 'Webhook' },
+  { key: 'push', label: '通知' },
+  { key: 'identity', label: '加密身份' },
+]
+
+const tab = ref('workspace')
+
+// ─────────────────────────── 懒加载 ───────────────────────────
+
+function loadTab(key: string): void {
+  switch (key) {
+    case 'workspace':
+      void loadWorkspaces()
+      break
+    case 'audit':
+      // 已经有数据就不重置（翻到第 3 页后切走再切回来，不该跳回顶部）
+      if (auditState.entries.length === 0) void loadAudit(true)
+      break
+    case 'webhook':
+      void loadWebhooks()
+      break
+    case 'push':
+      void loadPushStatus()
+      break
+    case 'identity':
+      void loadIdentity()
+      break
+    default:
+      break
+  }
+}
+
+watch(
+  () => props.modelValue,
+  isOpen => {
+    if (isOpen) loadTab(tab.value)
+  }
+)
+
+watch(tab, next => {
+  if (!props.modelValue) return
+  loadTab(next)
+})
+
+// ─────────────────────────── 工作区 ───────────────────────────
+
+const newWorkspaceOpen = ref(false)
+const switchingId = ref('')
+const workspaceActionError = ref('')
+
+const ROLE_LABELS: Record<string, string> = {
+  owner: '所有者',
+  admin: '管理员',
+  member: '成员',
+  guest: '访客',
+}
+
+const currentRole = computed(() => workspaceState.current?.role ?? 'guest')
+const canAdminister = computed(() => currentRole.value === 'owner' || currentRole.value === 'admin')
+
+async function onSwitchWorkspace(membership: WorkspaceMembership): Promise<void> {
+  if (switchingId.value !== '') return
+  workspaceActionError.value = ''
+  switchingId.value = membership.workspace.id
+  try {
+    // 成功的话整页会刷新，这一行之后不会继续执行
+    await switchTo(membership.workspace.id)
+  } catch (cause) {
+    workspaceActionError.value = errorMessage(cause)
+  } finally {
+    switchingId.value = ''
+  }
+}
+
+function onWorkspaceCreated(): void {
+  workspaceState.error = null
+  // 列表已由 store 里的 create() 重新拉过；这里只需要把抽屉留在原处等用户点切换
+  loadTab('workspace')
+}
+
+// ─────────────────────────── 审计 ───────────────────────────
+
+/**
+ * AuditPanel 的筛选/翻页/刷新全是 emit，游标与请求由本组件的 store 持有
+ * （审计数据可能同时被设置抽屉与全局面板消费，缓存不该塞进展示组件）。
+ */
+function onActionFilter(value: string): void {
+  void setActionFilter(value)
+}
+
+function onLoadMoreAudit(): void {
+  void loadAudit(false)
+}
+
+function onRefreshAudit(): void {
+  void refreshAudit()
+}
+
+// ─────────────────────────── Webhook ───────────────────────────
+
+const WEBHOOK_EVENT_OPTIONS = [
+  { value: '*', label: '全部事件' },
+  { value: 'message', label: '消息' },
+  { value: 'channel', label: '频道' },
+  { value: 'member', label: '成员' },
+  { value: 'approval', label: '审批' },
+]
+
+const webhookUrl = ref('')
+const webhookEvents = ref<string[]>(['*'])
+const webhookError = ref('')
+const webhookBusyId = ref('')
+
+function eventLabel(value: string): string {
+  const hit = WEBHOOK_EVENT_OPTIONS.find(option => option.value === value)
+  return hit === undefined ? value : hit.label
+}
+
+function toggleWebhookEvent(value: string, checked: boolean): void {
+  if (value === '*') {
+    // '*' 与具体事件互斥：服务端按"任一匹配"判断，混选没有额外语义，只会让人困惑
+    webhookEvents.value = checked ? ['*'] : []
+    return
+  }
+  const withoutStar = webhookEvents.value.filter(item => item !== '*')
+  if (checked) {
+    webhookEvents.value = withoutStar.includes(value) ? withoutStar : [...withoutStar, value]
+  } else {
+    webhookEvents.value = withoutStar.filter(item => item !== value)
+  }
+}
+
+async function submitWebhook(): Promise<void> {
+  webhookError.value = ''
+  try {
+    await createWebhook(webhookUrl.value, webhookEvents.value)
+    webhookUrl.value = ''
+    webhookEvents.value = ['*']
+    toast.addToast({ message: 'Webhook 已创建', type: 'success' })
+  } catch (cause) {
+    webhookError.value = errorMessage(cause)
+  }
+}
+
+async function onToggleWebhook(id: string, enabled: boolean): Promise<void> {
+  if (webhookBusyId.value !== '') return
+  webhookBusyId.value = id
+  try {
+    await toggleWebhook(id, enabled)
+  } catch {
+    // store 已经把服务端 message 写进 webhooksState.error，这里只负责不再抛
+  } finally {
+    webhookBusyId.value = ''
+  }
+}
+
+async function onRemoveWebhook(id: string): Promise<void> {
+  if (webhookBusyId.value !== '') return
+  webhookBusyId.value = id
+  try {
+    await removeWebhook(id)
+  } catch {
+    // 同上
+  } finally {
+    webhookBusyId.value = ''
+  }
+}
+
+function dismissSecret(): void {
+  webhooksState.secret = null
+  webhooksState.secretFor = null
+}
+
+// ─────────────────────────── 通知 ───────────────────────────
+
+const pushSupportReason = computed(() => unsupportedReason())
+
+const PERMISSION_LABELS: Record<NotificationPermission, string> = {
+  granted: '已允许',
+  denied: '已拒绝（需在浏览器地址栏的网站设置里手动改回）',
+  default: '尚未询问',
+}
+
+function permissionLabel(): string {
+  return PERMISSION_LABELS[pushState.permission]
+}
+
+async function onSubscribePush(): Promise<void> {
+  try {
+    await subscribePush()
+    toast.addToast({ message: '推送订阅成功', type: 'success' })
+  } catch {
+    // pushState.error 已经带上具体原因（权限被拒 / 非安全上下文 / 服务端未配置）
+  }
+}
+
+async function onUnsubscribePush(): Promise<void> {
+  try {
+    await unsubscribePush()
+    toast.addToast({ message: '已取消推送订阅', type: 'info' })
+  } catch {
+    // 同上
+  }
+}
+
+// ─────────────────────────── 加密身份 ───────────────────────────
+
+const identityPublicKey = ref('')
+/** 服务端记录的我的公钥（用于提示"本机与服务端不一致"） */
+const identityServerKey = ref('')
+const identityError = ref('')
+const identityBusy = ref(false)
+const identityCryptoSupported = ref(true)
+const copiedField = ref('')
+
+const identityInSync = computed(
+  () => identityPublicKey.value !== '' && identityPublicKey.value === identityServerKey.value
+)
+
+async function loadIdentity(): Promise<void> {
+  identityError.value = ''
+  copiedField.value = ''
+  const me = session.me
+  if (me === null) {
+    identityError.value = '登录状态已失效，请重新登录'
+    return
+  }
+  identityCryptoSupported.value = await e2eeSupported()
+  if (!identityCryptoSupported.value) {
+    identityError.value =
+      '当前环境不支持 WebCrypto（crypto.subtle 不可用）：E2EE 需要 https 或 localhost，http 的局域网地址不算安全上下文'
+    return
+  }
+  try {
+    // 私钥只落在本机 IndexedDB；这里只需要把它对应的公钥导出来展示/上传
+    const pair = await ensureIdentity(me.id)
+    identityPublicKey.value = await publicKeyB64(pair)
+    const identities = await http.listE2eeIdentities()
+    identityServerKey.value =
+      identities.find(item => item.member_id === me.id)?.public_key ?? ''
+  } catch (cause) {
+    identityError.value = errorMessage(cause)
+  }
+}
+
+async function uploadIdentity(): Promise<void> {
+  if (identityPublicKey.value === '' || identityBusy.value) return
+  identityBusy.value = true
+  identityError.value = ''
+  try {
+    const result = await http.putE2eeIdentity(identityPublicKey.value)
+    identityServerKey.value = result.public_key
+    toast.addToast({ message: '公钥已上传', type: 'success' })
+  } catch (cause) {
+    identityError.value = errorMessage(cause)
+  } finally {
+    identityBusy.value = false
+  }
+}
+
+async function copyText(text: string, field: string): Promise<void> {
+  if (text === '') return
+  try {
+    if (typeof navigator === 'undefined' || navigator.clipboard === undefined) {
+      throw new Error('浏览器不允许访问剪贴板（可能不是安全上下文）')
+    }
+    await navigator.clipboard.writeText(text)
+    copiedField.value = field
+    window.setTimeout(() => {
+      if (copiedField.value === field) copiedField.value = ''
+    }, 1500)
+  } catch (cause) {
+    toast.addToast({ message: `复制失败：${errorMessage(cause)}`, type: 'error' })
+  }
+}
+</script>
+
+<template>
+  <NeumorphismDrawer v-model="open" title="设置" position="right" :width="420">
+    <NeumorphismTabs v-model="tab" :tabs="TABS" :size="13">
+      <!-- ───────────── 工作区 ───────────── -->
+      <section v-if="tab === 'workspace'" class="panel">
+        <div class="panel__card">
+          <div class="panel__row">
+            <NeumorphismAvatar
+              :initials="initialsOf(workspaceState.current?.workspace.name ?? 'EchoTeam')"
+              :size="36"
+              shape="rounded"
+            />
+            <div class="panel__stack">
+              <span class="panel__title">
+                {{ workspaceState.current?.workspace.name ?? session.workspace?.name ?? '当前工作区' }}
+              </span>
+              <span class="panel__muted">
+                {{ workspaceState.current?.workspace.description || 'Agent 也是一等成员' }}
+              </span>
+            </div>
+          </div>
+          <div class="panel__meta">
+            <span>角色：{{ ROLE_LABELS[currentRole] ?? currentRole }}</span>
+            <span v-if="canManage()">（你是这个工作区的所有者）</span>
+            <span class="panel__muted">成员身份 {{ session.me?.username ?? '-' }}</span>
+          </div>
+        </div>
+
+        <div class="panel__header">
+          <span class="panel__label">切换工作区</span>
+          <NeumorphismButton
+            :size="28"
+            variant="ghost"
+            :loading="workspaceState.loading"
+            @click="loadTab('workspace')"
+          >
+            刷新
+          </NeumorphismButton>
+        </div>
+
+        <div class="list">
+          <div
+            v-for="membership in workspaceState.list"
+            :key="membership.workspace.id"
+            class="list-item"
+            :class="{ 'list-item--active': membership.workspace.id === workspaceState.current?.workspace.id }"
+          >
+            <NeumorphismAvatar
+              :initials="initialsOf(membership.workspace.name)"
+              :size="28"
+              shape="rounded"
+            />
+            <div class="list-item__body">
+              <span class="list-item__title">{{ membership.workspace.name }}</span>
+              <span class="list-item__sub">
+                {{ ROLE_LABELS[membership.role] ?? membership.role }} ·
+                {{ membership.workspace.description || '无描述' }}
+              </span>
+            </div>
+            <NeumorphismButton
+              v-if="membership.workspace.id !== workspaceState.current?.workspace.id"
+              :size="28"
+              variant="raised"
+              :loading="switchingId === membership.workspace.id"
+              :disabled="switchingId !== ''"
+              @click="onSwitchWorkspace(membership)"
+            >
+              切换
+            </NeumorphismButton>
+            <span v-else class="list-item__badge">当前</span>
+          </div>
+          <p v-if="workspaceState.list.length === 0 && !workspaceState.loading" class="panel__empty">
+            还没有可切换的工作区
+          </p>
+        </div>
+
+        <NeumorphismAlert
+          v-if="workspaceState.error || workspaceActionError"
+          type="error"
+          title="工作区操作失败"
+          :message="workspaceActionError || workspaceState.error || ''"
+          :closable="false"
+        />
+
+        <NeumorphismButton :size="34" variant="primary" @click="newWorkspaceOpen = true">
+          新建工作区
+        </NeumorphismButton>
+        <p class="panel__hint">
+          切换工作区会整页刷新：频道、成员、消息都属于某一个工作区，刷新比逐个 store 热替换更不易出错。
+        </p>
+      </section>
+
+      <!-- ───────────── 审计 ───────────── -->
+      <section v-else-if="tab === 'audit'" class="panel">
+        <NeumorphismAlert
+          v-if="!canAdminister"
+          type="warning"
+          title="权限提示"
+          message="审计日志需要所有者或管理员权限；当前角色请求时会被服务端拒绝。"
+          :closable="false"
+        />
+
+        <!-- AuditPanel（他人提供）：展示筛选/翻页/刷新，数据与游标由本组件的 audit store 喂 -->
+        <AuditPanel
+          :entries="auditState.entries"
+          :loading="auditState.loading"
+          :action-filter="auditState.actionFilter"
+          :has-more="auditState.hasMore"
+          @update:action-filter="onActionFilter"
+          @load-more="onLoadMoreAudit"
+          @refresh="onRefreshAudit"
+        />
+
+        <NeumorphismAlert
+          v-if="auditState.error"
+          type="error"
+          title="审计加载失败"
+          :message="auditState.error"
+          :closable="false"
+        />
+      </section>
+
+      <!-- ───────────── Webhook ───────────── -->
+      <section v-else-if="tab === 'webhook'" class="panel">
+        <div class="panel__header">
+          <span class="panel__label">Webhook</span>
+          <NeumorphismButton :size="28" variant="ghost" :loading="webhooksState.loading" @click="loadTab('webhook')">
+            刷新
+          </NeumorphismButton>
+        </div>
+
+        <NeumorphismAlert
+          v-if="!canAdminister"
+          type="warning"
+          title="权限提示"
+          message="Webhook 的读写需要所有者或管理员权限；当前角色请求时会被服务端拒绝。"
+          :closable="false"
+        />
+
+        <div class="list">
+          <div v-for="hook in webhooksState.list" :key="hook.id" class="list-item list-item--column">
+            <div class="list-item__head">
+              <span class="list-item__title list-item__title--mono">{{ hook.url }}</span>
+              <NeumorphismSwitch
+                :model-value="hook.enabled"
+                :size="24"
+                :disabled="webhookBusyId !== ''"
+                @update:model-value="onToggleWebhook(hook.id, $event)"
+              />
+            </div>
+            <div class="list-item__foot">
+              <span class="list-item__sub">
+                事件：{{ hook.events.map(eventLabel).join(' / ') || '（未订阅）' }}
+                · 密钥 {{ hook.secret }}
+              </span>
+              <NeumorphismButton
+                :size="26"
+                variant="ghost"
+                :loading="webhookBusyId === hook.id"
+                :disabled="webhookBusyId !== ''"
+                @click="onRemoveWebhook(hook.id)"
+              >
+                删除
+              </NeumorphismButton>
+            </div>
+          </div>
+          <p v-if="webhooksState.list.length === 0 && !webhooksState.loading" class="panel__empty">
+            还没有 Webhook
+          </p>
+        </div>
+
+        <div class="panel__card panel__card--form">
+          <span class="panel__label">新建 Webhook</span>
+          <NeumorphismInput
+            v-model="webhookUrl"
+            label="回调地址"
+            placeholder="https://example.com/hooks/echoteam"
+            :size="36"
+          />
+          <div class="chips">
+            <span
+              v-for="option in WEBHOOK_EVENT_OPTIONS"
+              :key="option.value"
+              class="chip"
+              @click="toggleWebhookEvent(option.value, !webhookEvents.includes(option.value))"
+            >
+              <NeumorphismCheckbox
+                :model-value="webhookEvents.includes(option.value)"
+                :size="14"
+                @update:model-value="toggleWebhookEvent(option.value, $event)"
+              />
+              <span>{{ option.label }}</span>
+            </span>
+          </div>
+          <NeumorphismButton
+            :size="32"
+            variant="primary"
+            :loading="webhooksState.creating"
+            :disabled="webhooksState.creating"
+            @click="submitWebhook"
+          >
+            创建
+          </NeumorphismButton>
+        </div>
+
+        <div v-if="webhooksState.secret" class="secret">
+          <!-- 明文 secret 只在这里出现一次（列表接口返回的是打码值） -->
+          <NeumorphismAlert
+            type="success"
+            title="签名密钥（只显示这一次）"
+            :message="webhooksState.secret"
+            closable
+            @close="dismissSecret"
+          />
+          <NeumorphismButton
+            :size="26"
+            variant="ghost"
+            @click="copyText(webhooksState.secret ?? '', 'secret')"
+          >
+            {{ copiedField === 'secret' ? '已复制' : '复制密钥' }}
+          </NeumorphismButton>
+          <p class="panel__hint">
+            服务端用它签名 <code>X-EchoTeam-Signature</code>；关掉这条提示后列表里只会显示打码值。
+          </p>
+        </div>
+
+        <NeumorphismAlert
+          v-if="webhookError || webhooksState.error"
+          type="error"
+          title="Webhook 操作失败"
+          :message="webhookError || webhooksState.error || ''"
+          :closable="false"
+        />
+      </section>
+
+      <!-- ───────────── 通知 ───────────── -->
+      <section v-else-if="tab === 'push'" class="panel">
+        <div class="panel__header">
+          <span class="panel__label">浏览器通知</span>
+          <NeumorphismButton :size="28" variant="ghost" :loading="pushState.loading" @click="loadPushStatus">
+            刷新
+          </NeumorphismButton>
+        </div>
+
+        <NeumorphismAlert
+          v-if="pushSupportReason !== null"
+          type="warning"
+          title="当前环境无法订阅推送"
+          :message="pushSupportReason"
+          :closable="false"
+        />
+
+        <div class="panel__card">
+          <div class="panel__meta panel__meta--column">
+            <span>浏览器通知权限：{{ permissionLabel() }}</span>
+            <span>服务端 VAPID：{{ pushState.enabled ? '已启用' : '未配置（服务端没有推送密钥时不能订阅）' }}</span>
+            <span>当前状态：{{ pushState.subscribed ? '本机已订阅' : '本机未订阅' }}</span>
+            <span>服务端记录的订阅数：{{ pushState.subscriptions }}</span>
+          </div>
+        </div>
+
+        <div class="panel__actions">
+          <NeumorphismButton
+            v-if="!pushState.subscribed"
+            :size="34"
+            variant="primary"
+            :loading="pushState.busy"
+            :disabled="pushState.busy || pushSupportReason !== null || !pushState.enabled"
+            @click="onSubscribePush"
+          >
+            订阅推送
+          </NeumorphismButton>
+          <NeumorphismButton
+            v-else
+            :size="34"
+            variant="raised"
+            :loading="pushState.busy"
+            :disabled="pushState.busy || pushSupportReason !== null"
+            @click="onUnsubscribePush"
+          >
+            取消订阅
+          </NeumorphismButton>
+        </div>
+
+        <p class="panel__hint">
+          {{ pushIsSupported() ? '只有不在线时才会推送：在线时消息走 WebSocket 实时链路。' : '不支持推送时请检查是否通过 https 或 localhost 访问。' }}
+        </p>
+
+        <NeumorphismAlert
+          v-if="pushState.error"
+          type="error"
+          title="推送操作失败"
+          :message="pushState.error"
+          :closable="false"
+        />
+      </section>
+
+      <!-- ───────────── 加密身份 ───────────── -->
+      <section v-else class="panel">
+        <div class="panel__header">
+          <span class="panel__label">本机 E2EE 身份</span>
+          <NeumorphismButton :size="28" variant="ghost" @click="loadIdentity">刷新</NeumorphismButton>
+        </div>
+
+        <NeumorphismAlert
+          v-if="!identityCryptoSupported"
+          type="warning"
+          title="当前环境不支持 E2EE"
+          :message="identityError || '需要 https 或 localhost 才能使用 WebCrypto'"
+          :closable="false"
+        />
+
+        <template v-else>
+          <div class="panel__card">
+            <div class="panel__meta panel__meta--column">
+              <span>算法：ECDH P-256 + HKDF-SHA256 + AES-256-GCM</span>
+              <span>
+                服务端公钥：{{ identityServerKey === '' ? '尚未上传' : identityInSync ? '与本机一致' : '与本机不一致（需重新上传）' }}
+              </span>
+            </div>
+          </div>
+
+          <span class="panel__label">公钥（base64url，65 字节未压缩点）</span>
+          <code class="key-block">{{ identityPublicKey || '正在生成…' }}</code>
+
+          <div class="panel__actions">
+            <NeumorphismButton
+              :size="32"
+              variant="raised"
+              :disabled="identityPublicKey === ''"
+              @click="copyText(identityPublicKey, 'identity')"
+            >
+              {{ copiedField === 'identity' ? '已复制' : '复制公钥' }}
+            </NeumorphismButton>
+            <NeumorphismButton
+              :size="32"
+              variant="primary"
+              :loading="identityBusy"
+              :disabled="identityPublicKey === '' || identityBusy"
+              @click="uploadIdentity"
+            >
+              上传 / 更新公钥
+            </NeumorphismButton>
+          </div>
+
+          <NeumorphismAlert
+            type="info"
+            title="私钥只在这台设备上"
+            message="私钥保存在本机 IndexedDB，从不上传。它丢失（清缓存 / 换设备）后，之前用频道密钥加密的历史消息将无法再解密。"
+            :closable="false"
+          />
+
+          <NeumorphismAlert
+            v-if="identityError"
+            type="error"
+            title="身份操作失败"
+            :message="identityError"
+            :closable="false"
+          />
+        </template>
+      </section>
+    </NeumorphismTabs>
+  </NeumorphismDrawer>
+
+  <NewWorkspaceModal v-model="newWorkspaceOpen" @created="onWorkspaceCreated" />
+</template>
+
+<style scoped lang="scss">
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nm-spacing-md);
+  padding: var(--nm-spacing-xs) 0 var(--nm-spacing-md);
+}
+
+.panel__card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nm-spacing-sm);
+  padding: var(--nm-spacing-md);
+  border-radius: var(--nm-border-radius-md);
+  background-color: var(--nm-surface-raised);
+  box-shadow:
+    2px 2px 6px var(--nm-shadow-dark),
+    -2px -2px 6px var(--nm-shadow-light);
+}
+
+.panel__card--form {
+  gap: var(--nm-spacing-sm);
+}
+
+.panel__row {
+  display: flex;
+  align-items: center;
+  gap: var(--nm-spacing-sm);
+}
+
+.panel__stack {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.panel__title {
+  font-size: var(--nm-font-lg);
+  font-weight: 700;
+  color: var(--nm-text-primary);
+}
+
+.panel__muted {
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-placeholder);
+}
+
+.panel__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--nm-spacing-xs);
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-secondary);
+}
+
+.panel__meta--column {
+  flex-direction: column;
+  gap: 4px;
+}
+
+.panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--nm-spacing-sm);
+}
+
+.panel__label {
+  font-size: var(--nm-font-sm);
+  font-weight: 600;
+  color: var(--nm-text-secondary);
+}
+
+.panel__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--nm-spacing-sm);
+}
+
+.panel__hint {
+  margin: 0;
+  font-size: var(--nm-font-xs);
+  line-height: 1.6;
+  color: var(--nm-text-placeholder);
+}
+
+.panel__empty {
+  margin: 0;
+  padding: var(--nm-spacing-sm);
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-disabled);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nm-spacing-xs);
+}
+
+.list--audit {
+  gap: 2px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding: var(--nm-spacing-xs);
+  border-radius: var(--nm-border-radius-sm);
+  box-shadow:
+    inset 1px 1px 4px var(--nm-shadow-dark),
+    inset -1px -1px 3px var(--nm-shadow-light);
+  scrollbar-width: thin;
+}
+
+.list-item {
+  display: flex;
+  align-items: center;
+  gap: var(--nm-spacing-sm);
+  padding: var(--nm-spacing-xs) var(--nm-spacing-sm);
+  border-radius: var(--nm-border-radius-sm);
+  background-color: var(--nm-surface-color);
+
+  &--active {
+    box-shadow:
+      inset 1px 1px 3px var(--nm-shadow-dark),
+      inset -1px -1px 3px var(--nm-shadow-light);
+  }
+
+  &--column {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+}
+
+.list-item__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--nm-spacing-sm);
+}
+
+.list-item__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--nm-spacing-sm);
+}
+
+.list-item__body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.list-item__title {
+  font-size: var(--nm-font-sm);
+  font-weight: 600;
+  color: var(--nm-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  &--mono {
+    font-family: var(--nm-font-mono);
+    font-weight: 500;
+  }
+}
+
+.list-item__sub {
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-placeholder);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list-item__badge {
+  font-size: 9px;
+  padding: 2px 6px;
+  border-radius: var(--nm-border-radius-full);
+  color: var(--nm-accent-text);
+  background-color: var(--nm-chat-user-bg);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--nm-spacing-xs);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: var(--nm-border-radius-full);
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-secondary);
+  cursor: pointer;
+  background-color: var(--nm-surface-color);
+}
+
+.audit-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 6px;
+  border-radius: var(--nm-border-radius-sm);
+}
+
+.audit-row__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--nm-spacing-sm);
+}
+
+.audit-row__action {
+  font-size: var(--nm-font-xs);
+  font-weight: 600;
+  color: var(--nm-text-primary);
+  font-family: var(--nm-font-mono);
+}
+
+.audit-row__time {
+  font-size: 10px;
+  color: var(--nm-text-disabled);
+  font-variant-numeric: tabular-nums;
+}
+
+.audit-row__sub {
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-secondary);
+}
+
+.audit-row__detail {
+  font-size: 10px;
+  color: var(--nm-text-placeholder);
+  font-family: var(--nm-font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.secret {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--nm-spacing-xs);
+}
+
+.key-block {
+  display: block;
+  padding: var(--nm-spacing-sm);
+  border-radius: var(--nm-border-radius-sm);
+  font-family: var(--nm-font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  color: var(--nm-text-secondary);
+  background-color: var(--nm-chat-sunk-bg);
+  box-shadow:
+    inset 1px 1px 4px var(--nm-shadow-dark),
+    inset -1px -1px 3px var(--nm-shadow-light);
+}
+</style>

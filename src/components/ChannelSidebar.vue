@@ -1,10 +1,14 @@
 <script setup lang="ts">
 /**
- * 左栏：工作区 + 频道列表 + "我"。
+ * 左栏：工作区 + 搜索入口 + 频道列表 + "我"。
  *
  * 频道按 kind 分组用图标区分（公开=消息气泡 / 私有=锁 / 单聊=人），
  * 而不是给每行加一段文字标签——列表要能一眼扫过，标签会挤占名字宽度。
  * 最近消息时间用相对格式（今天时刻 / 昨天 / 周几），这是 IM 侧栏的惯例。
+ *
+ * 未读徽标只读 `unreadState`（由 AppShell 喂 `unread_summary` 帧）：
+ * 侧栏不自己发请求，红点永远只有一个数据来源，切频道时不会出现
+ * "侧栏还显示 3、点进去已经 0"的两份真相。
  */
 import { computed } from 'vue'
 import {
@@ -23,9 +27,16 @@ import {
   channelState,
 } from '../stores/channels'
 import { logout, session } from '../stores/session'
+import { countOf } from '../stores/unread'
 import { formatRelativeTime, initialsOf } from '../utils/format'
 
-const emit = defineEmits<{ (e: 'new-channel'): void }>()
+const emit = defineEmits<{
+  (e: 'new-channel'): void
+  /** 打开搜索：面板由 AppShell 挂（它才知道怎么切频道 + 高亮命中消息） */
+  (e: 'search'): void
+  /** 打开设置抽屉（工作区/审计/Webhook/通知/加密身份）：同样由 AppShell 挂 */
+  (e: 'open-settings'): void
+}>()
 
 // 主题上下文来自 App.vue 的 provideTheme，切换后整个组件树 + document 同步
 const { theme, setTheme } = useTheme()
@@ -41,6 +52,16 @@ function channelIcon(channel: Channel): 'message' | 'lock' | 'users' {
   if (channel.kind === 'dm') return 'users'
   if (channel.kind === 'private') return 'lock'
   return 'message'
+}
+
+/**
+ * 未读徽标的展示文本：>99 归一成 99+（三位数会把侧栏名字挤成省略号），
+ * 0 返回空串，模板里用 v-if 判断，避免渲染一个空红点。
+ */
+function unreadLabel(channel: Channel): string {
+  const count = countOf(channel.id)
+  if (count <= 0) return ''
+  return count > 99 ? '99+' : String(count)
 }
 
 function channelHint(channel: Channel): string {
@@ -68,16 +89,28 @@ function channelHint(channel: Channel): string {
       </div>
     </header>
 
-    <NeumorphismButton
-      class="sidebar__new"
-      variant="raised"
-      :size="32"
-      aria-label="新建频道"
-      @click="emit('new-channel')"
-    >
-      <NeumorphismIcon name="plus" size="sm" />
-      新建频道
-    </NeumorphismButton>
+    <div class="sidebar__actions">
+      <NeumorphismButton
+        class="sidebar__new"
+        variant="raised"
+        :size="32"
+        aria-label="新建频道"
+        @click="emit('new-channel')"
+      >
+        <NeumorphismIcon name="plus" size="sm" />
+        新建频道
+      </NeumorphismButton>
+      <NeumorphismButton
+        variant="raised"
+        shape="square"
+        :size="32"
+        aria-label="搜索消息"
+        title="搜索消息"
+        @click="emit('search')"
+      >
+        <NeumorphismIcon name="search" size="sm" />
+      </NeumorphismButton>
+    </div>
 
     <nav class="sidebar__nav" aria-label="频道列表">
       <div class="sidebar__group">
@@ -99,7 +132,10 @@ function channelHint(channel: Channel): string {
           />
           <span class="channel__name">{{ channelTitle(channel, me?.id ?? '') }}</span>
           <span v-if="channel.last_seq === 0" class="channel__badge">新</span>
-          <span class="channel__time">{{ formatRelativeTime(channel.last_message_at) }}</span>
+          <span v-if="unreadLabel(channel)" class="channel__unread" :aria-label="`${unreadLabel(channel)} 条未读`">
+            {{ unreadLabel(channel) }}
+          </span>
+          <span v-else class="channel__time">{{ formatRelativeTime(channel.last_message_at) }}</span>
         </button>
         <p v-if="roomChannels.length === 0" class="sidebar__empty">还没有频道</p>
       </div>
@@ -122,7 +158,10 @@ function channelHint(channel: Channel): string {
             :tone="channel.id === channelState.currentChannelId ? 'accent' : 'muted'"
           />
           <span class="channel__name">{{ channelTitle(channel, me?.id ?? '') }}</span>
-          <span class="channel__time">{{ formatRelativeTime(channel.last_message_at) }}</span>
+          <span v-if="unreadLabel(channel)" class="channel__unread" :aria-label="`${unreadLabel(channel)} 条未读`">
+            {{ unreadLabel(channel) }}
+          </span>
+          <span v-else class="channel__time">{{ formatRelativeTime(channel.last_message_at) }}</span>
         </button>
       </div>
     </nav>
@@ -134,6 +173,16 @@ function channelHint(channel: Channel): string {
         <span class="sidebar__me-username">@{{ me?.username ?? '-' }}</span>
       </div>
       <NeumorphismThemeToggle :model-value="theme" :size="5" @update:model-value="setTheme" />
+      <NeumorphismButton
+        variant="ghost"
+        shape="square"
+        :size="28"
+        aria-label="设置"
+        title="设置：工作区 / 审计 / Webhook / 通知 / 加密身份"
+        @click="emit('open-settings')"
+      >
+        <NeumorphismIcon name="gear" size="sm" />
+      </NeumorphismButton>
       <NeumorphismButton
         variant="ghost"
         shape="square"
@@ -195,9 +244,16 @@ function channelHint(channel: Channel): string {
   white-space: nowrap;
 }
 
-.sidebar__new {
+.sidebar__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--nm-spacing-xs);
   margin: 0 var(--nm-spacing-xs);
-  width: calc(100% - var(--nm-spacing-md));
+}
+
+.sidebar__new {
+  flex: 1;
+  min-width: 0;
   justify-content: center;
 }
 
@@ -294,6 +350,26 @@ function channelHint(channel: Channel): string {
   border-radius: var(--nm-border-radius-full);
   color: var(--nm-text-on-primary);
   background-color: var(--nm-primary-color);
+}
+
+// 未读徽标：小红点 + 数字。用 error 色而不是主色——未读是"注意我"，
+// 与"选中/品牌"的语义要分开，否则侧栏会一片同色。
+.channel__unread {
+  flex: none;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--nm-border-radius-full);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--nm-text-on-primary);
+  background-color: var(--nm-color-error);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--nm-color-error) 40%, transparent);
 }
 
 .sidebar__me {

@@ -34,11 +34,115 @@ export const messageState = reactive<MessagesState>({
   revision: 0,
 })
 
+/** 回复目标：ComposerBar 上方的"回复某某"小条从这里取。 */
+export interface ReplyTarget {
+  /** 被回复的消息 id（发消息时作为 `reply_to`） */
+  messageId: string
+  /** 展示用的作者名 */
+  senderName: string
+  /** 引用条里的一行摘要 */
+  preview: string
+}
+
+interface MessageUiState {
+  /** 当前正在回复的消息；null = 不回复 */
+  replyTo: ReplyTarget | null
+  /** 正在编辑的消息 id；null = 编辑弹窗关闭 */
+  editingId: string | null
+  /** 正在查看的线程根消息 id；null = 线程面板关闭 */
+  threadRootId: string | null
+  /** 搜索命中需要短暂高亮的消息 id（AppShell 负责滚动与闪烁） */
+  highlightId: string | null
+  /** 线程根消息 id → 已知回复数（"查看线程 (N)" 用） */
+  replyCount: Record<string, number>
+}
+
+/**
+ * 跨组件的消息交互状态（回复 / 编辑 / 线程 / 高亮）。
+ *
+ * 为什么放在 store 而不是组件事件：MessageRow 由 MessageList 直接渲染、
+ * 中间不转发 emit，对话框与输入条又都挂在 AppShell 上——只有一份共享状态
+ * 能让"点消息上的按钮 → 别处弹窗/输入条反应"这条链路成立。
+ */
+export const messageUi = reactive<MessageUiState>({
+  replyTo: null,
+  editingId: null,
+  threadRootId: null,
+  highlightId: null,
+  replyCount: {},
+})
+
 /** 稳定的空数组：避免每次渲染都创建新引用导致子组件无谓更新。 */
 const EMPTY_MESSAGES: Message[] = []
 
 export function messagesOf(channelId: string): Message[] {
   return messageState.byChannel[channelId] ?? EMPTY_MESSAGES
+}
+
+// ─────────────────────────── 消息交互状态的操作入口 ───────────────────────────
+
+export function setReplyTo(target: ReplyTarget | null): void {
+  messageUi.replyTo = target
+}
+
+export function clearReplyTo(): void {
+  messageUi.replyTo = null
+}
+
+export function openEditor(messageId: string): void {
+  messageUi.editingId = messageId
+}
+
+export function closeEditor(): void {
+  messageUi.editingId = null
+}
+
+export function openThread(rootMessageId: string): void {
+  messageUi.threadRootId = rootMessageId
+}
+
+export function closeThread(): void {
+  messageUi.threadRootId = null
+}
+
+/** 搜索命中后短暂高亮：给 AppShell 的滚动逻辑用，2.4s 后由 UI 自动清掉。 */
+export function flashMessage(messageId: string | null): void {
+  messageUi.highlightId = messageId
+}
+
+export function replyCountOf(messageId: string): number {
+  return messageUi.replyCount[messageId] ?? 0
+}
+
+/**
+ * 已经统计过的回复（去重键，见 `replyKeyOf`）。
+ *
+ * 同一条回复会经过多个入口进入 store（history 帧、message_created、重连后
+ * 的重复补发、我们自己乐观插入再被服务端回声替换），必须去重，
+ * 否则"查看线程 (N)"的 N 会随着每次重连一路涨上去。
+ */
+const countedReplies = new Set<string>()
+
+/**
+ * 去重键优先用 `client_msg_id`：本地乐观消息的 id 是 `local:<cid>`，
+ * 服务端回声的 id 是 `msg_xxx`，只有 `client_msg_id` 能证明"这两条是同一条"。
+ * 只用 id 的话，自己发的线程回复会被算两次（本地一次、回声一次）。
+ */
+function replyKeyOf(message: Message): string {
+  const clientMsgId = message.meta?.client_msg_id
+  if (clientMsgId !== null && clientMsgId !== undefined && clientMsgId !== '') {
+    return `cid:${clientMsgId}`
+  }
+  return `id:${message.id}`
+}
+
+function noteReply(message: Message): void {
+  const parentId = message.reply_to
+  if (parentId === null || parentId === undefined || parentId === '') return
+  const key = replyKeyOf(message)
+  if (countedReplies.has(key)) return
+  countedReplies.add(key)
+  messageUi.replyCount[parentId] = (messageUi.replyCount[parentId] ?? 0) + 1
 }
 
 export function hasMoreOf(channelId: string): boolean {
@@ -121,6 +225,8 @@ export function upsertMessage(message: Message): void {
   }
 
   if (clientMsgId !== null) delete messageState.delivery[clientMsgId]
+  // 线程角标依赖"这条消息是不是某条消息的回复"，所有入口都在这里汇合，统一记账
+  noteReply(message)
   touch()
 }
 
@@ -192,22 +298,35 @@ export interface LocalMessageInput {
   senderId: string
   text: string
   clientMsgId: string
+  /**
+   * 完整的待发块（正文 + 附件）。
+   * 带附件时必须给：附件块没法用 `text` 表达，只拿 text 会渲染出一条没有附件的假气泡。
+   */
+  blocks?: Block[]
+  /** 回复目标：乐观气泡也要带引用关系，否则线程角标要等服务端回声才出现 */
+  replyTo?: string | null
 }
 
 /** 乐观插入：立即上屏，网络失败时由 `markSendFailed` 打上失败标记。 */
 export function addLocalMessage(input: LocalMessageInput): Message {
   const now = Date.now()
+  const blocks: Block[] =
+    input.blocks !== undefined && input.blocks.length > 0
+      ? input.blocks
+      : input.text === ''
+        ? []
+        : [{ type: 'text', text: input.text }]
   const message: Message = {
     id: LOCAL_PREFIX + input.clientMsgId,
     channel_id: input.channelId,
     seq: 0,
     sender_id: input.senderId,
-    blocks: [{ type: 'text', text: input.text }],
+    blocks,
     // 本地消息没有"生成中"的概念：失败由 delivery 单独表达
     state: 'final',
     created_at: now,
     updated_at: now,
-    reply_to: null,
+    reply_to: input.replyTo ?? null,
     meta: { client_msg_id: input.clientMsgId },
     // 本地气泡不参与 Agent 触发链计算，depth 固定 0
     depth: 0,
@@ -263,4 +382,11 @@ export function resetMessages(): void {
   messageState.hasMore = {}
   messageState.delivery = {}
   messageState.revision += 1
+  // 交互状态也属于"消息域"：换工作区后不能把上一条线程/编辑目标带过去
+  messageUi.replyTo = null
+  messageUi.editingId = null
+  messageUi.threadRootId = null
+  messageUi.highlightId = null
+  messageUi.replyCount = {}
+  countedReplies.clear()
 }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 主界面外壳：三栏布局 + 实时链路接线。
+ * 主界面外壳：三栏布局 + 实时链路接线 + M1/M2 的界面装配。
  *
  * 为什么把 WS 接线放在 AppShell 而不是 store 里：
  * - 连接的生命周期 = 这个界面的生命周期。登录后挂载、退出登录即卸载，
@@ -10,11 +10,23 @@
  *
  * 所有下行帧都在 `handleFrame` 的 switch 里显式处理：漏掉一种帧类型会被
  * TypeScript 的 never 检查拦住（协议升级时编译器直接指出要补哪一支）。
+ *
+ * 另外这里是少量"跨组件"状态的归属地：
+ * - 搜索抽屉（查询、命中、去抖）只有外壳知道怎么切频道 + 高亮消息；
+ * - 编辑弹窗 / 线程抽屉各挂**一份**，由 `messageUi`（stores/messages.ts）驱动，
+ *   而不是每条消息各挂一份（几百个 Modal 实例的 Teleport 是纯浪费）。
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { NeumorphismAlert, NeumorphismEmpty } from '@echolab-auto/ui-frame'
-import { getToken, listAgents } from '../api/http'
-import { PROTOCOL_VERSION, type ServerFrame } from '../api/types'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import {
+  NeumorphismAlert,
+  NeumorphismButton,
+  NeumorphismDrawer,
+  NeumorphismEmpty,
+  NeumorphismIcon,
+  useToast,
+} from '@echolab-auto/ui-frame'
+import { errorMessage, getToken, listAgents, searchMessages } from '../api/http'
+import { PROTOCOL_VERSION, type ApprovalView, type SearchHit, type ServerFrame } from '../api/types'
 import { realtime, type ConnectionState } from '../api/ws'
 import {
   agentMembers,
@@ -23,22 +35,56 @@ import {
   currentChannel,
   channelTitle,
   isChannelVisible,
+  memberById,
   noteTyping,
   removeChannel,
+  removeMemberById,
   setAgentActivity,
   setCurrentChannel,
   setPresence,
   touchChannel,
   upsertChannel,
+  upsertMember,
 } from '../stores/channels'
-import { applyAck, applyDelta, applyState, setHistory, upsertMessage } from '../stores/messages'
+import {
+  applyAck,
+  applyDelta,
+  applyState,
+  clearReplyTo,
+  closeEditor,
+  closeThread,
+  flashMessage,
+  messageState,
+  messageUi,
+  messagesOf,
+  setHistory,
+  upsertMessage,
+} from '../stores/messages'
+import {
+  decide as decideApprovalInStore,
+  isDeciding,
+  loadPending,
+  pendingOf,
+  resetApprovals,
+  upsert as upsertApproval,
+} from '../stores/approvals'
 import { applyHello, applySnapshot, session } from '../stores/session'
+import { applyUnreadSummary, markRead, noteIncomingMessage, resetUnread } from '../stores/unread'
 import ChannelSidebar from './ChannelSidebar.vue'
 import ComposerBar from './ComposerBar.vue'
 import ConnectionBadge from './ConnectionBadge.vue'
+import ApprovalCard from './ApprovalCard.vue'
+import CallBar from './CallBar.vue'
+import EditMessageModal from './EditMessageModal.vue'
 import MemberPanel from './MemberPanel.vue'
 import MessageList from './MessageList.vue'
 import NewChannelModal from './NewChannelModal.vue'
+import SearchPanel from './SearchPanel.vue'
+import SettingsDrawer from './SettingsDrawer.vue'
+import ThreadPanel from './ThreadPanel.vue'
+import { callState, handleFrame as handleCallFrame, startCall } from '../stores/call'
+
+const toast = useToast({ maxCount: 4 })
 
 interface Banner {
   type: 'error' | 'warning' | 'info' | 'success'
@@ -49,6 +95,8 @@ interface Banner {
 const connection = ref<ConnectionState>(realtime.connectionState)
 const banner = ref<Banner | null>(null)
 const showNewChannel = ref(false)
+/** 消息流容器：滚动/高亮都从它里面找（MessageList 内部渲染，外壳只做 querySelector） */
+const mainRef = ref<HTMLElement | null>(null)
 
 let offFrame: (() => void) | null = null
 let offState: (() => void) | null = null
@@ -65,6 +113,17 @@ const title = computed(() => {
 const onlineAgents = computed(
   () => agentMembers.value.filter(member => member.presence !== 'offline').length
 )
+
+/** 当前频道的待审批列表（服务端按频道广播，因此只在当前频道上提示）。 */
+const pendingApprovals = computed<ApprovalView[]>(() => {
+  const channel = currentChannel.value
+  return channel === null ? [] : pendingOf(channel.id)
+})
+
+function nameOf(memberId: string | null | undefined): string | undefined {
+  if (memberId === null || memberId === undefined || memberId === '') return undefined
+  return memberById(memberId)?.display_name ?? memberId
+}
 
 function showBanner(type: Banner['type'], titleText: string, message: string): void {
   banner.value = { type, title: titleText, message }
@@ -108,6 +167,8 @@ function handleFrame(frame: ServerFrame): void {
       applySnapshot(frame.workspace, frame.me)
       applyChannelSnapshot(frame.channels, frame.members)
       subscribeKnownChannels()
+      // 重连 / 切工作区后补拉待审批：不补的话"我不在线时产生的审批"永远不出现
+      void loadPending()
       break
     }
     case 'history': {
@@ -118,6 +179,13 @@ function handleFrame(frame: ServerFrame): void {
       upsertMessage(frame.message)
       // 侧栏的"最近消息时间 / 新消息标记"靠水位推进
       touchChannel(frame.message.channel_id, frame.message.seq, frame.message.created_at)
+      // 别人发来的消息立刻点亮红点（服务端不会因"新消息"推 unread_summary，
+      // 只在自己的 read 帧 / 订阅 / 连接时推；本地乐观 +1 由下次汇总覆盖）
+      noteIncomingMessage({
+        channelId: frame.message.channel_id,
+        seq: frame.message.seq,
+        fromSelf: frame.message.sender_id === (session.me?.id ?? ''),
+      })
       break
     }
     case 'message_updated': {
@@ -159,6 +227,33 @@ function handleFrame(frame: ServerFrame): void {
       applyAck(frame.client_msg_id, frame.message_id)
       break
     }
+    case 'member_changed': {
+      // 邀请、改角色、停用、转移所有权都走这一帧：直接覆盖成员表里的那一行
+      upsertMember(frame.member)
+      break
+    }
+    case 'member_removed': {
+      removeMemberById(frame.member_id)
+      break
+    }
+    case 'approval_requested':
+    case 'approval_decided': {
+      // 两种帧的数据形状一样（都是完整的 ApprovalView），用同一个 upsert 收敛
+      upsertApproval(frame.approval)
+      break
+    }
+    case 'unread_summary': {
+      applyUnreadSummary(frame.counts)
+      break
+    }
+    case 'call_state':
+    case 'call_signal': {
+      // 通话状态与 SDP/ICE 信令全部交给 call store：
+      // WebRTC 协商是有状态的（要先 setRemoteDescription 才能处理 candidate），
+      // 所以不能在这里拆分处理，统一进 store 由它按顺序消化。
+      handleCallFrame(frame)
+      break
+    }
     case 'error': {
       // 服务端 message 原样展示（不做文案改写）
       showBanner('error', `服务端错误（${frame.code}）`, frame.message)
@@ -178,10 +273,222 @@ function assertNever(value: never): void {
   void value
 }
 
+/** 发起通话；失败只弹提示，不中断界面。 */
+async function startAudioCall(): Promise<void> {
+  const channel = currentChannel.value
+  if (channel === null) return
+  await startCall(channel.id, 'audio')
+  if (callState.error !== null) showBanner('error', '无法发起通话', callState.error)
+}
+
+async function startVideoCall(): Promise<void> {
+  const channel = currentChannel.value
+  if (channel === null) return
+  await startCall(channel.id, 'video')
+  if (callState.error !== null) showBanner('error', '无法发起通话', callState.error)
+}
+
 function handleChannelCreated(channelId: string): void {
   setCurrentChannel(channelId)
   subscribeKnownChannels()
 }
+
+// ─────────────────────────── 未读 ───────────────────────────
+
+/** 当前频道已加载消息里最大的 seq（本地消息 seq=0，跳过）。 */
+function latestSeqOf(channelId: string): number {
+  const list = messagesOf(channelId)
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const message = list[i]
+    if (message !== undefined && message.seq > 0) return message.seq
+  }
+  return 0
+}
+
+/**
+ * 把当前频道标成已读。
+ *
+ * 用"已渲染出来的最大 seq"而不是 `channel.last_seq`：后者是服务端水位，
+ * 可能比本地真正看到的更靠前（例如历史页还没到），用它会把没看过的也标已读。
+ */
+function markCurrentRead(): void {
+  const channel = currentChannel.value
+  if (channel === null) return
+  const seq = latestSeqOf(channel.id)
+  if (seq > 0) markRead(channel.id, seq)
+}
+
+/** 用户是否停在消息流底部：只有在底部时新消息才算"看到了"。 */
+const atBottom = ref(true)
+/** MessageList 的滚动容器是 DOM 里唯一的 role=log（语义属性，不依赖它的私有 class）。 */
+function messageScrollerOf(target: EventTarget | null): HTMLElement | null {
+  return target instanceof HTMLElement && target.getAttribute('role') === 'log' ? target : null
+}
+
+function handleAnyScroll(event: Event): void {
+  const scroller = messageScrollerOf(event.target)
+  if (scroller === null) return
+  const remaining = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight
+  atBottom.value = remaining <= 48
+  if (atBottom.value) markCurrentRead()
+}
+
+// 切频道：MessageList 总会落到最底部，因此先把 atBottom 归真，
+// 等它渲染完再标已读（历史帧可能还没到，watcher 会在消息到达后补一次）。
+watch(
+  () => channelState.currentChannelId,
+  () => {
+    atBottom.value = true
+    // 换频道意味着上下文变了：回复目标、编辑弹窗、线程抽屉都不能留着
+    clearReplyTo()
+    closeEditor()
+    closeThread()
+    void nextTick(markCurrentRead)
+  }
+)
+
+// 消息内容变化：停在底部就顺手把新消息标已读（流式输出也会触发，但 markRead 幂等）
+watch(
+  () => messageState.revision,
+  () => {
+    if (atBottom.value) markCurrentRead()
+  }
+)
+
+// ─────────────────────────── 搜索 ───────────────────────────
+
+const showSearch = ref(false)
+/** 设置抽屉（工作区/审计/Webhook/通知/加密身份）。 */
+const showSettings = ref(false)
+const searchQuery = ref('')
+const searchHits = ref<SearchHit[]>([])
+const searchLoading = ref(false)
+
+/** 只用来丢弃过期响应：快速输入时先发的请求可能后返回。 */
+let searchToken = 0
+let searchTimer: ReturnType<typeof setTimeout> | null = null
+
+const memberNames = computed<Record<string, string>>(() => {
+  const map: Record<string, string> = {}
+  for (const member of channelState.members) map[member.id] = member.display_name
+  return map
+})
+
+watch(searchQuery, value => {
+  if (searchTimer !== null) {
+    clearTimeout(searchTimer)
+    searchTimer = null
+  }
+  const query = value.trim()
+  if (query.length < 2) {
+    // 服务端要求至少 2 个字符；不足就直接清空，不打无效请求
+    searchHits.value = []
+    searchLoading.value = false
+    return
+  }
+  searchLoading.value = true
+  searchTimer = setTimeout(() => {
+    searchTimer = null
+    void runSearch(query)
+  }, 300)
+})
+
+async function runSearch(query: string): Promise<void> {
+  const token = ++searchToken
+  try {
+    const hits = await searchMessages(query, 30)
+    if (token === searchToken) searchHits.value = hits
+  } catch (cause) {
+    if (token === searchToken) {
+      searchHits.value = []
+      showBanner('error', '搜索失败', errorMessage(cause))
+    }
+  } finally {
+    if (token === searchToken) searchLoading.value = false
+  }
+}
+
+function openSearch(): void {
+  showSearch.value = true
+}
+
+function closeSearch(): void {
+  showSearch.value = false
+  searchQuery.value = ''
+  searchHits.value = []
+  searchLoading.value = false
+}
+
+/**
+ * 选中一条命中：切频道 → 关抽屉 → 滚动到那条消息并闪一下。
+ *
+ * 高亮走 DOM 而不是把 highlightId 传进 MessageList（那个组件由别人维护），
+ * 用 `data-message-id` 属性定位；class 由 MessageRow 自己的 scoped 样式定义。
+ */
+async function revealMessage(messageId: string): Promise<void> {
+  // 两帧：一帧等 MessageList 的 channelId watcher 完成渲染，一帧等浏览器布局
+  await nextTick()
+  await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+  const main = mainRef.value
+  if (main === null) return
+  const rows = main.querySelectorAll<HTMLElement>('[data-message-id]')
+  for (const row of Array.from(rows)) {
+    if (row.dataset.messageId !== messageId) continue
+    row.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    row.classList.add('chat-row--flash', 'system-row--flash')
+    window.setTimeout(() => {
+      row.classList.remove('chat-row--flash', 'system-row--flash')
+    }, 2400)
+    // 搜索命中可能早于历史帧到达：再等一拍重试一次（只在没找到时才会走到这里）
+    return
+  }
+}
+
+/** SearchPanel 的 select 只保证这两个字段可用，这里按最小结构接收（不用整包 SearchHit） */
+interface SearchHitRef {
+  message: { id: string; channel_id: string }
+}
+
+function onSearchSelect(hit: SearchHitRef): void {
+  setCurrentChannel(hit.message.channel_id)
+  closeSearch()
+  flashMessage(hit.message.id)
+  void revealMessage(hit.message.id)
+}
+
+// ─────────────────────────── 审批 ───────────────────────────
+
+async function handleDecide(id: string, approved: boolean, note?: string): Promise<void> {
+  try {
+    await decideApprovalInStore(id, approved, note)
+  } catch (cause) {
+    toast.addToast({ message: errorMessage(cause), type: 'error' })
+  }
+}
+
+// ─────────────────────────── 编辑 / 线程 ───────────────────────────
+
+const editingMessage = computed(() => {
+  const id = messageUi.editingId
+  if (id === null) return null
+  return messagesOf(channelState.currentChannelId).find(message => message.id === id) ?? null
+})
+
+const editOpen = computed({
+  get: () => messageUi.editingId !== null,
+  set: (value: boolean) => {
+    if (!value) closeEditor()
+  },
+})
+
+const threadOpen = computed({
+  get: () => messageUi.threadRootId !== null,
+  set: (value: boolean) => {
+    if (!value) closeThread()
+  },
+})
+
+const threadChannelId = computed(() => channelState.currentChannelId)
 
 onMounted(() => {
   const token = getToken()
@@ -206,6 +513,12 @@ onMounted(() => {
     .catch(() => {
       /* 非关键信息：拿不到就显示 0，不打断主流程 */
     })
+
+  // 待审批同样需要一次补拉（WS 只推增量）；无权限的成员会在 store 里被静默忽略
+  void loadPending()
+
+  // 滚动是"标已读"的触发源之一；scroll 不冒泡，只能用捕获阶段监听
+  document.addEventListener('scroll', handleAnyScroll, true)
 })
 
 onBeforeUnmount(() => {
@@ -217,6 +530,15 @@ onBeforeUnmount(() => {
     clearTimeout(bannerTimer)
     bannerTimer = null
   }
+  if (searchTimer !== null) {
+    clearTimeout(searchTimer)
+    searchTimer = null
+  }
+  document.removeEventListener('scroll', handleAnyScroll, true)
+  // 退出登录 / 换工作区会让外壳卸载：红点与审批属于"上一个身份"，必须清掉。
+  // （session.logout() 只负责 channels/messages，它由 M0 维护，这里补上 M1/M2 的两份状态）
+  resetUnread()
+  resetApprovals()
   // 单例连接由外壳独占：离开界面（含退出登录）就断开
   realtime.disconnect()
 })
@@ -236,14 +558,52 @@ onBeforeUnmount(() => {
         </span>
       </div>
       <span class="shell__spacer" />
+      <!-- 通话入口：只有在频道里且没有正在进行时的通话时才显示，
+           避免出现"点了没反应"（store 会拒绝第二通） -->
+      <NeumorphismButton
+        v-if="currentChannel && callState.current === null"
+        variant="ghost"
+        shape="square"
+        :size="30"
+        title="发起语音通话"
+        aria-label="发起语音通话"
+        @click="startAudioCall"
+      >
+        语音
+      </NeumorphismButton>
+      <NeumorphismButton
+        v-if="currentChannel && callState.current === null"
+        variant="ghost"
+        shape="square"
+        :size="30"
+        title="发起视频通话"
+        aria-label="发起视频通话"
+        @click="startVideoCall"
+      >
+        视频
+      </NeumorphismButton>
+      <NeumorphismButton
+        variant="ghost"
+        shape="square"
+        :size="30"
+        title="搜索消息"
+        aria-label="搜索消息"
+        @click="openSearch"
+      >
+        <NeumorphismIcon name="search" size="sm" />
+      </NeumorphismButton>
       <span class="shell__agents">{{ onlineAgents }} 个 Agent 在线</span>
       <ConnectionBadge :state="connection" />
     </header>
 
     <div class="shell__body">
-      <ChannelSidebar @new-channel="showNewChannel = true" />
+      <ChannelSidebar
+        @new-channel="showNewChannel = true"
+        @search="openSearch"
+        @open-settings="showSettings = true"
+      />
 
-      <main class="shell__main">
+      <main ref="mainRef" class="shell__main">
         <NeumorphismAlert
           v-if="banner"
           class="shell__banner"
@@ -253,6 +613,23 @@ onBeforeUnmount(() => {
           closable
           @close="banner = null"
         />
+
+        <!-- 待审批卡片：压在消息流上方，因为它是"阻塞 wait"的——Agent 停在这里等回答 -->
+        <section v-if="pendingApprovals.length > 0" class="shell__approvals" aria-label="待审批的工具调用">
+          <span class="shell__approvals-title">
+            <NeumorphismIcon name="warning" size="xs" />
+            有 {{ pendingApprovals.length }} 个工具调用在等待你的决定
+          </span>
+          <ApprovalCard
+            v-for="approval in pendingApprovals"
+            :key="approval.id"
+            :approval="approval"
+            :agent-name="nameOf(approval.agent_id)"
+            :decider-name="nameOf(approval.decided_by)"
+            :busy="isDeciding(approval.id)"
+            @decide="(approved: boolean, note?: string) => handleDecide(approval.id, approved, note)"
+          />
+        </section>
 
         <template v-if="currentChannel">
           <MessageList :channel-id="currentChannel.id" />
@@ -270,6 +647,36 @@ onBeforeUnmount(() => {
     </div>
 
     <NewChannelModal v-model="showNewChannel" @created="channel => handleChannelCreated(channel.id)" />
+
+    <!-- 搜索：输入去抖 300ms，选中后切频道并高亮 -->
+    <NeumorphismDrawer v-model="showSearch" title="搜索消息" position="right" :width="460" @close="closeSearch">
+      <!-- 输入去抖 300ms（见 watch），选中后切频道并高亮 -->
+      <SearchPanel
+        :hits="searchHits"
+        :loading="searchLoading"
+        :query="searchQuery"
+        :member-names="memberNames"
+        @update:query="(value: string) => (searchQuery = value)"
+        @select="onSearchSelect"
+        @close="closeSearch"
+      />
+    </NeumorphismDrawer>
+
+    <!-- 编辑：全界面只有一份实例，由 messageUi.editingId 驱动 -->
+    <EditMessageModal v-model="editOpen" :message="editingMessage" />
+
+    <!-- 设置抽屉：工作区 / 审计 / Webhook / 通知 / 加密身份 -->
+    <SettingsDrawer v-model="showSettings" />
+
+    <!-- 通话浮层：由 call store 驱动，安静时什么都不渲染 -->
+    <CallBar />
+
+    <!-- 线程：同样只有一份实例 -->
+    <ThreadPanel
+      v-model="threadOpen"
+      :root-message-id="messageUi.threadRootId"
+      :channel-id="threadChannelId"
+    />
   </div>
 </template>
 
@@ -367,37 +774,24 @@ onBeforeUnmount(() => {
   margin: var(--nm-spacing-sm) var(--nm-spacing-md) 0;
 }
 
-.shell__placeholder {
-  flex: 1;
-  display: grid;
-  place-items: center;
-  padding: var(--nm-spacing-lg);
+.shell__approvals {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--nm-spacing-xs);
+  max-height: 40vh;
+  overflow-y: auto;
+  margin: var(--nm-spacing-sm) var(--nm-spacing-md) 0;
+  scrollbar-width: thin;
 }
 
-// 窄屏：先牺牲成员面板，再收窄侧栏；IM 的主任务（读消息 + 回复）优先
-@media (max-width: 1180px) {
-  .shell__body {
-    grid-template-columns: 240px minmax(0, 1fr);
-  }
-
-  .shell__body > :last-child {
-    display: none;
-  }
+.shell__approvals-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--nm-spacing-xs);
+  font-size: var(--nm-font-xs);
+  font-weight: 600;
+  color: var(--nm-color-warning);
 }
 
-@media (max-width: 860px) {
-  .shell__body {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .shell__body > :first-child {
-    display: none;
-  }
-
-  .shell__brand-sub,
-  .shell__channel-topic,
-  .shell__agents {
-    display: none;
-  }
-}
 </style>

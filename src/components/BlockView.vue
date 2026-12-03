@@ -9,12 +9,54 @@
  * ChatFold 是 ui-frame 提供的原子（负责折叠行为 + 新拟态凹陷井），
  * 这里只负责"折叠标题里放什么"——与 examples/pages/ChatPage.vue 的组装一致。
  */
+import { watchEffect } from 'vue'
 import { NeumorphismIcon } from '@echolab-auto/ui-frame'
 import { ChatFold } from '@echolab-auto/ui-frame/chat'
 import type { Block, ToolStatus } from '../api/types'
 import { formatBytes } from '../utils/format'
+import { session } from '../stores/session'
+import { cachedPlaintext, decryptFailure, primeDecrypt } from '../stores/e2ee'
 
-defineProps<{ block: Block }>()
+const props = withDefaults(
+  defineProps<{
+    block: Block
+    /** 加密块需要这三个上下文才能解出明文并命中缓存。 */
+    channelId?: string
+    messageId?: string
+    blockIndex?: number
+    /** 是否正在流式输出（密文块在流式时还没写全，不该尝试解密）。 */
+    streaming?: boolean
+  }>(),
+  { channelId: '', messageId: '', blockIndex: 0, streaming: false },
+)
+
+/**
+ * 密文块在渲染时按需解密。
+ *
+ * 为什么不在消息入库时批量解密：解密要 `channelId + messageId + 块下标` 三元组
+ * 做缓存键，渲染点天然都有；而入库处要为每条消息拼上下文，且"没有信封时收到的
+ * 历史消息"会在每次拉历史时重复尝试解密（必然失败，纯浪费）。
+ */
+watchEffect(() => {
+  if (props.block.type !== 'encrypted') return
+  const me = session.me
+  if (me === null) return
+  const channelId = props.channelId
+  const messageId = props.messageId
+  if (channelId === '' || messageId === '') return
+  if (props.streaming) return
+  void primeDecrypt(channelId, messageId, props.blockIndex, props.block, me.id)
+})
+
+function plaintextOfEncrypted(): string | undefined {
+  if (props.block.type !== 'encrypted') return undefined
+  return cachedPlaintext(props.channelId, props.messageId, props.blockIndex)
+}
+
+function failureOfEncrypted(): string | undefined {
+  if (props.block.type !== 'encrypted') return undefined
+  return decryptFailure(props.channelId, props.messageId, props.blockIndex)
+}
 
 const toolStatusLabel: Record<ToolStatus, string> = {
   running: '运行中',
@@ -73,6 +115,18 @@ const toolStatusLabel: Record<ToolStatus, string> = {
   <!-- 系统提示：左侧细条 + 次要色，存在感弱于气泡正文 -->
   <div v-else-if="block.type === 'notice'" class="block block--notice">{{ block.text }}</div>
 
+  <!-- 密文块（M4）：解出来就显示明文，解不出就说清原因 -->
+  <div v-else-if="block.type === 'encrypted'" class="block block--encrypted">
+    <template v-if="plaintextOfEncrypted() !== undefined">
+      {{ plaintextOfEncrypted() }}
+    </template>
+    <span v-else-if="failureOfEncrypted() !== undefined" class="block--encrypted__error">
+      <NeumorphismIcon name="warning" size="xs" />
+      无法解密：{{ failureOfEncrypted() }}
+    </span>
+    <span v-else class="block--encrypted__pending">解密中…</span>
+  </div>
+
   <!-- 附件（M2 才会上传，协议已定，先渲染出来） -->
   <a
     v-else-if="block.type === 'attachment'"
@@ -90,6 +144,28 @@ const toolStatusLabel: Record<ToolStatus, string> = {
 <style scoped lang="scss">
 .block {
   min-width: 0;
+}
+
+.block--encrypted {
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.65;
+  max-height: 420px;
+  overflow: auto;
+}
+
+.block--encrypted__error {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--nm-spacing-xs);
+  color: var(--nm-text-secondary);
+  font-size: var(--nm-font-sm);
+}
+
+.block--encrypted__pending {
+  color: var(--nm-text-secondary);
+  font-size: var(--nm-font-sm);
+  font-style: italic;
 }
 
 .block--text {

@@ -20,6 +20,7 @@ import type { Channel, ChannelKind, Member } from '../api/types'
 import { createChannel } from '../api/http'
 import { errorMessage } from '../api/http'
 import { channelState } from '../stores/channels'
+import { distributeChannelKey, e2eeState } from '../stores/e2ee'
 import { session } from '../stores/session'
 import { initialsOf } from '../utils/format'
 
@@ -35,6 +36,8 @@ const toast = useToast({ maxCount: 4 })
 const name = ref('')
 const topic = ref('')
 const kind = ref<ChannelKind>('public')
+/** M4：加密频道（只允许私有/单聊；创建后要为每个成员分发密钥信封）。 */
+const encrypted = ref(false)
 const selectedMemberIds = ref<string[]>([])
 const error = ref('')
 const submitting = ref(false)
@@ -57,6 +60,7 @@ watch(
     name.value = ''
     topic.value = ''
     kind.value = 'public'
+    encrypted.value = false
     selectedMemberIds.value = []
     error.value = ''
     submitting.value = false
@@ -93,9 +97,20 @@ async function submit(): Promise<void> {
       name: channelName,
       topic: topic.value.trim(),
       kind: kind.value,
+      encrypted: encrypted.value,
       // 服务端会自动补齐发起人，但显式带上自己更直观
       member_ids: [me.id, ...selectedMemberIds.value],
     })
+    // 加密频道：创建后立刻生成频道密钥并给每个成员写入信封。
+    // 这一步失败不算创建失败（频道已经存在），但要明确告知——否则用户以为
+    // 加密生效了，实际没人拿得到密钥。
+    if (channel.encrypted) {
+      const entry = await distributeChannelKey(channel, me.id, channel.member_ids)
+      if (entry === null) {
+        error.value = e2eeState.error === '' ? '密钥分发失败' : `密钥分发失败：${e2eeState.error}`
+        toast.addToast({ message: `频道已创建，但密钥分发失败`, type: 'error' })
+      }
+    }
     toast.addToast({ message: `频道「${channel.name}」已创建`, type: 'success' })
     emit('created', channel)
     open.value = false
@@ -154,6 +169,11 @@ async function submit(): Promise<void> {
         </div>
         <span class="new-channel__hint">
           {{ kind === 'public' ? '工作区所有成员可见' : '仅被邀请的成员可见' }}
+          <br />
+          <span v-if="kind === 'private'" class="new-channel__encrypted">
+            <NeumorphismSwitch v-model="encrypted" :size="12" />
+            端到端加密（服务端读不到正文；Agent 无法加入）
+          </span>
         </span>
       </div>
 

@@ -253,6 +253,8 @@ export interface CreateChannelRequest {
   topic?: string
   kind?: ChannelKind
   member_ids?: string[]
+  /** M4：加密频道（只允许 private/dm；Agent 不能加入）。 */
+  encrypted?: boolean
 }
 
 export interface PostMessageRequest {
@@ -693,6 +695,14 @@ export function isBlock(value: unknown): value is Block {
         isString(value.url) &&
         (value.mime === undefined || isString(value.mime)) &&
         (value.size === undefined || isNumber(value.size))
+      )
+    // M4 密文块：少认识一种块类型会让**整条 history 帧**被脏帧守卫丢掉
+    // （守卫是 all-or-nothing），症状是"加密频道一条消息都不显示"。
+    case 'encrypted':
+      return (
+        isString(value.ciphertext) &&
+        isString(value.nonce) &&
+        isNumber(value.key_version)
       )
     default:
       return false

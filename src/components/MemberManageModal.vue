@@ -1,0 +1,528 @@
+<script setup lang="ts">
+/**
+ * 成员管理（M1）：邀请 / 改角色 / 停用 / 移除 / 转移所有权。
+ *
+ * 权限策略是"前端先灰掉 + 服务端仍会拒"的双层：
+ * 前端禁用只是省一次必然失败的往返，**不是**授权——真正的判定在
+ * `Permissions::allow`（服务端 permissions.rs）。所以这里所有写操作都把
+ * 服务端返回的 message 原样抛给用户，不做文案改写（否则两端口径会对不上）。
+ *
+ * 角色下拉的规则（与 http_admin.rs 对齐）：
+ * - `owner` 不能在这里"选出来"：所有权只能通过独立的转移接口交接
+ *   （服务端会直接拒绝邀请/修改成 owner），所以 owner 那一行显示标签而不是下拉；
+ * - `admin` 只有 owner 能授予（服务端 invite_member / update_member 都有这条校验）；
+ * - 自己的角色不能改（"避免自封管理员"），因此自己那一行的下拉是禁用的。
+ */
+import { computed, reactive, ref, watch } from 'vue'
+import {
+  NeumorphismAlert,
+  NeumorphismAvatar,
+  NeumorphismButton,
+  NeumorphismIcon,
+  NeumorphismInput,
+  NeumorphismModal,
+  NeumorphismSelect,
+  NeumorphismSwitch,
+  NeumorphismTag,
+  useToast,
+} from '@echolab-auto/ui-frame'
+import type { NeumorphismSelectOption } from '@echolab-auto/ui-frame'
+import {
+  errorMessage,
+  inviteMember,
+  removeMember,
+  transferOwnership,
+  updateMember,
+} from '../api/http'
+import type { Member, Role } from '../api/types'
+import { channelState, upsertMember } from '../stores/channels'
+import { session } from '../stores/session'
+import { initialsOf } from '../utils/format'
+
+const props = defineProps<{ modelValue: boolean }>()
+
+const emit = defineEmits<{ (e: 'update:modelValue', value: boolean): void }>()
+
+const toast = useToast({ maxCount: 4 })
+
+const open = computed({
+  get: () => props.modelValue,
+  set: (value: boolean) => emit('update:modelValue', value),
+})
+
+const me = computed(() => session.me)
+const isOwner = computed(() => me.value?.role === 'owner')
+const canManage = computed(() => me.value?.role === 'owner' || me.value?.role === 'admin')
+
+const members = computed<Member[]>(() => channelState.members)
+
+// ─────────────────────────── 角色下拉 ───────────────────────────
+
+const ROLE_LABEL: Record<Role, string> = {
+  owner: '所有者',
+  admin: '管理员',
+  member: '成员',
+  guest: '访客',
+}
+
+/**
+ * 可授予的角色。`admin` 在非 owner 视角下 disabled 而不是隐藏：
+ * 隐藏会让人以为"这个版位不存在"，置灰 + 提示才能解释规则。
+ */
+const roleOptions = computed<NeumorphismSelectOption[]>(() => [
+  { label: ROLE_LABEL.admin, value: 'admin', disabled: !isOwner.value },
+  { label: ROLE_LABEL.member, value: 'member' },
+  { label: ROLE_LABEL.guest, value: 'guest' },
+])
+
+/** 单行是否允许改角色 / 停用 / 移除。 */
+function canEditRole(member: Member): boolean {
+  if (!canManage.value) return false
+  if (member.role === 'owner') return false
+  if (member.id === me.value?.id) return false
+  // admin 之间平级：只有 owner 能改 admin（与服务端一致）
+  if (member.role === 'admin' && !isOwner.value) return false
+  return true
+}
+
+function canToggleDisabled(member: Member): boolean {
+  return canEditRole(member)
+}
+
+function canRemove(member: Member): boolean {
+  if (member.role === 'owner') return false
+  if (member.id === me.value?.id) return false
+  if (!canManage.value) return false
+  if (member.role === 'admin' && !isOwner.value) return false
+  return true
+}
+
+// ─────────────────────────── 行级修改 ───────────────────────────
+
+/** 正在提交的成员 id：逐行禁用，避免连点发出两次 PATCH。 */
+const busyMemberId = ref<string | null>(null)
+
+async function changeRole(member: Member, value: string | number | (string | number)[] | undefined): Promise<void> {
+  if (typeof value !== 'string') return
+  const role = value as Role
+  if (role === member.role) return
+  if (role === 'owner') {
+    // owner 只能转移（见文件头注释）：这条分支理论上不会走到，防御性保留
+    toast.addToast({ message: '所有权只能通过「转移所有权」交接', type: 'warning' })
+    return
+  }
+  busyMemberId.value = member.id
+  try {
+    const updated = await updateMember(member.id, { role })
+    upsertMember(updated)
+    toast.addToast({ message: `${member.display_name} 的角色已改为${ROLE_LABEL[role]}`, type: 'success' })
+  } catch (cause) {
+    // 服务端 message 原样展示
+    toast.addToast({ message: errorMessage(cause), type: 'error' })
+  } finally {
+    busyMemberId.value = null
+  }
+}
+
+async function toggleDisabled(member: Member, disabled: boolean): Promise<void> {
+  busyMemberId.value = member.id
+  try {
+    const updated = await updateMember(member.id, { disabled })
+    upsertMember(updated)
+    toast.addToast({
+      message: `${member.display_name} 已${disabled ? '停用' : '启用'}`,
+      type: 'success',
+    })
+  } catch (cause) {
+    toast.addToast({ message: errorMessage(cause), type: 'error' })
+  } finally {
+    busyMemberId.value = null
+  }
+}
+
+// ─────────────────────────── 二次确认（移除 / 转移） ───────────────────────────
+
+interface PendingAction {
+  title: string
+  message: string
+  confirmLabel: string
+  /** 真正执行的动作 */
+  run: () => Promise<void>
+}
+
+const pendingAction = ref<PendingAction | null>(null)
+const confirming = ref(false)
+
+function askRemove(member: Member): void {
+  pendingAction.value = {
+    title: '移除成员',
+    message: `确定把 ${member.display_name}（@${member.username}）移出工作区？TA 在该工作区的身份与登录凭据都会被删除。`,
+    confirmLabel: '移除',
+    run: async () => {
+      await removeMember(member.id)
+      toast.addToast({ message: `${member.display_name} 已被移出工作区`, type: 'success' })
+    },
+  }
+  confirming.value = true
+}
+
+function askTransfer(member: Member): void {
+  pendingAction.value = {
+    title: '转移所有权',
+    message: `把工作区所有权转移给 ${member.display_name}？转移后你自己的角色会变成管理员，且无法自行撤销。`,
+    confirmLabel: '转移',
+    run: async () => {
+      await transferOwnership(member.id)
+      toast.addToast({ message: `工作区所有权已转移给 ${member.display_name}`, type: 'success' })
+      // 角色变化由服务端广播 member_changed 帧驱动；这里不动本地状态，避免两处真相
+    },
+  }
+  confirming.value = true
+}
+
+async function runPendingAction(): Promise<void> {
+  const action = pendingAction.value
+  if (action === null) return
+  try {
+    await action.run()
+  } catch (cause) {
+    toast.addToast({ message: errorMessage(cause), type: 'error' })
+  } finally {
+    confirming.value = false
+    pendingAction.value = null
+  }
+}
+
+// ─────────────────────────── 邀请成员 ───────────────────────────
+
+interface InviteForm {
+  username: string
+  displayName: string
+  role: Role
+}
+
+const invite = reactive<InviteForm>({ username: '', displayName: '', role: 'member' })
+const inviting = ref(false)
+const inviteError = ref('')
+/** 服务端只在邀请响应里回一次明文密码，必须留在界面上让管理员抄走 */
+const issuedPassword = ref('')
+const issuedFor = ref('')
+
+const inviteRoleOptions = computed<NeumorphismSelectOption[]>(() =>
+  roleOptions.value.filter(option => option.value !== 'owner')
+)
+
+function resetInvite(): void {
+  invite.username = ''
+  invite.displayName = ''
+  invite.role = 'member'
+  inviteError.value = ''
+  issuedPassword.value = ''
+  issuedFor.value = ''
+}
+
+watch(
+  () => props.modelValue,
+  isOpen => {
+    // 每次打开都清空：上一次邀请的初始密码绝不能留在屏幕上（"只显示这一次"）
+    if (isOpen) resetInvite()
+  }
+)
+
+async function submitInvite(): Promise<void> {
+  if (inviting.value) return
+  inviteError.value = ''
+  const username = invite.username.trim()
+  if (username === '') {
+    inviteError.value = '请输入用户名'
+    return
+  }
+  if (invite.role === 'admin' && !isOwner.value) {
+    inviteError.value = '只有所有者可以邀请管理员'
+    return
+  }
+  inviting.value = true
+  try {
+    const result = await inviteMember({
+      username,
+      display_name: invite.displayName.trim() === '' ? undefined : invite.displayName.trim(),
+      role: invite.role,
+    })
+    upsertMember(result.member)
+    if (result.password !== undefined && result.password !== '') {
+      issuedPassword.value = result.password
+      issuedFor.value = result.member.username
+    } else {
+      toast.addToast({ message: `已邀请 ${result.member.display_name}`, type: 'success' })
+    }
+    resetInviteDraftOnly()
+  } catch (cause) {
+    const message = errorMessage(cause)
+    // 弹窗内留一份（表单上下文），同时用 Toast 广播：邀请失败常发生在
+    // "以为已经发出去了"的瞬间，两个位置都能看到才不会漏
+    inviteError.value = message
+    toast.addToast({ message, type: 'error' })
+  } finally {
+    inviting.value = false
+  }
+}
+
+/** 邀请成功后只清输入框，保留刚生成的初始密码提示。 */
+function resetInviteDraftOnly(): void {
+  invite.username = ''
+  invite.displayName = ''
+  invite.role = 'member'
+}
+</script>
+
+<template>
+  <NeumorphismModal v-model="open" title="成员管理" :size="640" :footer="false">
+    <div class="manage">
+      <p v-if="!canManage" class="manage__readonly">
+        你的角色只能查看成员列表；邀请、改角色、停用与移除需要管理员权限。
+      </p>
+
+      <section class="manage__list" aria-label="成员列表">
+        <article v-for="member in members" :key="member.id" class="member-row">
+          <NeumorphismAvatar :initials="initialsOf(member.display_name)" :size="30" shape="circle" />
+          <div class="member-row__text">
+            <span class="member-row__name">
+              {{ member.display_name }}
+              <NeumorphismTag v-if="member.id === me?.id" variant="info" :size="10" rounded>我</NeumorphismTag>
+              <NeumorphismTag v-if="member.kind === 'agent'" variant="primary" :size="10" rounded>Agent</NeumorphismTag>
+              <NeumorphismTag v-if="member.disabled" variant="error" :size="10" rounded>已停用</NeumorphismTag>
+            </span>
+            <span class="member-row__username">@{{ member.username }}</span>
+          </div>
+
+          <!-- owner 不能通过下拉产生，只能走转移 -->
+          <NeumorphismTag v-if="member.role === 'owner'" variant="warning" :size="11">
+            {{ ROLE_LABEL.owner }}
+          </NeumorphismTag>
+          <NeumorphismSelect
+            v-else-if="member.kind === 'human'"
+            class="member-row__role"
+            :model-value="member.role"
+            :options="roleOptions"
+            :size="30"
+            :disabled="!canEditRole(member) || busyMemberId === member.id"
+            @update:model-value="value => changeRole(member, value)"
+          />
+
+          <NeumorphismSwitch
+            v-if="member.kind === 'human' && member.role !== 'owner'"
+            class="member-row__switch"
+            :model-value="member.disabled"
+            :size="22"
+            :disabled="!canToggleDisabled(member) || busyMemberId === member.id"
+            @update:model-value="value => toggleDisabled(member, value)"
+          />
+
+          <NeumorphismButton
+            v-if="isOwner && member.kind === 'human' && member.role !== 'owner'"
+            variant="ghost"
+            shape="square"
+            :size="26"
+            title="转移所有权给该成员"
+            aria-label="转移所有权"
+            :disabled="busyMemberId === member.id"
+            @click="askTransfer(member)"
+          >
+            <NeumorphismIcon name="star" size="xs" />
+          </NeumorphismButton>
+
+          <NeumorphismButton
+            v-if="canRemove(member)"
+            variant="ghost"
+            shape="square"
+            :size="26"
+            title="移除成员"
+            aria-label="移除成员"
+            :disabled="busyMemberId === member.id"
+            @click="askRemove(member)"
+          >
+            <NeumorphismIcon name="trash" size="xs" />
+          </NeumorphismButton>
+        </article>
+      </section>
+
+      <!-- 邀请表单：只有有管理权限的人需要看到 -->
+      <section v-if="canManage" class="invite" aria-label="邀请成员">
+        <h3 class="invite__title">邀请成员</h3>
+        <div class="invite__row">
+          <NeumorphismInput
+            v-model="invite.username"
+            class="invite__field"
+            label="用户名"
+            placeholder="只能包含字母、数字、下划线与连字符"
+            :size="38"
+          />
+          <NeumorphismInput
+            v-model="invite.displayName"
+            class="invite__field"
+            label="显示名（可选）"
+            placeholder="缺省与用户名相同"
+            :size="38"
+          />
+          <NeumorphismSelect
+            v-model="invite.role"
+            class="invite__role"
+            label="角色"
+            :options="inviteRoleOptions"
+            :size="38"
+          />
+          <NeumorphismButton
+            class="invite__submit"
+            variant="primary"
+            :size="38"
+            :loading="inviting"
+            :disabled="inviting"
+            @click="submitInvite"
+          >
+            邀请
+          </NeumorphismButton>
+        </div>
+
+        <NeumorphismAlert
+          v-if="inviteError"
+          type="error"
+          title="邀请失败"
+          :message="inviteError"
+          :closable="false"
+        />
+
+        <!-- 初始密码只回一次，必须醒目且可抄写 -->
+        <NeumorphismAlert
+          v-if="issuedPassword"
+          type="warning"
+          title="初始密码（只显示这一次）"
+          :message="`@${issuedFor} 的初始密码：${issuedPassword} — 请立即转交给对方，关闭本窗口后无法再次查看。`"
+          :closable="false"
+        />
+      </section>
+    </div>
+  </NeumorphismModal>
+
+  <NeumorphismModal
+    v-model="confirming"
+    :title="pendingAction?.title ?? ''"
+    :size="400"
+    :footer="true"
+    :confirm-label="pendingAction?.confirmLabel ?? '确定'"
+    cancel-label="取消"
+    @confirm="runPendingAction"
+  >
+    <p class="confirm-text">{{ pendingAction?.message ?? '' }}</p>
+  </NeumorphismModal>
+</template>
+
+<style scoped lang="scss">
+.manage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nm-spacing-md);
+  max-height: min(64vh, 620px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.manage__readonly {
+  margin: 0;
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-placeholder);
+}
+
+.manage__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.member-row {
+  display: flex;
+  align-items: center;
+  gap: var(--nm-spacing-xs);
+  padding: 4px var(--nm-spacing-xs);
+  border-radius: var(--nm-border-radius-sm);
+
+  &:hover {
+    background-color: color-mix(in srgb, var(--nm-shadow-ambient-md) 60%, transparent);
+  }
+}
+
+.member-row__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.member-row__name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--nm-font-sm);
+  font-weight: 600;
+  color: var(--nm-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.member-row__username {
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-placeholder);
+}
+
+.member-row__role {
+  flex: none;
+  width: 110px;
+}
+
+.member-row__switch {
+  flex: none;
+}
+
+.invite {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nm-spacing-sm);
+  padding-top: var(--nm-spacing-sm);
+  border-top: 1px solid var(--nm-shadow-dark);
+}
+
+.invite__title {
+  margin: 0;
+  font-size: var(--nm-font-sm);
+  font-weight: 700;
+  color: var(--nm-text-secondary);
+}
+
+.invite__row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--nm-spacing-xs);
+  flex-wrap: wrap;
+}
+
+.invite__field {
+  flex: 1 1 160px;
+  min-width: 140px;
+}
+
+.invite__role {
+  flex: none;
+  width: 120px;
+}
+
+.invite__submit {
+  flex: none;
+}
+
+.confirm-text {
+  margin: 0;
+  font-size: var(--nm-font-sm);
+  line-height: 1.65;
+  color: var(--nm-text-secondary);
+}
+</style>

@@ -6,27 +6,82 @@
  * 明确要求"气泡样式由宿主 CSS 承担"（见 examples/pages/ChatPage.vue 的注释）。
  * 这里照搬它的配方：role → 对齐/底色/非对称圆角三类，不在库上再包一层私有壳。
  *
- * 三种形态：
+ * 四种形态：
  * - 自己发的 → 右对齐、主色气泡；
  * - 别人/Agent → 左对齐、凸起气泡（Agent 额外带状态点与 Agent 标签）；
- * - 纯 notice 消息 → 居中细线行，不套气泡（系统事件的视觉权重必须更低）。
+ * - 纯 notice 消息 → 居中细线行，不套气泡（系统事件的视觉权重必须更低）；
+ * - 已撤回 → 居中灰字"此消息已撤回"（正文已被服务端清空，套气泡只会是个空壳）。
+ *
+ * 操作条（回复 / 编辑 / 撤回 / 线程）为什么直接操作 store 而不是 emit：
+ * MessageRow 由 MessageList 遍历渲染，中间层不转发 emit；对话框与输入条挂在
+ * AppShell 上，两边只能通过 `messageUi`（stores/messages.ts）对接。
  */
-import { computed } from 'vue'
-import { NeumorphismAvatar, NeumorphismStatusDot, NeumorphismTag } from '@echolab-auto/ui-frame'
+import { computed, ref } from 'vue'
+import {
+  NeumorphismAvatar,
+  NeumorphismButton,
+  NeumorphismIcon,
+  NeumorphismModal,
+  NeumorphismStatusDot,
+  NeumorphismTag,
+  useToast,
+} from '@echolab-auto/ui-frame'
 import { ChatCopyButton } from '@echolab-auto/ui-frame/chat'
+import { errorMessage, recallMessage } from '../api/http'
 import type { Message } from '../api/types'
 import { memberById } from '../stores/channels'
-import { deliveryOf, isNoticeOnly, messagePlainText } from '../stores/messages'
+import {
+  deliveryOf,
+  isNoticeOnly,
+  messagePlainText,
+  openEditor,
+  openThread,
+  replyCountOf,
+  setReplyTo,
+  upsertMessage,
+} from '../stores/messages'
+import { session } from '../stores/session'
 import { formatClock, formatFullTime, initialsOf } from '../utils/format'
 import BlockView from './BlockView.vue'
 
 const props = defineProps<{ message: Message; meId: string }>()
+
+const toast = useToast({ maxCount: 4 })
 
 const sender = computed(() => memberById(props.message.sender_id))
 const isMine = computed(() => props.message.sender_id === props.meId)
 const isAgent = computed(() => sender.value?.kind === 'agent')
 const systemOnly = computed(() => isNoticeOnly(props.message.blocks))
 const delivery = computed(() => deliveryOf(props.message))
+const isDeleted = computed(() => props.message.state === 'deleted')
+
+/** 管理员可撤回他人消息（服务端允许，用于治理；见 http_channels.rs 的 recall_message）。 */
+const canModerate = computed(() => {
+  const role = session.me?.role
+  return role === 'owner' || role === 'admin'
+})
+
+const canEdit = computed(() => isMine.value && props.message.state === 'final')
+const canRecall = computed(() => !isDeleted.value && (isMine.value || canModerate.value))
+
+/**
+ * 线程入口的根消息：
+ * - 自己就是回复（有 reply_to）→ 打开它所属的线程；
+ * - 自己是根且有已知回复 → 打开以自己为根的线程。
+ * 两种情况都给出入口，否则"我回复的那条"与"别人回复我的"里总有一边找不到线程。
+ */
+const threadRootId = computed<string | null>(() => {
+  const parent = props.message.reply_to
+  if (parent !== null && parent !== undefined && parent !== '') return parent
+  if (replyCountOf(props.message.id) > 0) return props.message.id
+  return null
+})
+
+const threadCount = computed(() => (threadRootId.value === null ? 0 : replyCountOf(threadRootId.value)))
+
+const threadLabel = computed(() =>
+  threadCount.value > 0 ? `查看线程 (${threadCount.value})` : '查看线程'
+)
 
 const presenceStatus = computed<'online' | 'offline' | 'busy' | 'connecting'>(() => {
   switch (sender.value?.presence) {
@@ -54,15 +109,73 @@ const stateLabel = computed<string>(() => {
       return ''
   }
 })
+
+// ─────────────────────────── 操作 ───────────────────────────
+
+function handleReply(): void {
+  setReplyTo({
+    messageId: props.message.id,
+    senderName: sender.value?.display_name ?? props.message.sender_id,
+    preview: messagePlainText(props.message).replace(/\s+/g, ' ').slice(0, 80),
+  })
+}
+
+function handleEdit(): void {
+  openEditor(props.message.id)
+}
+
+function handleThread(): void {
+  const rootId = threadRootId.value
+  if (rootId !== null) openThread(rootId)
+}
+
+const confirmingRecall = ref(false)
+const recalling = ref(false)
+
+async function submitRecall(): Promise<void> {
+  if (recalling.value) return
+  recalling.value = true
+  try {
+    const updated = await recallMessage(props.message.id)
+    // 服务端也会广播 message_updated / message_state_changed；这里先落一份，
+    // 让点击后立刻变灰，不用等往返（重复应用是幂等的）
+    upsertMessage(updated)
+    toast.addToast({ message: '消息已撤回', type: 'success' })
+  } catch (cause) {
+    // 服务端 {code,message} 的 message 原样展示
+    toast.addToast({ message: errorMessage(cause), type: 'error' })
+  } finally {
+    recalling.value = false
+    confirmingRecall.value = false
+  }
+}
 </script>
 
 <template>
-  <!-- 纯系统提示：居中的弱化行 -->
-  <div v-if="systemOnly" class="system-row">
-    <BlockView v-for="(block, index) in message.blocks" :key="`${message.id}-${index}`" :block="block" />
+  <!-- 已撤回：正文已被服务端清空，只留一条居中的灰字占位 -->
+  <div v-if="isDeleted" class="system-row system-row--deleted" :data-message-id="message.id">
+    <span class="system-row__text">此消息已撤回</span>
   </div>
 
-  <div v-else class="chat-row" :class="isMine ? 'chat-row--user' : 'chat-row--agent'">
+  <!-- 纯系统提示：居中的弱化行 -->
+  <div v-else-if="systemOnly" class="system-row" :data-message-id="message.id">
+    <BlockView
+      v-for="(block, index) in message.blocks"
+      :key="`${message.id}-${index}`"
+      :block="block"
+      :channel-id="message.channel_id"
+      :message-id="message.id"
+      :block-index="index"
+      :streaming="message.state === 'streaming'"
+    />
+  </div>
+
+  <div
+    v-else
+    class="chat-row"
+    :class="isMine ? 'chat-row--user' : 'chat-row--agent'"
+    :data-message-id="message.id"
+  >
     <div class="chat-row__head">
       <NeumorphismAvatar
         v-if="sender"
@@ -81,10 +194,59 @@ const stateLabel = computed<string>(() => {
       <NeumorphismTag v-if="isAgent" variant="primary" :size="10" rounded>Agent</NeumorphismTag>
       <span v-if="stateLabel" class="chat-row__state">{{ stateLabel }}</span>
       <span class="chat-row__spacer" />
+
+      <!-- 操作条：hover 出现（触屏常显）。复制是 ui-frame 的原子，其余是宿主动作 -->
+      <span class="chat-row__actions">
+        <ChatCopyButton :text="messagePlainText(message)" />
+        <NeumorphismButton
+          variant="ghost"
+          shape="square"
+          :size="22"
+          title="回复"
+          aria-label="回复"
+          @click="handleReply"
+        >
+          <NeumorphismIcon name="arrow-left" size="xs" />
+        </NeumorphismButton>
+        <NeumorphismButton
+          v-if="threadRootId !== null"
+          variant="ghost"
+          shape="square"
+          :size="22"
+          :title="threadLabel"
+          :aria-label="threadLabel"
+          @click="handleThread"
+        >
+          <NeumorphismIcon name="message" size="xs" />
+        </NeumorphismButton>
+        <NeumorphismButton
+          v-if="canEdit"
+          variant="ghost"
+          shape="square"
+          :size="22"
+          title="编辑"
+          aria-label="编辑"
+          @click="handleEdit"
+        >
+          <NeumorphismIcon name="pencil" size="xs" />
+        </NeumorphismButton>
+        <NeumorphismButton
+          v-if="canRecall"
+          variant="ghost"
+          shape="square"
+          :size="22"
+          title="撤回"
+          aria-label="撤回"
+          @click="confirmingRecall = true"
+        >
+          <NeumorphismIcon name="trash" size="xs" />
+        </NeumorphismButton>
+      </span>
+
+      <span v-if="message.edited_at" class="chat-row__edited">（已编辑）</span>
       <time class="chat-row__time" :title="formatFullTime(message.created_at)">
         {{ formatClock(message.created_at) }}
       </time>
-      <ChatCopyButton :text="messagePlainText(message)" />
     </div>
 
     <div class="chat-row__body">
@@ -92,13 +254,42 @@ const stateLabel = computed<string>(() => {
         v-for="(block, index) in message.blocks"
         :key="`${message.id}-${index}`"
         :block="block"
+        :channel-id="message.channel_id"
+        :message-id="message.id"
+        :block-index="index"
+        :streaming="message.state === 'streaming'"
       />
       <!-- 流式末尾的呼吸点：告诉用户"还有内容在路上" -->
       <span v-if="message.state === 'streaming'" class="streaming-dot" aria-hidden="true" />
       <span v-if="delivery === 'sending'" class="delivery">发送中…</span>
       <span v-else-if="delivery === 'failed'" class="delivery delivery--failed">发送失败</span>
     </div>
+
+    <button
+      v-if="threadRootId !== null"
+      type="button"
+      class="chat-row__thread"
+      @click="handleThread"
+    >
+      <NeumorphismIcon name="message" size="xs" />
+      {{ threadLabel }}
+    </button>
   </div>
+
+  <!-- 撤回是软删（正文不可恢复），所以必须二次确认 -->
+  <NeumorphismModal
+    v-model="confirmingRecall"
+    title="撤回这条消息？"
+    :size="380"
+    :footer="true"
+    confirm-label="撤回"
+    cancel-label="取消"
+    @confirm="submitRecall"
+  >
+    <p class="recall-confirm">
+      撤回后消息正文会被清空，所有成员都会看到"此消息已撤回"，且无法恢复。
+    </p>
+  </NeumorphismModal>
 </template>
 
 <style scoped lang="scss">
@@ -149,6 +340,26 @@ const stateLabel = computed<string>(() => {
     align-self: center;
     background: var(--nm-shadow-dark);
   }
+
+  // 撤回占位不要再加分割线：它是一条"空气泡"，分割线会让它看起来像系统公告
+  &--deleted {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--nm-spacing-xs);
+    color: var(--nm-text-disabled);
+    font-style: italic;
+
+    &::before,
+    &::after {
+      content: none;
+    }
+  }
+}
+
+.system-row__text {
+  padding: 2px var(--nm-spacing-sm);
+  border-radius: var(--nm-border-radius-full);
+  background-color: color-mix(in srgb, var(--nm-shadow-ambient-md) 60%, transparent);
 }
 
 .chat-row__head {
@@ -187,6 +398,11 @@ const stateLabel = computed<string>(() => {
   min-width: var(--nm-spacing-sm);
 }
 
+.chat-row__edited {
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-disabled);
+}
+
 .chat-row__time {
   font-size: var(--nm-font-xs);
   color: var(--nm-text-disabled);
@@ -200,6 +416,27 @@ const stateLabel = computed<string>(() => {
   color: var(--nm-text-primary);
   font-size: var(--nm-font-md);
   min-width: 0;
+}
+
+// 线程入口：贴在气泡底部的一枚小按钮，不抢正文的视觉权重
+.chat-row__thread {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  padding: 1px 6px;
+  border-radius: var(--nm-border-radius-full);
+  font-size: var(--nm-font-xs);
+  color: var(--nm-accent-text);
+  cursor: pointer;
+
+  &:hover {
+    background-color: color-mix(in srgb, var(--nm-accent-text) 12%, transparent);
+  }
 }
 
 // 流式呼吸点
@@ -254,6 +491,56 @@ const stateLabel = computed<string>(() => {
 
   @media (hover: none) {
     opacity: 1;
+  }
+}
+
+// 整个操作组统一按 hover 显隐：逐个控制会出现"复制显示了、编辑还没显示"的割裂感
+.chat-row__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity var(--nm-transition-fast);
+
+  @media (hover: hover) {
+    .chat-row:hover & {
+      opacity: 1;
+    }
+  }
+
+  @media (hover: none) {
+    opacity: 1;
+  }
+}
+
+.recall-confirm {
+  margin: 0;
+  font-size: var(--nm-font-sm);
+  line-height: 1.6;
+  color: var(--nm-text-secondary);
+}
+
+// 搜索命中后的短暂高亮（由 AppShell 通过 classList 加上，2.4s 后移除）
+@keyframes msg-flash {
+  0%,
+  30% {
+    box-shadow: 0 0 0 2px var(--nm-accent-text);
+  }
+  100% {
+    box-shadow: 0 0 0 2px transparent;
+  }
+}
+
+.chat-row--flash,
+.system-row--flash {
+  animation: msg-flash 2.4s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-row--flash,
+  .system-row--flash {
+    animation: none;
+    outline: 2px solid var(--nm-accent-text);
   }
 }
 </style>

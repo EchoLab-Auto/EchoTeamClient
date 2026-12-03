@@ -1,20 +1,40 @@
 <script setup lang="ts">
 /**
- * 输入区：ChatComposer（ui-frame 原子）+ @ 补全 + 乐观发送。
+ * 输入区：ChatComposer（ui-frame 原子）+ @ 补全 + 附件上传 + 回复目标 + 乐观发送。
  *
  * Enter 发送 / Shift+Enter 换行 / IME 安全由 ChatComposer 内的 useChatInput 处理，
  * 这里不重复实现键盘协议。唯一需要"抢键"的场景是补全列表打开时：
  * 用 window 捕获阶段拦截 Arrow/Enter/Tab/Esc，否则 Enter 会先被
  * ChatComposer 当成"发送"。捕获阶段的 listener 比组件内部的冒泡 listener 更早执行，
  * 所以 stopPropagation 能可靠地阻止发送。
+ *
+ * 附件为什么"选完就上传、发送只带块"：
+ * 上传是慢操作（要过配额、sha256、落盘），发送要快且原子（服务端要分配 seq）。
+ * 两段式让用户可以在文件传输期间继续打字；发送时只把已上传成功的
+ * `{type:'attachment'}` 块塞进 blocks，失败/未完成的上传不会把消息发成半成品。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import {
+  NeumorphismButton,
+  NeumorphismIcon,
+  NeumorphismSpinner,
+  useToast,
+} from '@echolab-auto/ui-frame'
 import { ChatComposer } from '@echolab-auto/ui-frame/chat'
-import type { Channel, Member } from '../api/types'
+import { deleteAttachment, errorMessage, uploadAttachment } from '../api/http'
+import type { AttachmentBlock, Block, Channel, Member } from '../api/types'
 import { realtime } from '../api/ws'
 import { currentChannel, membersOfChannel, channelState } from '../stores/channels'
-import { addLocalMessage, lastStreamingMessage, markSendFailed } from '../stores/messages'
+import { e2eeAvailable, encryptBlocks } from '../stores/e2ee'
+import {
+  addLocalMessage,
+  clearReplyTo,
+  lastStreamingMessage,
+  markSendFailed,
+  messageUi,
+} from '../stores/messages'
 import { session } from '../stores/session'
+import { formatBytes } from '../utils/format'
 import MentionSuggest from './MentionSuggest.vue'
 
 const props = defineProps<{ connected: boolean }>()
@@ -24,8 +44,11 @@ const emit = defineEmits<{
   (e: 'error', message: string): void
 }>()
 
+const toast = useToast({ maxCount: 4 })
+
 const input = ref('')
 const rootRef = ref<HTMLElement | null>(null)
+const fileInputRef = ref<HTMLInputElement | null>(null)
 const activeIndex = ref(0)
 /** Esc 只关闭当前这次补全，不删除已输入的 `@`；再次输入会重新打开 */
 const dismissed = ref(false)
@@ -141,11 +164,124 @@ watch(input, value => {
   realtime.send({ type: 'typing', channel_id: channel.id })
 })
 
+// ─────────────────────────── 回复目标 ───────────────────────────
+
+const replyTo = computed(() => messageUi.replyTo)
+
+// 切频道时清掉回复目标：回复条指向的是"另一个频道里的那条消息"，
+// 留着会让用户把回复错发到新频道（服务端也不会校验 reply_to 的频道）。
+watch(
+  () => channelState.currentChannelId,
+  () => clearReplyTo()
+)
+
+// ─────────────────────────── 附件 ───────────────────────────
+
+interface PendingAttachment {
+  /** 本地 key：文件名会重复，不能拿来当 v-for key */
+  key: string
+  name: string
+  uploading: boolean
+  /** 上传成功后的块；null = 还没好 */
+  block: AttachmentBlock | null
+  /** 服务端附件 id：移除时要顺手删掉，不占配额 */
+  attachmentId: string | null
+  size: number
+}
+
+const pending = ref<PendingAttachment[]>([])
+const totalSize = computed(() => pending.value.reduce((sum, item) => sum + item.size, 0))
+
+function openFilePicker(): void {
+  if (currentChannel.value === null) {
+    emit('error', '请先选择一个频道')
+    return
+  }
+  fileInputRef.value?.click()
+}
+
+function onFileChange(event: Event): void {
+  const target = event.target
+  if (!(target instanceof HTMLInputElement)) return
+  const files = target.files
+  if (files !== null) {
+    for (const file of Array.from(files)) void uploadFile(file)
+  }
+  // 清空 value：连续选同一个文件也要能触发 change
+  target.value = ''
+}
+
+/**
+ * 单个文件的上传流程。
+ *
+ * 用 reactive 包一层再入数组：Vue 3 的 ref 数组只会代理"通过数组访问"的那次读取，
+ * 直接改裸对象不会触发更新——上传完成的状态必须能驱动 UI 从 Spinner 变成附件块。
+ */
+async function uploadFile(file: File): Promise<void> {
+  const channel = currentChannel.value
+  if (channel === null) {
+    emit('error', '请先选择一个频道')
+    return
+  }
+  const item = reactive<PendingAttachment>({
+    key: `att-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    name: file.name,
+    uploading: true,
+    block: null,
+    attachmentId: null,
+    size: file.size,
+  })
+  pending.value = [...pending.value, item]
+  try {
+    const result = await uploadAttachment(file, channel.id)
+    item.block = {
+      type: 'attachment',
+      // 用服务端返回的文件名/URL：它会做重名消歧，本地名只是"我选的那个"
+      name: result.attachment.filename,
+      url: result.url,
+      mime: result.attachment.mime,
+      size: result.attachment.size,
+    }
+    item.attachmentId = result.attachment.id
+    item.size = result.attachment.size
+  } catch (cause) {
+    // 失败即移除占位：留在列表里会让人以为"再点一次发送就行"
+    pending.value = pending.value.filter(entry => entry.key !== item.key)
+    // 服务端 {code,message} 的 message 原样展示
+    toast.addToast({ message: errorMessage(cause), type: 'error' })
+  } finally {
+    item.uploading = false
+  }
+}
+
+function removeAttachment(item: PendingAttachment): void {
+  pending.value = pending.value.filter(entry => entry.key !== item.key)
+  // 已上传但决定不发：删掉服务端副本（失败无所谓，配额会在清理任务里回收）
+  if (item.attachmentId !== null) {
+    void deleteAttachment(item.attachmentId).catch(() => {
+      /* 附件清理不是关键路径，静默失败 */
+    })
+  }
+}
+
+/** 粘贴图片走与选文件同一条路径：剪贴板里的图片是 File 对象。 */
+function handlePaste(event: ClipboardEvent): void {
+  const files = event.clipboardData?.files
+  if (files === undefined || files.length === 0) return
+  const images = Array.from(files).filter(file => file.type.startsWith('image/'))
+  if (images.length === 0) return
+  // 阻止默认行为，否则浏览器会把图片以文件路径的形式塞进输入框
+  event.preventDefault()
+  for (const file of images) void uploadFile(file)
+}
+
+// ─────────────────────────── 发送 / 取消 ───────────────────────────
+
 function nextClientMsgId(): string {
   return `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 }
 
-function handleSend(text: string): void {
+async function handleSend(text: string): Promise<void> {
   const channel = currentChannel.value
   const me = session.me
   if (channel === null) {
@@ -156,15 +292,62 @@ function handleSend(text: string): void {
     emit('error', '登录状态已失效，请重新登录')
     return
   }
+  if (pending.value.some(item => item.uploading)) {
+    emit('error', '还有附件正在上传，请稍候再发送')
+    return
+  }
 
+  const attachments = pending.value
+    .map(item => item.block)
+    .filter((block): block is AttachmentBlock => block !== null)
+  const body = text.trim()
+  if (body === '' && attachments.length === 0) return
+
+  // blocks 是权威内容：正文在前、附件在后，和渲染顺序一致
+  const blocks: Block[] = []
+  if (body !== '') blocks.push({ type: 'text', text: body })
+  blocks.push(...attachments)
+
+  const replyTarget = messageUi.replyTo?.messageId ?? null
   const clientMsgId = nextClientMsgId()
-  // 乐观插入：本地先上屏，收到的 message_created/ack 会把它换成服务端消息
-  addLocalMessage({ channelId: channel.id, senderId: me.id, text, clientMsgId })
+
+  // 加密频道：正文必须换成密文块再发，否则服务端会直接 400
+  // （它拒绝在加密频道里出现明文——这是防"以为加密了其实没加"的硬约束）
+  let outgoingBlocks = blocks
+  let outgoingText: string | undefined = body === '' ? undefined : body
+  if (channel.encrypted) {
+    if (!e2eeAvailable()) {
+      emit('error', '当前环境不支持端到端加密（需要 HTTPS 或 localhost）')
+      return
+    }
+    try {
+      outgoingBlocks = await encryptBlocks(channel, me.id, blocks)
+      // 明文绝不能再带 text 字段
+      outgoingText = undefined
+    } catch (cause) {
+      emit('error', cause instanceof Error ? cause.message : '加密失败，消息未发送')
+      return
+    }
+  }
+
+  // 乐观插入用**加密后**的块：本地显示必须与服务端收到的完全一致，
+  // 否则"自己发的是明文、刷新后变密文"会让人以为消息坏了。
+  addLocalMessage({
+    channelId: channel.id,
+    senderId: me.id,
+    text: channel.encrypted ? '' : body,
+    blocks: outgoingBlocks,
+    clientMsgId,
+    replyTo: replyTarget,
+  })
 
   const sent = realtime.send({
     type: 'send',
     channel_id: channel.id,
-    text,
+    // 有块就以块为准（服务端 blocks_from_input 也是这个优先级）；只发纯文本时省掉空 blocks
+    blocks: outgoingBlocks,
+    text: outgoingText,
+    reply_to: replyTarget,
     client_msg_id: clientMsgId,
   })
   if (!sent) {
@@ -174,6 +357,8 @@ function handleSend(text: string): void {
 
   input.value = ''
   dismissed.value = true
+  pending.value = []
+  clearReplyTo()
 }
 
 /** 停止：只取消当前频道最后一条还在流式生成的消息。 */
@@ -190,13 +375,15 @@ function handleCancel(): void {
   }
 }
 
-const placeholder = computed(() =>
-  props.connected ? '输入消息，Enter 发送，Shift+Enter 换行；@ 可提及成员' : '正在连接实时通道…'
-)
+const placeholder = computed(() => {
+  if (!props.connected) return '正在连接实时通道…'
+  if (replyTo.value !== null) return `回复 ${replyTo.value.senderName}…`
+  return '输入消息，Enter 发送，Shift+Enter 换行；@ 可提及成员，可粘贴图片'
+})
 </script>
 
 <template>
-  <div ref="rootRef" class="composer-bar">
+  <div ref="rootRef" class="composer-bar" @paste="handlePaste">
     <MentionSuggest
       v-if="mentionVisible"
       class="composer-bar__mention"
@@ -205,21 +392,80 @@ const placeholder = computed(() =>
       @pick="pickMember"
     />
 
-    <ChatComposer
-      v-model="input"
-      :disabled="!connected"
-      :placeholder="placeholder"
-      cancelable
-      :rows="3"
-      @send="handleSend"
-      @cancel="handleCancel"
-    />
+    <!-- 回复目标：一条细条 + 取消按钮，明确"这条消息会挂在谁下面" -->
+    <div v-if="replyTo" class="composer-bar__reply">
+      <NeumorphismIcon name="arrow-left" size="xs" />
+      <span class="composer-bar__reply-label">回复 {{ replyTo.senderName }}</span>
+      <span class="composer-bar__reply-preview">{{ replyTo.preview }}</span>
+      <NeumorphismButton
+        variant="ghost"
+        shape="square"
+        :size="20"
+        title="取消回复"
+        aria-label="取消回复"
+        @click="clearReplyTo()"
+      >
+        <NeumorphismIcon name="close" size="xs" />
+      </NeumorphismButton>
+    </div>
+
+    <!-- 待发送附件：上传中显示 Spinner，完成后显示大小，可单独移除 -->
+    <div v-if="pending.length > 0" class="composer-bar__attachments">
+      <span class="composer-bar__attachments-summary">
+        附件 {{ pending.length }} 个<template v-if="totalSize > 0"> · {{ formatBytes(totalSize) }}</template>
+      </span>
+      <span v-for="item in pending" :key="item.key" class="attachment-chip">
+        <NeumorphismSpinner v-if="item.uploading" :size="12" />
+        <NeumorphismIcon v-else name="file" size="xs" />
+        <span class="attachment-chip__name">{{ item.name }}</span>
+        <NeumorphismButton
+          variant="ghost"
+          shape="square"
+          :size="18"
+          :title="`移除 ${item.name}`"
+          :aria-label="`移除 ${item.name}`"
+          @click="removeAttachment(item)"
+        >
+          <NeumorphismIcon name="close" size="xs" />
+        </NeumorphismButton>
+      </span>
+    </div>
+
+    <div class="composer-bar__row">
+      <input ref="fileInputRef" type="file" class="composer-bar__file" multiple @change="onFileChange" />
+      <NeumorphismButton
+        class="composer-bar__attach"
+        variant="raised"
+        shape="square"
+        :size="40"
+        title="添加附件"
+        aria-label="添加附件"
+        :disabled="!connected"
+        @click="openFilePicker"
+      >
+        <NeumorphismIcon name="file" size="sm" />
+      </NeumorphismButton>
+
+      <ChatComposer
+        v-model="input"
+        class="composer-bar__input"
+        :disabled="!connected"
+        :placeholder="placeholder"
+        cancelable
+        :rows="3"
+        @send="handleSend"
+        @cancel="handleCancel"
+      />
+    </div>
   </div>
 </template>
 
 <style scoped lang="scss">
 .composer-bar {
   position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--nm-spacing-xs);
   padding: var(--nm-spacing-sm) var(--nm-spacing-md) var(--nm-spacing-md);
   border-top: 1px solid var(--nm-shadow-dark);
   box-shadow: 0 -1px 0 var(--nm-shadow-light);
@@ -232,4 +478,124 @@ const placeholder = computed(() =>
   bottom: calc(100% - var(--nm-spacing-xs));
   z-index: var(--nm-z-dropdown);
 }
+
+.composer-bar__row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--nm-spacing-sm);
+}
+
+.composer-bar__input {
+  flex: 1;
+  min-width: 0;
+}
+
+.composer-bar__attach {
+  flex: none;
+}
+
+// 文件选择器只作为触发器存在，视觉上完全藏起来
+.composer-bar__file {
+  display: none;
+}
+
+.composer-bar__reply {
+  display: flex;
+  align-items: center;
+  gap: var(--nm-spacing-xs);
+  padding: 2px var(--nm-spacing-sm);
+  border-radius: var(--nm-border-radius-sm);
+  background-color: color-mix(in srgb, var(--nm-accent-text) 10%, transparent);
+  color: var(--nm-text-secondary);
+  font-size: var(--nm-font-xs);
+  min-width: 0;
+}
+
+.composer-bar__reply-label {
+  flex: none;
+  font-weight: 600;
+  color: var(--nm-accent-text);
+}
+
+.composer-bar__reply-preview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--nm-text-placeholder);
+}
+
+.composer-bar__attachments {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--nm-spacing-xs);
+}
+
+.composer-bar__attachments-summary {
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-placeholder);
+}
+
+.attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 220px;
+  padding: 1px 4px 1px 8px;
+  border-radius: var(--nm-border-radius-full);
+  background-color: color-mix(in srgb, var(--nm-shadow-ambient-md) 70%, transparent);
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-secondary);
+}
+
+.attachment-chip__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 </style>
+
+<!--
+  追加的普通 <script>（不是 <script setup>）：`<script setup>` 里不能出现 `export`，
+  而 AppShell 需要在发送前调用这个 helper。`<script setup>` + 普通 `<script>` 可以
+  共存，编译后两者合并到同一个模块作用域（导入名不重复即可）。
+-->
+<script lang="ts">
+/**
+ * E2EE 频道的发送前置（M4）：把 text 块换成 EncryptedBlock。
+ *
+ * 为什么这个函数挂在输入区、而不是放进 crypto/e2ee.ts：
+ * 「把草稿变成要上行的 blocks」是输入区的职责（草稿、@ 提及、附件都在这里组装），
+ * AppShell 调用时只需要一句 `encryptBlocksForChannel(blocks, key, version)`，
+ * 不必知道块的结构；crypto 层则只关心算法本身，两边不互相渗透。
+ *
+ * 只处理 `type === 'text'`：附件块的 `url` 必须是服务端能解析的下载路由，加密后
+ * 服务端就没法提供文件了；将来要做"加密附件"，得改成先上传密文、再把附件元信息
+ * 塞进 encrypted 块里——那是另一套协议设计，不在 M4 的范围。
+ */
+// Block 类型已在 <script setup> 顶部导入：两个 script 块共享同一个模块作用域，
+// 重复导入会编译报错（TS2300 Duplicate identifier），这里只引入加密函数。
+import { encryptText } from '../crypto/e2ee'
+
+/**
+ * 给加密频道准备要发送的 blocks：把 text 加密成 EncryptedBlock。
+ * 由 AppShell 在发送前调用（那边负责取频道密钥）。
+ */
+export async function encryptBlocksForChannel(
+  blocks: Block[],
+  channelKey: Uint8Array,
+  keyVersion: number
+): Promise<Block[]> {
+  const encrypted: Block[] = []
+  for (const block of blocks) {
+    if (block.type !== 'text') {
+      encrypted.push(block)
+      continue
+    }
+    encrypted.push(await encryptText(channelKey, block.text, keyVersion))
+  }
+  return encrypted
+}
+</script>

@@ -5,16 +5,30 @@
  * 分「成员」「Agent」两组不是装饰：Agent 有普通成员没有的信息（能力声明、
  * 模型、活跃任务数），混在一列里会让这些字段无处安放。分组后 Agent 可以
  * 用卡片形态展示能力标签，人类成员保持单行紧凑。
+ *
+ * M1 起这里还是两个"人员自助"入口的落点：
+ * - 「管理成员」→ MemberManageModal（仅 owner/admin 可见，服务端仍会再校验）；
+ * - 自己那一行的「修改密码」→ 本地弹窗（设置抽屉由 M4 负责，改密不放那边，
+ *   避免两个 agent 同时改同一个文件）。
  */
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import {
+  NeumorphismAlert,
   NeumorphismAvatar,
+  NeumorphismButton,
+  NeumorphismIcon,
+  NeumorphismInput,
+  NeumorphismModal,
   NeumorphismStatusDot,
   NeumorphismTag,
+  useToast,
 } from '@echolab-auto/ui-frame'
+import { changePassword, errorMessage } from '../api/http'
 import type { AgentCapabilities, Channel, Member } from '../api/types'
 import { agentActivityOf, membersOfChannel } from '../stores/channels'
+import { session } from '../stores/session'
 import { initialsOf } from '../utils/format'
+import MemberManageModal from './MemberManageModal.vue'
 
 const props = defineProps<{ channel: Channel | null }>()
 
@@ -68,6 +82,72 @@ function capabilitiesOf(member: Member): Array<{ key: string; label: string }> {
 function activeTasksOf(member: Member): number {
   return agentActivityOf(member.id)
 }
+
+// ─────────────────────────── 成员管理入口 ───────────────────────────
+
+const me = computed(() => session.me)
+const canManageMembers = computed(() => me.value?.role === 'owner' || me.value?.role === 'admin')
+const showManage = ref(false)
+
+/**
+ * 自己是否在当前频道的成员列表里。
+ * 公开频道可以不加入就发言，所以"我的那一行"不一定存在；这种情况下
+ * 改密入口退到面板头部，否则用户会找不到它。
+ */
+const selfInChannel = computed(() =>
+  channelMembers.value.some(member => member.id === me.value?.id)
+)
+
+// ─────────────────────────── 修改密码 ───────────────────────────
+
+const toast = useToast({ maxCount: 4 })
+
+const showPassword = ref(false)
+const currentPassword = ref('')
+const newPassword = ref('')
+const confirmPassword = ref('')
+const passwordError = ref('')
+const changingPassword = ref(false)
+
+const MIN_PASSWORD_LENGTH = 8
+
+function openPasswordModal(): void {
+  currentPassword.value = ''
+  newPassword.value = ''
+  confirmPassword.value = ''
+  passwordError.value = ''
+  changingPassword.value = false
+  showPassword.value = true
+}
+
+async function submitPassword(): Promise<void> {
+  if (changingPassword.value) return
+  passwordError.value = ''
+  // 前端先做本地校验：这两条规则不需要往返，早点告诉用户
+  if (currentPassword.value === '') {
+    passwordError.value = '请输入当前密码'
+    return
+  }
+  if (newPassword.value.length < MIN_PASSWORD_LENGTH) {
+    passwordError.value = `新密码至少 ${MIN_PASSWORD_LENGTH} 个字符`
+    return
+  }
+  if (newPassword.value !== confirmPassword.value) {
+    passwordError.value = '两次输入的新密码不一致'
+    return
+  }
+  changingPassword.value = true
+  try {
+    await changePassword(currentPassword.value, newPassword.value)
+    toast.addToast({ message: '密码已修改', type: 'success' })
+    showPassword.value = false
+  } catch (cause) {
+    // 服务端 message 原样展示（例如"当前密码不正确"）
+    passwordError.value = errorMessage(cause)
+  } finally {
+    changingPassword.value = false
+  }
+}
 </script>
 
 <template>
@@ -75,6 +155,28 @@ function activeTasksOf(member: Member): number {
     <header class="member-panel__head">
       <span class="member-panel__title">成员</span>
       <span class="member-panel__count">{{ channelMembers.length }}</span>
+      <span class="member-panel__spacer" />
+      <NeumorphismButton
+        v-if="!selfInChannel"
+        variant="ghost"
+        shape="square"
+        :size="26"
+        title="修改密码"
+        aria-label="修改密码"
+        @click="openPasswordModal"
+      >
+        <NeumorphismIcon name="lock" size="xs" />
+      </NeumorphismButton>
+      <NeumorphismButton
+        v-if="canManageMembers"
+        variant="ghost"
+        :size="26"
+        title="邀请成员、改角色、停用或移除成员"
+        @click="showManage = true"
+      >
+        <NeumorphismIcon name="users" size="xs" />
+        管理成员
+      </NeumorphismButton>
     </header>
 
     <div class="member-panel__scroll">
@@ -91,6 +193,18 @@ function activeTasksOf(member: Member): number {
             <span class="human__name">{{ member.display_name }}</span>
             <span class="human__username">@{{ member.username }}</span>
           </div>
+          <NeumorphismButton
+            v-if="member.id === me?.id"
+            class="human__password"
+            variant="ghost"
+            shape="square"
+            :size="22"
+            title="修改密码"
+            aria-label="修改密码"
+            @click="openPasswordModal"
+          >
+            <NeumorphismIcon name="lock" size="xs" />
+          </NeumorphismButton>
           <NeumorphismStatusDot
             :status="presenceStatus(member)"
             :size="8"
@@ -150,6 +264,61 @@ function activeTasksOf(member: Member): number {
         <p v-if="agents.length === 0" class="member-group__empty">当前频道没有 Agent</p>
       </section>
     </div>
+
+    <MemberManageModal v-model="showManage" />
+
+    <NeumorphismModal
+      v-model="showPassword"
+      title="修改密码"
+      :size="420"
+      :mask-closable="false"
+      :footer="false"
+    >
+      <div class="password-form">
+        <NeumorphismInput
+          v-model="currentPassword"
+          type="password"
+          label="当前密码"
+          autocomplete="current-password"
+          :size="40"
+        />
+        <NeumorphismInput
+          v-model="newPassword"
+          type="password"
+          label="新密码（至少 8 个字符）"
+          autocomplete="new-password"
+          :size="40"
+        />
+        <NeumorphismInput
+          v-model="confirmPassword"
+          type="password"
+          label="确认新密码"
+          autocomplete="new-password"
+          :size="40"
+        />
+
+        <NeumorphismAlert
+          v-if="passwordError"
+          type="error"
+          title="修改失败"
+          :message="passwordError"
+          :closable="false"
+        />
+
+        <div class="password-form__actions">
+          <NeumorphismButton variant="ghost" :size="36" @click="showPassword = false">取消</NeumorphismButton>
+          <NeumorphismButton
+            variant="primary"
+            :size="36"
+            :loading="changingPassword"
+            :disabled="changingPassword"
+            @click="submitPassword"
+          >
+            保存
+          </NeumorphismButton>
+        </div>
+      </div>
+    </NeumorphismModal>
   </aside>
 </template>
 
@@ -182,6 +351,23 @@ function activeTasksOf(member: Member): number {
   font-size: var(--nm-font-sm);
   color: var(--nm-text-placeholder);
   font-variant-numeric: tabular-nums;
+}
+
+.member-panel__spacer {
+  flex: 1;
+}
+
+.password-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nm-spacing-sm);
+}
+
+.password-form__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--nm-spacing-sm);
+  margin-top: var(--nm-spacing-xs);
 }
 
 .member-panel__scroll {
@@ -244,6 +430,21 @@ function activeTasksOf(member: Member): number {
   font-size: var(--nm-font-xs);
   color: var(--nm-text-placeholder);
   font-family: var(--nm-font-mono);
+}
+
+// 改密入口：只有自己那一行有，平时淡一点，hover 才完全显出来
+.human__password {
+  flex: none;
+  opacity: 0.55;
+  transition: opacity var(--nm-transition-fast);
+
+  &:hover {
+    opacity: 1;
+  }
+
+  @media (hover: none) {
+    opacity: 1;
+  }
 }
 
 .agent {
