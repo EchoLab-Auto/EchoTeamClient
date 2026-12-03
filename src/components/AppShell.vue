@@ -82,7 +82,7 @@ import NewChannelModal from './NewChannelModal.vue'
 import SearchPanel from './SearchPanel.vue'
 import SettingsDrawer from './SettingsDrawer.vue'
 import ThreadPanel from './ThreadPanel.vue'
-import { callState, handleFrame as handleCallFrame, startCall } from '../stores/call'
+import { callState, startCall } from '../stores/call'
 
 const toast = useToast({ maxCount: 4 })
 
@@ -248,10 +248,15 @@ function handleFrame(frame: ServerFrame): void {
     }
     case 'call_state':
     case 'call_signal': {
-      // 通话状态与 SDP/ICE 信令全部交给 call store：
-      // WebRTC 协商是有状态的（要先 setRemoteDescription 才能处理 candidate），
-      // 所以不能在这里拆分处理，统一进 store 由它按顺序消化。
-      handleCallFrame(frame)
+      // 通话帧**不在这里**处理：`CallBar` 挂载时用 `attachCallFrames()` 订阅，
+      // 由 call store 自己消化（引用计数保证只挂一个处理器）。
+      //
+      // 为什么不在外壳里调 `handleFrame`：那样每个通话帧会被处理两次
+      // （一次走这里、一次走 realtime.onFrame）。目前下层容错让双重处理"看起来
+      // 没坏"（重复 offer 被相同 SDP 判断拦下、重复 candidate 被浏览器忽略），
+      // 但这是依赖别人宽容，一旦 store 里加了非幂等逻辑就会悄悄写两遍。
+      //
+      // 这里保留 case 分支只是为了让 `assertNever` 的穷尽检查成立。
       break
     }
     case 'error': {
