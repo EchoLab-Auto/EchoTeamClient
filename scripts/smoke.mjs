@@ -56,7 +56,11 @@ const isBoolean = v => typeof v === 'boolean'
 const isStringArray = v => Array.isArray(v) && v.every(isString)
 const isPresence = v => v === 'online' || v === 'away' || v === 'busy' || v === 'offline'
 const isMessageState = v =>
-  v === 'streaming' || v === 'final' || v === 'cancelled' || v === 'failed'
+  v === 'streaming' ||
+  v === 'final' ||
+  v === 'cancelled' ||
+  v === 'failed' ||
+  v === 'deleted'
 const isToolStatus = v => v === 'running' || v === 'succeeded' || v === 'failed'
 const isChannelKind = v => v === 'public' || v === 'private' || v === 'dm'
 
@@ -158,6 +162,9 @@ function isBlock(v) {
         (v.mime === undefined || isString(v.mime)) &&
         (v.size === undefined || isNumber(v.size))
       )
+    // M4 密文块
+    case 'encrypted':
+      return isString(v.ciphertext) && isString(v.nonce) && isNumber(v.key_version)
     default:
       return false
   }
@@ -241,6 +248,38 @@ function isServerFrame(v) {
       return isString(v.channel_id) && isString(v.member_id)
     case 'ack':
       return isString(v.client_msg_id) && isString(v.message_id)
+    // ── M1-M4 新增帧（与 types.ts 的 isServerFrame 保持一一对应）──
+    case 'unread_summary':
+      return (
+        Array.isArray(v.counts) &&
+        v.counts.every(
+          (c) => isRecord(c) && isString(c.channel_id) && isNumber(c.count) && isNumber(c.first_seq),
+        )
+      )
+    case 'member_changed':
+      return isMember(v.member)
+    case 'member_removed':
+      return isString(v.member_id)
+    case 'approval_requested':
+    case 'approval_decided':
+      return (
+        isRecord(v.approval) &&
+        isString(v.approval.id) &&
+        isString(v.approval.agent_id) &&
+        isString(v.approval.tool_name) &&
+        isString(v.approval.call_id) &&
+        isString(v.approval.status)
+      )
+    case 'call_state':
+      return (
+        isRecord(v.call) &&
+        isString(v.call.id) &&
+        isString(v.call.channel_id) &&
+        isString(v.call.state) &&
+        Array.isArray(v.call.participants)
+      )
+    case 'call_signal':
+      return isString(v.call_id) && isString(v.from)
     case 'error':
       return isString(v.code) && isString(v.message)
     case 'pong':
