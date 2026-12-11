@@ -42,6 +42,14 @@ cd "$REPO_ROOT"
 echo "目标后端：$API_BASE"
 echo "架构：$(uname -m)"
 
+# ui-frame 的 dist 是构建产物、不入库。缺了它，客户端编译会报"找不到
+# @echolab-auto/ui-frame 的类型"，且报错指向某个具体组件，容易被误判。
+UI_FRAME="$(dirname "$REPO_ROOT")/ui-frame"
+if [ ! -f "$UI_FRAME/dist/index.d.ts" ]; then
+  echo "ui-frame 缺少构建产物，先构建它（约 1 分钟）…"
+  ( cd "$UI_FRAME" && npm install --no-audit --no-fund && npm run build )
+fi
+
 rm -rf node_modules
 npm install --no-audit --no-fund
 

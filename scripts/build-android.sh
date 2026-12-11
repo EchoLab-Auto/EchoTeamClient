@@ -60,10 +60,19 @@ docker run --rm \
         /work/EchoTeamClient/node_modules \
         /work/EchoTeamClient/dist \
         /work/EchoTeamClient/src-tauri/target \
-        /work/EchoTeamClient/src-tauri/gen 2>/dev/null || true
+        /work/EchoTeamClient/src-tauri/gen \
+        /work/ui-frame/node_modules \
+        /work/ui-frame/dist 2>/dev/null || true
     }
     trap restore_owner EXIT
     set -euo pipefail
+    # ui-frame 的 dist 是构建产物、不入库（见它自己的 prepare.mjs 说明）。
+    # 缺了它，EchoTeamClient 的类型检查和打包都会失败，而报错信息指向
+    # 具体某个组件，很容易被误判成 EchoTeamClient 的问题。
+    if [ ! -f /work/ui-frame/dist/index.d.ts ]; then
+      echo 'ui-frame 缺少构建产物，先构建它…'
+      ( cd /work/ui-frame && npm install --no-audit --no-fund && npm run build )
+    fi
     rm -rf node_modules
     npm install --no-audit --no-fund
     npm run build
