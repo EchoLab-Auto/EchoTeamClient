@@ -53,6 +53,70 @@ node scripts/smoke.mjs   # 协议契约回归（需要后端与 echo 在线）
 
 ---
 
+## 桌面与移动外壳（Tauri v2）
+
+同一份前端产物可以装进三种壳：**Ubuntu 桌面**、**macOS 的 `.app`**、**Android 的 APK**。
+壳刻意做得极薄——`src-tauri/src/lib.rs` 里没有任何业务逻辑，只做一件事：把已构建的
+页面装进系统 WebView。业务全在前端，否则三端一定会各自漂移出一份实现。
+
+### 为什么必须先解决"页面地址变了"
+
+浏览器形态下服务端同源托管前端，代码里的 `/api/...` 与 `/ws` 直接打到页面所在的
+origin。装进壳之后页面来自自定义协议（Linux/macOS 是 `tauri://localhost`，Android 是
+`http://tauri.localhost`），同样的相对路径会**指向壳自己**，请求全部落空。
+
+所以服务端地址在构建期注入，解析顺序在 `src/api/base.ts`：
+
+| 优先级 | 来源 | 用途 |
+| --- | --- | --- |
+| 1 | 编译期 `VITE_ECHOTEAM_API` | 打包产物内置的地址 |
+| 2 | 运行期 `localStorage['echoteam.api']` | 调试用，改完刷新即生效 |
+| 3 | 空字符串 | **同源**——浏览器形态的默认，与改造前行为完全一致 |
+
+拼接点只有三处：`http.ts` 的 `request()`、`ws.ts` 的 `buildWsUrl()`、
+`http.ts` 的 `attachmentUrl()`。附件链接走 `<a href>` 而不经过 `fetch`，所以那处
+必须单独拼（漏了的话文件下载会 404）。
+
+### 构建
+
+| 目标 | 命令 | 前置 | 产物 |
+| --- | --- | --- | --- |
+| Ubuntu 桌面 | `npm run build:desktop -- http://HOST:8788` | Docker | `src-tauri/target/release/bundle/{deb,appimage}/` |
+| Android | `npm run build:android -- http://HOST:8788` | Docker | `src-tauri/gen/android/app/build/outputs/apk/` |
+| macOS | `npm run build:macos -- http://HOST:8788` | **只能在 macOS 上跑** | `src-tauri/target/release/bundle/{macos,dmg}/` |
+
+**为什么 Linux / Android 走容器**：Tauri 在 Linux 上编译要 `webkit2gtk-4.1-dev` 等
+六个系统开发包，Android 要 JDK + SDK + NDK + 四个 Rust 交叉 target（合计 6-8 GB），
+装这些都要 root。把工具链关在镜像里，删掉镜像即复原，不污染宿主机。
+`scripts/docker/*.Dockerfile` 是那两个环境。
+
+**为什么 macOS 不能交叉编译**：苹果的链接器、系统 SDK、代码签名只存在于 macOS。
+这是平台限制，没有绕过办法。
+
+### 三个容易踩的坑
+
+1. **服务端 CORS 要放行壳的 origin**。壳里的页面不是 http origin，浏览器照样会带
+   `Origin: tauri://localhost`（或 `http://tauri.localhost`）。服务端的
+   `allowed_origins` 默认值已经包含这三个，自己改配置时别删掉。
+2. **Android 必须开明文 HTTP**。Android 9+ 默认禁止 cleartext，对 `http://` 后端的
+   请求会被系统直接掐断，症状是"无法连接服务端"且没有任何提示。
+   `scripts/build-android.sh` 会在生成 Android 工程后往 `AndroidManifest.xml`
+   写 `android:usesCleartextTraffic="true"`。
+3. **HTTPS 只影响"浏览器直开"，不影响壳**。加密与麦克风要求安全上下文，判据是
+   **页面的 origin**。壳的 origin 本身就是安全上下文，所以即使后端是 `http://`，
+   装成桌面应用或 APK 后 E2EE 与通话**仍然可用**——只有"用浏览器打开 http 页面"
+   这种形态会被限制。
+
+### 图标
+
+`scripts/make-icon.py` 生成 1024×1024 的母版（Python + Pillow），
+`npm run icon` 再交给 `tauri icon` 派生四个平台的全部尺寸与格式
+（含 macOS 的 `.icns`、Android 各密度、Windows 的 `.ico`）。改配色只需改脚本里的三个
+常量，不要手改任何 PNG。
+
+---
+
+
 ## 目录结构
 
 ```text

@@ -9,13 +9,19 @@
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
-    "smoke": "node scripts/smoke.mjs"
+    "smoke": "node scripts/smoke.mjs",
+    "icon": "python3 scripts/make-icon.py && tauri icon scripts/icon-source.png -o src-tauri/icons",
+    "tauri": "tauri",
+    "build:desktop": "bash scripts/build-desktop.sh",
+    "build:android": "bash scripts/build-android.sh",
+    "build:macos": "bash scripts/build-macos.sh"
   },
   "dependencies": {
-    "@echolab-auto/ui-frame": "file:/root/src/ui-frame",
+    "@echolab-auto/ui-frame": "file:../ui-frame",
     "vue": "^3.5.42"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
     "@types/node": "^26.6.11",
     "@vitejs/plugin-vue": "^5.2.4",
     "sass": "^1.104.0",

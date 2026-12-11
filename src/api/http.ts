@@ -37,6 +37,7 @@ import type {
   WorkspaceMembership,
 } from './types'
 import { isApiError } from './types'
+import { resolveUrl } from './base'
 
 const TOKEN_STORAGE_KEY = 'echoteam.token'
 
@@ -126,8 +127,9 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   const headers: Record<string, string> = { accept: 'application/json' }
   const token = currentToken
   if (options.auth !== false && token !== null) headers.authorization = `Bearer ${token}`
-
-  let url = path
+  // 基点为空（浏览器同源形态）时 resolveUrl 原样返回，行为与改造前一致；
+  // 桌面壳 / APK 里基点非空，请求才会打到真正的服务端。
+  let url = resolveUrl(path)
   if (options.query !== undefined) {
     const params = new URLSearchParams()
     for (const [key, value] of Object.entries(options.query)) {
@@ -360,11 +362,20 @@ export function storageUsage(): Promise<StorageUsage> {
   return request<StorageUsage>('/api/storage')
 }
 
-/** 附件的可访问 URL（下载走 <img src> / <a href>，靠 query token 鉴权）。 */
+/**
+ * 附件的可访问 URL（下载走 `<img src>` / `<a href>`，靠 query token 鉴权）。
+ *
+ * 这些 URL 会被直接塞进 `href` / `src`，**不经过 fetch**，所以基点要在这里拼一次：
+ * 桌面壳与 APK 里服务端返回的是 `/api/attachments/xxx` 这种相对路径，
+ * 不拼基点的话浏览器会去壳自己的 origin 找文件，必然 404。
+ */
 export function attachmentUrl(url: string): string {
+  const resolved = resolveUrl(url)
   const token = currentToken
-  if (token === null) return url
-  return url.includes('?') ? `${url}&token=${encodeURIComponent(token)}` : `${url}?token=${encodeURIComponent(token)}`
+  if (token === null) return resolved
+  return resolved.includes('?')
+    ? `${resolved}&token=${encodeURIComponent(token)}`
+    : `${resolved}?token=${encodeURIComponent(token)}`
 }
 
 // ─────────────────────────── M2：Agent / 审批 ───────────────────────────

@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"最小权限：这个壳不调用任何系统 API，只显示远端网页。","local":true,"windows":["main"],"permissions":["core:default"]}}

@@ -1,0 +1,38 @@
+[package]
+name = "echoteam-client"
+version = "0.1.0"
+description = "EchoTeam 桌面与移动客户端外壳"
+authors = ["EchoLab-Auto"]
+edition = "2021"
+rust-version = "1.77.2"
+
+# 库名用下划线开头，避免与二进制同名导致 cargo 报错；
+# 移动端（Android）要求 crate-type 里包含 cdylib，桌面端用 rlib 就够。
+[lib]
+name = "echoteam_client_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# 不启用任何额外 feature：这个壳只负责显示网页，不碰文件系统、剪贴板、
+# 通知等系统 API。系统通知由网页里的 Web Push 走 Service Worker 处理，
+# 壳不需要介入（也避免了 Android/iOS 上通知权限的第二套流程）。
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
+
+# Android 的 debug 构建用 dev profile。默认会带完整调试符号：四个 ABI 全打
+# 进一个 universal APK 时体积到 497 MB，单个 .so 就有 120 MB，没法发给别人装。
+# 剥掉调试信息后体积降到十几 MB，崩溃日志里的符号仍可事后用 target/ 里的
+# 原始产物还原，不影响定位问题。
+[profile.dev]
+strip = "debuginfo"

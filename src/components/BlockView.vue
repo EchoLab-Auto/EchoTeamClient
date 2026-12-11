@@ -14,6 +14,7 @@ import { NeumorphismIcon } from '@echolab-auto/ui-frame'
 import { ChatFold } from '@echolab-auto/ui-frame/chat'
 import type { Block, ToolStatus } from '../api/types'
 import { formatBytes } from '../utils/format'
+import { attachmentUrl } from '../api/http'
 import { session } from '../stores/session'
 import { cachedPlaintext, decryptFailure, primeDecrypt } from '../stores/e2ee'
 
@@ -131,7 +132,10 @@ const toolStatusLabel: Record<ToolStatus, string> = {
   <a
     v-else-if="block.type === 'attachment'"
     class="block block--attachment"
-    :href="block.url"
+    :href="attachmentUrl(block.url)"
+    target="_blank"
+    rel="noreferrer"
+  >
     target="_blank"
     rel="noreferrer"
   >

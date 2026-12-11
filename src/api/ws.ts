@@ -15,6 +15,7 @@
 
 import type { ClientFrame, ServerFrame } from './types'
 import { isServerFrame } from './types'
+import { apiBase } from './base'
 
 export type ConnectionStatus = 'idle' | 'connecting' | 'open' | 'reconnecting' | 'closed'
 
@@ -39,10 +40,26 @@ export function backoffDelay(attempt: number): number {
   return Math.min(BASE_BACKOFF_MS * 2 ** Math.max(0, attempt), MAX_BACKOFF_MS)
 }
 
+/**
+ * 拼 WS 地址。
+ *
+ * 基点为空（浏览器同源形态）：沿用页面自身的 origin，与改造前一致；
+ * 基点非空（桌面壳 / APK）：base 是 `http(s)://host:port`，换成对应的
+ * `ws(s)://host:port` 再拼 `/ws`——壳里的页面 origin 是 `tauri://...`，
+ * 拿它拼出来的 ws URL 根本连不到服务端。
+ */
 function buildWsUrl(token: string): string {
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-  // 开发期走 vite 代理（/ws → 8787），生产期服务端同源托管，两种模式 URL 一致
-  return `${protocol}//${window.location.host}/ws?token=${encodeURIComponent(token)}`
+  const base = apiBase()
+  const query = `?token=${encodeURIComponent(token)}`
+  if (base === '') {
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+    // 开发期走 vite 代理（/ws → 8787），生产期服务端同源托管，两种模式 URL 一致
+    return `${protocol}//${window.location.host}/ws${query}`
+  }
+  // http → ws，https → wss；其余（不该出现）按 ws 处理
+  const scheme = base.startsWith('https://') ? 'wss://' : 'ws://'
+  const rest = base.replace(/^https?:\/\//i, '')
+  return `${scheme}${rest}/ws${query}`
 }
 
 export class EchoSocket {

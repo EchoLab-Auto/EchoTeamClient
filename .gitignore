@@ -6,3 +6,21 @@ dist-ssr/
 .DS_Store
 .idea/
 .vscode/
+
+# ── Tauri 外壳 ──────────────────────────────────────────────────────────
+# Rust 构建产物（含各平台二进制与安装包，体积以 GB 计）
+/src-tauri/target/
+
+# Android 工程是**生成物**，但需要提交：README 里描述的 usesCleartextTraffic
+# 改动写在 gen/android 里，不提交的话每次都要重新 sed 一遍，且改动不可审阅。
+# 只排除它内部的构建中间产物。
+/src-tauri/gen/android/app/build/
+/src-tauri/gen/android/build/
+/src-tauri/gen/android/.gradle/
+/src-tauri/gen/android/local.properties
+/src-tauri/gen/android/.idea/
+
+# 签名密钥绝不入库
+*.jks
+*.keystore
+/src-tauri/gen/android/keystore.properties
