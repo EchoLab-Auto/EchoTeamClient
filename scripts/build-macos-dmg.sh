@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# 一条命令产出 macOS 的 .dmg（全程在 Linux 上，不需要 Mac）。
+#
+# 用法：
+#   scripts/build-macos-dmg.sh                                  # 默认后端地址
+#   scripts/build-macos-dmg.sh http://192.168.31.151:8788        # 指定后端地址
+#
+# 产物：dist-release/EchoTeam-0.1.0-universal.dmg
+#
+# 分三步，每步各自用对应的镜像（见 scripts/docker/*.Dockerfile）：
+#   1. build-macos-cross.sh    → 交叉编译出 arm64 的 .app（echoteam-android-builder）
+#   2. build-macos-universal.sh → 再编 x86_64 并 lipo 成通用二进制（同上）
+#   3. make-dmg.sh             → 装进 HFS+ 卷并压成 UDZO（echoteam-dmg-builder）
+#
+# 为什么不合成一个镜像：造 app 要 Rust/SDK/clang，造 dmg 要 hfsprogs/libdmg，
+# 两者的依赖几乎不重叠，合成一个镜像等于把两边都翻倍。
+set -euo pipefail
+
+API_BASE="${1:-http://192.168.31.151:8788}"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OUT_DIR="$REPO_ROOT/dist-release"
+CACHE_ROOT="$HOME/.cache/echoteam-build"
+BUILDER=echoteam-android-builder
+DMG_BUILDER=echoteam-dmg-builder
+
+for img in "$BUILDER" "$DMG_BUILDER"; do
+  docker image inspect "$img" > /dev/null 2>&1 || {
+    echo "缺少镜像 $img，先执行对应的构建脚本或手动 docker build" >&2
+    exit 1
+  }
+done
+
+mkdir -p "$OUT_DIR" "$CACHE_ROOT/cargo-registry"
+
+echo "=== 1-2. 编译并合并成 universal（arm64 + x86_64）==="
+docker run --rm --privileged \
+  -v "$REPO_ROOT:/work/EchoTeamClient" \
+  -v "$(dirname "$REPO_ROOT")/ui-frame:/work/ui-frame" \
+  -v "$CACHE_ROOT/macos-sdk:/sdk:ro" \
+  -v "$OUT_DIR:/work/out" \
+  -v "$CACHE_ROOT/cargo-registry:/root/.cargo/registry" \
+  -e API_BASE="$API_BASE" \
+  "$BUILDER" \
+  bash -lc '
+    set -euo pipefail
+    # arm64 那份如果还不存在，先交叉编译出来（它同时负责构建前端）
+    if [ ! -d /work/out/cross/EchoTeam.app ]; then
+      bash /work/EchoTeamClient/scripts/docker/build-macos-cross.sh
+    fi
+    bash /work/EchoTeamClient/scripts/docker/build-macos-universal.sh
+  '
+
+echo
+echo "=== 3. 打成 DMG ==="
+docker run --rm --privileged \
+  -v "$REPO_ROOT/scripts/docker/make-dmg.sh:/make-dmg.sh:ro" \
+  -v "$OUT_DIR:/release" \
+  "$DMG_BUILDER" \
+  bash /make-dmg.sh /release/EchoTeam-universal.app /release/EchoTeam-0.1.0-universal.dmg
+
+echo
+echo "完成：$OUT_DIR/EchoTeam-0.1.0-universal.dmg"

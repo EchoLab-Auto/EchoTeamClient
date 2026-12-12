@@ -107,6 +107,22 @@ origin。装进壳之后页面来自自定义协议（Linux/macOS 是 `tauri://l
 **GitHub Actions 路径**（`.github/workflows/macos-app.yml`）仍然保留：它在真正的
 macOS 机器上构建，产出 universal（Intel + Apple Silicon）包，不需要本地任何工具链。
 
+### 打包成 .dmg
+
+`npm run build:macos:dmg -- http://HOST:8788` 一条命令产出通用 DMG，全程在 Linux 上：
+
+| 步骤 | 做什么 | 用什么镜像 |
+| --- | --- | --- |
+| 1 | 交叉编译 arm64 的 `.app` | `echoteam-android-builder` |
+| 2 | 再编 x86_64 并 `llvm-lipo` 合并成通用二进制 | 同上 |
+| 3 | 装进 HFS+ 卷、压成 UDZO | `echoteam-dmg-builder` |
+
+第 3 步用 `libdmg-hfsplus`——比特币那套确定性构建当年就是用它在 Linux 上产出
+macOS 安装包的，这是它最可信的依据。
+
+DMG 的正确性在 Linux 上可以自证：用 `dmg2img` 反向解码回 HFS+ 镜像、loop 挂载、
+检查卷里确有 `.app` 与 `_CodeSignature`。这套往返验证已写进流程，不是靠肉眼。
+
 ### 三个容易踩的坑
 
 1. **服务端 CORS 要放行壳的 origin**。壳里的页面不是 http origin，浏览器照样会带
