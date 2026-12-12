@@ -1,11 +1,10 @@
 name: ci-probe
 
-# 临时探针：确认这个仓库/组织到底能不能跑 GitHub Actions。
-# 背景：macos-app 那次 run 在创建 1 秒后被 cancelled，runner_name 为空、
-# steps 为空 —— 说明 job 从未被任何 runner 领走。这既可能是"macOS runner
-# 不可用"，也可能是"整个 Actions 被禁用/额度不足"。用一台最便宜的 ubuntu
-# runner 跑一步 echo，就能把这两种原因分开。
-# 诊断完成后删掉这个文件。
+# 临时探针。ubuntu 那个 job 已经成功，说明 Actions 本身可用；
+# macos-14 的那个 job 在创建 1 秒后被 cancelled（runner_name 为空、steps 为空），
+# 说明它从未被任何 runner 领走。这里再试三种 macOS 标签，区分
+# "macos-14 这个标签退役了" 与 "整个 macOS runner 对这家组织不可用"。
+# 诊断完删除本文件。
 on:
   push:
     branches: [feat/tauri-shell]
@@ -13,7 +12,22 @@ on:
   workflow_dispatch:
 
 jobs:
-  probe:
+  ubuntu:
     runs-on: ubuntu-latest
     steps:
-      - run: echo "ubuntu runner ok"
+      - run: echo "ubuntu ok"
+
+  macos14:
+    runs-on: macos-14
+    steps:
+      - run: sw_vers
+
+  macos15:
+    runs-on: macos-15
+    steps:
+      - run: sw_vers
+
+  macoslatest:
+    runs-on: macos-latest
+    steps:
+      - run: sw_vers
