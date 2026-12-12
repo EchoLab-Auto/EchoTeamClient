@@ -7,6 +7,7 @@
 # 用法：
 #   scripts/build-macos.sh                              # 用默认后端地址
 #   scripts/build-macos.sh http://192.168.31.151:8788   # 指定后端地址
+#   ARCH=universal scripts/build-macos.sh ...            # 通用包（Intel + Apple Silicon）
 #
 # 产物：
 #   src-tauri/target/release/bundle/macos/EchoTeam.app
@@ -58,12 +59,32 @@ npm install --no-audit --no-fund
 # 统一由环境变量注入，且交给 Tauri 自己触发一次构建。
 export VITE_ECHOTEAM_API="$API_BASE"
 
-npx tauri build --bundles app,dmg
+# 架构：默认打完就看本机（Apple Silicon 出 arm64，Intel 出 x86_64）。
+# `ARCH=universal` 打通用包——Intel 与 Apple Silicon 共用一份，体积约翻倍。
+# GitHub 的 macos-14/15 跑的都是 arm64 机器，所以 CI 里必须用 universal，
+# 否则 Intel Mac 上打不开。
+TARGET_ARG=()
+case "${ARCH:-native}" in
+  universal)
+    echo "架构：universal（x86_64 + arm64）"
+    rustup target add x86_64-apple-darwin aarch64-apple-darwin
+    TARGET_ARG=(--target universal-apple-darwin)
+    ;;
+  native) echo "架构：本机原生" ;;
+  *) fail "ARCH 只能是 native 或 universal（当前：$ARCH）" ;;
+esac
+
+npx tauri build --bundles app,dmg "${TARGET_ARG[@]}"
 
 echo
 echo "产物："
-ls -d "$REPO_ROOT/src-tauri/target/release/bundle/macos/EchoTeam.app" 2>/dev/null || true
-ls "$REPO_ROOT/src-tauri/target/release/bundle/dmg/"*.dmg 2>/dev/null || true
+if [ "${ARCH:-native}" = "universal" ]; then
+  BUNDLE="$REPO_ROOT/src-tauri/target/universal-apple-darwin/release/bundle"
+else
+  BUNDLE="$REPO_ROOT/src-tauri/target/release/bundle"
+fi
+ls -d "$BUNDLE/macos/EchoTeam.app" 2>/dev/null || true
+ls "$BUNDLE/dmg/"*.dmg 2>/dev/null || true
 
 cat <<'TIP'
 

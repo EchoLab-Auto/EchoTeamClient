@@ -1,0 +1,87 @@
+name: macos-app
+
+# 为什么要有这个工作流：macOS 的 .app 必须用苹果的链接器和系统 SDK 才能产出，
+# 而开发机是 Linux，没有（也不可能合法拥有）Apple SDK。GitHub 的 macOS runner
+# 是现成的苹果机器，公开仓库用它是免费的 —— 于是"不在自己 Mac 上构建"这件事
+# 就成立了：机器不是你的，但产物是你的。
+#
+# 触发方式：推到 feat/tauri-shell 分支自动跑，也可以在 Actions 页面手动 Run。
+on:
+  push:
+    branches: [feat/tauri-shell, main]
+    paths:
+      - 'src-tauri/**'
+      - 'src/**'
+      - 'scripts/**'
+      - 'package.json'
+      - 'vite.config.ts'
+      - '.github/workflows/macos-app.yml'
+  workflow_dispatch:
+    inputs:
+      api_base:
+        description: '后端地址（打进安装包，桌面壳需要绝对地址）'
+        required: false
+        default: 'http://192.168.31.151:8788'
+
+env:
+  # 桌面壳里的页面来自 tauri:// 而不是 http origin，所有请求都要绝对地址。
+  API_BASE: ${{ inputs.api_base || 'http://192.168.31.151:8788' }}
+
+jobs:
+  build:
+    # macos-14 起全是 Apple Silicon，所以要打 universal 才能同时在 Intel Mac 上跑。
+    runs-on: macos-14
+    timeout-minutes: 40
+
+    steps:
+      - name: 取客户端与 ui-frame（两者必须同级，package.json 里是 file:../ui-frame）
+        uses: actions/checkout@v4
+        with:
+          repository: EchoLab-Auto/EchoTeamClient
+          ref: ${{ github.ref_name }}
+          path: src/EchoTeamClient
+
+      - name: 取 ui-frame
+        uses: actions/checkout@v4
+        with:
+          repository: EchoLab-Auto/ui-frame
+          path: src/ui-frame
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 装 Rust（两个 Apple 目标，供 universal 构建用）
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          rustc --version
+
+      - name: 构建（复用仓库里的脚本，CI 与本机走同一条路径）
+        working-directory: src/EchoTeamClient
+        env:
+          ARCH: universal
+        run: bash scripts/build-macos.sh "$API_BASE"
+
+      - name: 打包成 zip
+        id: pack
+        run: |
+          set -euo pipefail
+          BUNDLE=src/EchoTeamClient/src-tauri/target/universal-apple-darwin/release/bundle
+          [ -d "$BUNDLE/macos/EchoTeam.app" ] || { echo "没找到 .app，构建失败"; exit 1; }
+          # ditto 而不是 zip：.app 里有符号链接和扩展属性（签名、资源 fork），
+          # 普通 zip 会丢，解压出来的 app 打不开。
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$BUNDLE/macos/EchoTeam.app" "EchoTeam-macos-universal.zip"
+          ls -lh EchoTeam-macos-universal.zip
+          {
+            echo "## 产物"
+            echo "- EchoTeam-macos-universal.zip（Intel + Apple Silicon 通用）"
+            echo "- 后端地址：$API_BASE"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EchoTeam-macos-universal
+          path: EchoTeam-macos-universal.zip
+          retention-days: 30
+          if-no-files-found: error
