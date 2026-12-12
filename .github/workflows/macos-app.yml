@@ -29,8 +29,12 @@ env:
 
 jobs:
   build:
-    # macos-14 起全是 Apple Silicon，所以要打 universal 才能同时在 Intel Mac 上跑。
-    runs-on: macos-14
+    # 用 macos-latest 而不是固定标签：macos-14 已经退役（job 会被秒取消、
+    # runner 为空、没有任何日志，看起来像"构建失败"但其实是标签不存在）。
+    # macos-15 与 macos-latest 实测都能跑到。
+    # 所有现役 macOS runner 都是 Apple Silicon，所以必须打 universal，
+    # 否则 Intel Mac 上打不开。
+    runs-on: macos-latest
     timeout-minutes: 40
 
     steps:
