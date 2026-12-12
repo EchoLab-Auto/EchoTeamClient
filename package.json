@@ -14,7 +14,8 @@
     "tauri": "tauri",
     "build:desktop": "bash scripts/build-desktop.sh",
     "build:android": "bash scripts/build-android.sh",
-    "build:macos": "bash scripts/build-macos.sh"
+    "build:macos": "bash scripts/build-macos.sh",
+    "build:macos:cross": "bash scripts/build-macos-cross.sh"
   },
   "dependencies": {
     "@echolab-auto/ui-frame": "file:../ui-frame",

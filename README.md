@@ -90,8 +90,22 @@ origin。装进壳之后页面来自自定义协议（Linux/macOS 是 `tauri://l
 装这些都要 root。把工具链关在镜像里，删掉镜像即复原，不污染宿主机。
 `scripts/docker/*.Dockerfile` 是那两个环境。
 
-**为什么 macOS 不能交叉编译**：苹果的链接器、系统 SDK、代码签名只存在于 macOS。
-这是平台限制，没有绕过办法。
+**macOS 其实可以交叉编译**（`npm run build:macos:cross`，在 Linux 上跑）。
+
+成立的原因是三件事凑齐了：Rust 提供 `aarch64-apple-darwin` 的 std；clang + lld
+能做 Mach-O 链接；而 macOS SDK 里的 `libSystem.B.tbd` 是**文本符号存根**，
+链接只需要符号名、不需要真正的 dylib。`.app` 本身只是目录结构，Apple Silicon
+要求的 ad-hoc 签名又能用纯 Rust 的 `rcodesign` 完成。
+
+做不到的是**公证与真证书分发签名**——那要 Apple 开发者账号与苹果的 timestamp
+服务，只能在真 Mac（或 CI 的 Mac）上做。所以交叉编译产出的是 ad-hoc 签名的包，
+拷到别的 Mac 首次打开要"右键 → 打开"。
+
+另外 SDK 的版权归苹果、许可协议不覆盖"在非苹果硬件上使用"，内部试验与对外
+分发是两个不同的法律处境，用之前请自行判断。
+
+**GitHub Actions 路径**（`.github/workflows/macos-app.yml`）仍然保留：它在真正的
+macOS 机器上构建，产出 universal（Intel + Apple Silicon）包，不需要本地任何工具链。
 
 ### 三个容易踩的坑
 

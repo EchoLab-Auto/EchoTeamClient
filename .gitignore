@@ -24,3 +24,6 @@ dist-ssr/
 *.jks
 *.keystore
 /src-tauri/gen/android/keystore.properties
+
+# 本地交叉编译的发布产物
+/dist-release/

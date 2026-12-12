@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# 在 Linux 上交叉编译 EchoTeamClient 的 macOS .app。
+#
+# 这条路为什么成立（探针已验证）：
+#   - Rust 能直接编译到 aarch64-apple-darwin（rustup 提供 std）
+#   - clang + lld 能做 Mach-O 链接，不需要整套 osxcross/cctools
+#   - macOS SDK 里的 libSystem.B.tbd 等是文本符号存根，链接只需要符号、
+#     不需要真正的 dylib —— 这是"能在 Linux 上链接"的根本原因
+#   - .app 只是个目录结构（Info.plist + 二进制 + 图标）
+#   - Apple Silicon 要求二进制至少带 ad-hoc 签名，rcodesign 能在 Linux 上做
+#
+# 不成立的部分：**公证与分发签名**。用真证书签名需要 Apple 开发者账号和
+# 苹果的 timestamp 服务，这一步只能在真 Mac 上（或 CI 的 Mac）做。
+# 本脚本产出的是未签名/自签名包，首次打开需右键→打开。
+set -euo pipefail
+
+SDK=/opt/MacOSX.sdk
+TARGET=aarch64-apple-darwin
+PROJ=/work/EchoTeamClient
+OUT=/work/out
+
+export SDKROOT="$SDK"
+
+# cc-rs（objc2 等 crate 用它编 .m 文件）会调系统 `cc`，而 Linux 上的 gcc
+# 不认 `-arch arm64`、`-mmacosx-version-min` 这些 darwin 专有参数，直接报错。
+# 解决方式是给一个包装脚本：强制 clang 以 darwin 为目标、指向 SDK，
+# 再把原有参数原样传下去。osxcross 的 o64-clang 本质上是同一件事。
+mkdir -p /usr/local/bin
+cat > /usr/local/bin/cc-macos <<'WRAP'
+#!/bin/sh
+exec clang --target=aarch64-apple-darwin -isysroot "$SDKROOT" "$@"
+WRAP
+cat > /usr/local/bin/cxx-macos <<'WRAP'
+#!/bin/sh
+exec clang++ --target=aarch64-apple-darwin -isysroot "$SDKROOT" "$@"
+WRAP
+chmod +x /usr/local/bin/cc-macos /usr/local/bin/cxx-macos
+
+export CC_aarch64_apple_darwin=cc-macos
+export CXX_aarch64_apple_darwin=cxx-macos
+export AR_aarch64_apple_darwin=llvm-ar
+export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=clang
+export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="\
+  -Clink-arg=--target=aarch64-apple-darwin \
+  -Clink-arg=-fuse-ld=lld \
+  -Clink-arg=-Wl,-syslibroot,$SDK \
+  -Clink-arg=-Wl,-platform_version,macos,11.0,15.4"
+
+echo "=== 1. 准备工作 ==="
+apt-get update -qq && apt-get install -y -qq --no-install-recommends clang lld llvm zip > /dev/null
+mkdir -p "$SDK"
+[ -f "$SDK/SDKSettings.json" ] || tar -xf /sdk/MacOSX15.4.sdk.tar.xz -C "$SDK" --strip-components=1
+rustup target add "$TARGET" > /dev/null 2>&1
+echo "clang: $(clang --version | head -1)"
+echo "SDK:   $(grep -o '"Version":"[^"]*"' "$SDK/SDKSettings.json" | head -1)"
+
+echo
+echo "=== 2. 编译前端（注入后端地址）==="
+cd "$PROJ"
+npm install --no-audit --no-fund > /dev/null 2>&1
+VITE_ECHOTEAM_API="${API_BASE}" npm run build 2>&1 | tail -3
+
+echo
+echo "=== 3. 交叉编译 Rust 二进制 ==="
+cd "$PROJ/src-tauri"
+# custom-protocol: 把 frontendDist 的产物编进二进制（GUI 模式下必须）
+cargo build --release --target "$TARGET" --features tauri/custom-protocol 2>&1 | tail -20
+
+BIN="$PROJ/src-tauri/target/$TARGET/release/echoteam-client"
+[ -f "$BIN" ] || { echo "没有产出二进制"; exit 1; }
+echo "二进制: $(ls -lh "$BIN" | awk '{print $5}')"
+file "$BIN"
+
+echo
+echo "=== 4. 组装 .app 目录结构 ==="
+APP="$OUT/EchoTeam.app"
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$BIN" "$APP/Contents/MacOS/EchoTeam"
+cp "$PROJ/src-tauri/icons/icon.icns" "$APP/Contents/Resources/icon.icns"
+chmod +x "$APP/Contents/MacOS/EchoTeam"
+
+cat > "$APP/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>EchoTeam</string>
+  <key>CFBundleDisplayName</key><string>EchoTeam</string>
+  <key>CFBundleIdentifier</key><string>com.echolab.echoteam</string>
+  <key>CFBundleVersion</key><string>0.1.0</string>
+  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleExecutable</key><string>EchoTeam</string>
+  <key>CFBundleIconFile</key><string>icon.icns</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+  <key>LSApplicationCategoryType</key><string>public.app-category.social-networking</string>
+</dict>
+</plist>
+PLIST
+
+echo "结构:"
+find "$APP" -type f | sed "s|$OUT/||"
+
+echo
+echo "=== 5. ad-hoc 签名（Apple Silicon 强制要求）==="
+if ! command -v rcodesign > /dev/null; then
+  echo "安装 rcodesign（纯 Rust 实现的 codesign，Linux 可用）…"
+  cargo install apple-codesign --locked 2>&1 | tail -3
+fi
+# apple-codesign 0.29 里 ad-hoc 是默认行为，没有 --ad-hoc 这个开关：
+# 只有指定了证书来源才会做"真"签名。不传 --pem-source 就是 ad-hoc。
+rcodesign sign "$APP" 2>&1 | tail -5 || rcodesign sign "$APP/Contents/MacOS/EchoTeam"
+echo "签名完成"
+
+echo
+echo "=== 6. 打包 zip ==="
+cd "$OUT"
+rm -f EchoTeam-macos-arm64.zip
+zip -qry EchoTeam-macos-arm64.zip EchoTeam.app
+ls -lh EchoTeam-macos-arm64.zip
+echo "SHA256: $(sha256sum EchoTeam-macos-arm64.zip | cut -d' ' -f1)"
