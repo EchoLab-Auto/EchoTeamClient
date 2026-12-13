@@ -123,7 +123,7 @@ docker run --rm \
     # `tauri android build` 没有 `--release` 这个参数——**release 是默认行为**，
     # `--debug` 才是切到调试构建。原来这里写的是 `--$MODE`，debug 碰巧能用，
     # release 会直接报 `unexpected argument '--release' found` 并中止。
-    if [ "$MODE" = debug ]; then
+    if [ \"\$MODE\" = debug ]; then
       npx tauri android build --apk --debug --target aarch64
     else
       npx tauri android build --apk --target aarch64
