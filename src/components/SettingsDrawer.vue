@@ -886,12 +886,76 @@ async function copyText(text: string, field: string): Promise<void> {
         </template>
       </section>
     </NeumorphismTabs>
+
+    <!--
+      版本信息放在抽屉的 footer 槽里，而不是只做一个「关于」标签页。
+
+      原因：抽屉宽 420px，已经排了 6 个标签（工作区/审计/Webhook/通知/加密身份/关于），
+      「关于」在最右边，很可能被挤到看不见的位置——用户报过"没看到更新按钮"。
+      footer 是 flex-shrink:0，任何标签页下都在，不存在"找不到"。
+    -->
+    <template #footer>
+      <div class="about-bar">
+        <div class="about-bar__text">
+          <span class="about-bar__version">EchoTeam v{{ appVersion }}</span>
+          <span class="about-bar__state">{{ updatePhaseLabel() }}</span>
+          <span v-if="checkResult" class="about-bar__result">{{ checkResult }}</span>
+        </div>
+        <NeumorphismButton
+          :size="30"
+          :variant="updateStore.phase === 'available' ? 'primary' : 'raised'"
+          :loading="checking"
+          :disabled="checking"
+          @click="onCheckUpdate"
+        >
+          {{ updateStore.phase === 'available' ? '更新' : '检查更新' }}
+        </NeumorphismButton>
+      </div>
+    </template>
   </NeumorphismDrawer>
 
   <NewWorkspaceModal v-model="newWorkspaceOpen" @created="onWorkspaceCreated" />
 </template>
 
 <style scoped lang="scss">
+/* 抽屉底部的版本条：任何标签页下都在，是"我在哪个版本"的唯一常驻答案 */
+.about-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--nm-spacing-sm);
+  min-width: 0;
+}
+
+.about-bar__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.about-bar__version {
+  font-size: var(--nm-font-sm);
+  font-weight: 600;
+  color: var(--nm-text-primary);
+}
+
+/* 状态与检查结果都可能比容器宽（版本号、错误原文），必须允许截断，
+   否则会把按钮挤出可视区 */
+.about-bar__state,
+.about-bar__result {
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.about-bar__result {
+  color: var(--nm-accent-text);
+}
+
 .panel {
   display: flex;
   flex-direction: column;
