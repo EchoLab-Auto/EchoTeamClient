@@ -26,7 +26,8 @@ import {
   NeumorphismInput,
   NeumorphismStatusDot,
 } from '@echolab-auto/ui-frame'
-import { errorMessage, login as apiLogin, setToken, switchWorkspace } from '../api/http'
+import { errorCode, errorMessage, login as apiLogin, setToken, switchWorkspace } from '../api/http'
+import { apiBase, setApiBase } from '../api/base'
 import type { Role, WorkspaceMembership } from '../api/types'
 import { restore, session } from '../stores/session'
 
@@ -41,12 +42,100 @@ const workspaces = ref<WorkspaceMembership[]>([])
 const currentWorkspaceId = ref('')
 const choosing = ref(false)
 const enteringId = ref('')
-
 const ROLE_LABEL: Record<Role, string> = {
   owner: '所有者',
   admin: '管理员',
   member: '成员',
   guest: '访客',
+}
+
+// ─────────────────────────── 服务端地址 ───────────────────────────
+
+/**
+ * 为什么登录页要有这一项。
+ *
+ * 浏览器形态下服务端同源托管前端，地址永远是对的，这一项毫无意义；
+ * 但桌面壳里页面来自 `tauri://localhost`，请求必须打到某个**绝对地址**，
+ * 而这个地址是打包时写进产物的。一旦装到别的机器、换了端口、或者那台机器
+ * 不在同一个网段，用户看到的就是"无法连接服务端：Load failed"——
+ * 除了重新打包没有任何自救手段。
+ *
+ * 所以这里给一个输入框：改完写进 localStorage（优先级高于编译期值，
+ * 见 `api/base.ts`），刷新即生效。浏览器形态留空表示"就用当前 origin"。
+ */
+const showServer = ref(false)
+const serverDraft = ref(displayBase())
+const probing = ref(false)
+const probeResult = ref<{ ok: boolean; text: string } | null>(null)
+
+/** 当前生效的地址；同源形态下 apiBase() 是空串，用页面 origin 展示更直观。 */
+function displayBase(): string {
+  const base = apiBase()
+  if (base !== '') return base
+  return typeof window === 'undefined' ? '' : window.location.origin
+}
+
+/** 去掉尾部斜杠，与 base.ts 的 normalize 同规则。 */
+function normalizedDraft(): string {
+  return serverDraft.value.trim().replace(/\/+$/, '')
+}
+
+/** 草稿与生效值不同 → 需要保存（提交时用旧地址会让人以为改错了）。 */
+const serverDirty = ref(false)
+
+function markServerDirty(): void {
+  serverDirty.value = normalizedDraft() !== displayBase()
+  probeResult.value = null
+}
+
+/**
+ * 保存并重载。
+ *
+ * 必须整页刷新：`apiBase()` 在首个请求之后就被缓存，热改只会得到
+ * "一半请求打新地址、一半打旧地址"的错乱状态。
+ */
+function applyServer(): void {
+  const value = normalizedDraft()
+  setApiBase(value === '' ? null : value)
+  window.location.reload()
+}
+
+/**
+ * 探活。
+ *
+ * 直接 fetch 而不是走 `http.ts`：后者用的是**已缓存**的基点，测不到草稿里
+ * 还没保存的地址——而用户点这个按钮，恰恰是想在保存之前确认地址对不对。
+ */
+async function probeServer(): Promise<void> {
+  if (probing.value) return
+  probing.value = true
+  probeResult.value = null
+  const base = normalizedDraft()
+  try {
+    const startedAt = Date.now()
+    const response = await fetch(`${base}/api/health`, { headers: { accept: 'application/json' } })
+    const elapsed = Date.now() - startedAt
+    if (!response.ok) {
+      probeResult.value = { ok: false, text: `服务端返回 HTTP ${response.status}` }
+      return
+    }
+    const body: unknown = await response.json().catch(() => null)
+    const ok =
+      typeof body === 'object' && body !== null && (body as { ok?: unknown }).ok === true
+    probeResult.value = ok
+      ? { ok: true, text: `连接正常（${elapsed} ms）` }
+      : { ok: false, text: '响应不是 EchoTeam 的 health 结构，地址可能指向了别的服务' }
+  } catch (cause) {
+    // WebKit 对跨源失败只说 "Load failed"，所以把「可能原因」也写出来，
+    // 否则用户只会反复点登录按钮。
+    const detail = cause instanceof Error ? cause.message : String(cause)
+    probeResult.value = {
+      ok: false,
+      text: `连不上：${detail}（检查地址、端口、是否同一网段；http 还需系统允许明文连接）`,
+    }
+  } finally {
+    probing.value = false
+  }
 }
 
 async function submit(): Promise<void> {
@@ -73,6 +162,14 @@ async function submit(): Promise<void> {
   } catch (cause) {
     // HTTP 层已把 {code,message} 归一成 HttpError，这里拿到的就是服务端原文
     error.value = errorMessage(cause)
+    // 连不上就别让人对着"登录失败"猜：直接把地址设置摊开。
+    // 判断依据是 http.ts 在 fetch 抛错时统一包装的 'network' code，
+    // 而不是去匹配文案（文案会改，code 是契约）。
+    if (errorCode(cause) === 'network') {
+      showServer.value = true
+      serverDraft.value = displayBase()
+      markServerDirty()
+    }
   } finally {
     submitting.value = false
   }
@@ -198,6 +295,66 @@ function backToForm(): void {
           {{ submitting ? '正在登录…' : '登录' }}
         </NeumorphismButton>
       </form>
+
+      <!--
+        服务端地址。
+        浏览器形态下是同源、地址天然正确，这一栏折叠着不打扰人；
+        桌面壳/手机壳里页面来自 tauri://，请求必须打到绝对地址，
+        地址错了就只会看到"无法连接服务端"，这里给一条自救路径。
+      -->
+      <div class="server">
+        <button
+          type="button"
+          class="server__toggle"
+          :aria-expanded="showServer"
+          @click="showServer = !showServer"
+        >
+          <span>服务器</span>
+          <code class="server__current">{{ displayBase() || '同源' }}</code>
+          <span class="server__chevron" :class="{ 'server__chevron--open': showServer }">▾</span>
+        </button>
+
+        <div v-if="showServer" class="server__body">
+          <NeumorphismInput
+            v-model="serverDraft"
+            label="服务端地址"
+            placeholder="http://192.168.31.151:8788"
+            :size="38"
+            @update:model-value="markServerDirty"
+          />
+          <p class="server__hint">
+            浏览器直开时留空即同源；桌面/手机客户端必须填写完整地址（含端口）。
+          </p>
+
+          <NeumorphismAlert
+            v-if="probeResult"
+            :type="probeResult.ok ? 'success' : 'error'"
+            :title="probeResult.ok ? '连接正常' : '连接失败'"
+            :message="probeResult.text"
+            :closable="false"
+          />
+
+          <div class="server__actions">
+            <NeumorphismButton
+              variant="raised"
+              :size="34"
+              :loading="probing"
+              :disabled="probing || normalizedDraft() === ''"
+              @click="probeServer"
+            >
+              测试连接
+            </NeumorphismButton>
+            <NeumorphismButton
+              variant="primary"
+              :size="34"
+              :disabled="!serverDirty"
+              @click="applyServer"
+            >
+              {{ serverDirty ? '保存并重新加载' : '已是当前地址' }}
+            </NeumorphismButton>
+          </div>
+        </div>
+      </div>
 
       <p class="login__hint">
         <strong>开发默认账号</strong>：<code>admin</code> / <code>admin123</code>
@@ -345,6 +502,76 @@ function backToForm(): void {
 .login__submit {
   width: 100%;
   justify-content: center;
+}
+
+.server {
+  margin-top: var(--nm-spacing-md);
+  border-radius: var(--nm-border-radius-sm);
+  background-color: var(--nm-chat-tray-bg);
+  box-shadow:
+    inset 1px 1px 4px var(--nm-shadow-dark),
+    inset -1px -1px 3px var(--nm-shadow-light);
+  overflow: hidden;
+}
+
+.server__toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--nm-spacing-xs);
+  padding: 8px var(--nm-spacing-12);
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-secondary);
+  text-align: left;
+
+  &:hover {
+    color: var(--nm-text-primary);
+  }
+}
+
+/* 地址经常比容器宽（含端口与路径前缀），必须允许中间截断，
+   否则会把整行撑开、把"服务器"两个字挤变形。 */
+.server__current {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--nm-font-mono);
+  color: var(--nm-text-placeholder);
+}
+
+.server__chevron {
+  flex: none;
+  transition: transform 0.16s ease;
+
+  &--open {
+    transform: rotate(180deg);
+  }
+}
+
+.server__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nm-spacing-xs);
+  padding: 0 var(--nm-spacing-12) var(--nm-spacing-12);
+}
+
+.server__hint {
+  margin: 0;
+  font-size: var(--nm-font-xs);
+  line-height: 1.5;
+  color: var(--nm-text-placeholder);
+}
+
+.server__actions {
+  display: flex;
+  gap: var(--nm-spacing-xs);
+  justify-content: flex-end;
 }
 
 .login__hint {

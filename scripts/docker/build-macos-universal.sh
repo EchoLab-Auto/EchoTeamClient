@@ -61,8 +61,11 @@ echo "=== 2. 合并成 universal ==="
 APP="$OUT/EchoTeam-universal.app"
 # arm64 的 .app 由 build-macos-cross 产出，落在 cross/ 子目录里；
 # 直接写死 $OUT/EchoTeam.app 会在同一次运行里找不到（它还没被生成过）。
-ARM_APP="$OUT/cross/EchoTeam.app"
-[ -d "$ARM_APP" ] || ARM_APP="$OUT/EchoTeam.app"
+# 只认 build-macos-cross.sh 的默认输出位置。这里踩过一次坑：曾经优先找
+# `$OUT/cross/EchoTeam.app`（早期脚本的临时目录），结果那个目录里躺着一份
+# 几天前的旧 .app，于是"新的二进制 + 旧的 Info.plist"被打进同一个包里——
+# ATS 放行没生效，症状还是 "Load failed"，而产物看着一切正常。
+ARM_APP="$OUT/EchoTeam.app"
 [ -d "$ARM_APP" ] || { echo "找不到 arm64 的 .app，先跑 build-macos-cross" >&2; exit 1; }
 rm -rf "$APP"
 cp -a "$ARM_APP" "$APP"

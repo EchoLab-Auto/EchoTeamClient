@@ -63,6 +63,10 @@ VITE_ECHOTEAM_API="${API_BASE}" npm run build 2>&1 | tail -3
 echo
 echo "=== 3. 交叉编译 Rust 二进制 ==="
 cd "$PROJ/src-tauri"
+# 前端产物是用 generate_context! 在**编译期**嵌进二进制的：不碰源码的话
+# cargo 认为 crate 没变、直接复用旧 rlib，改了前端也打不进新的包。
+# touch 一下强制重编这个 crate（约 30 秒），换来的确定性更重要。
+touch src/lib.rs
 # custom-protocol: 把 frontendDist 的产物编进二进制（GUI 模式下必须）
 cargo build --release --target "$TARGET" --features tauri/custom-protocol 2>&1 | tail -20
 
@@ -99,6 +103,25 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
   <key>LSApplicationCategoryType</key><string>public.app-category.social-networking</string>
+
+  <!--
+    App Transport Security：默认策略禁止明文 HTTP。桌面壳要连的是内网
+    http://host:8788，不放行的话 WKWebView 的 fetch 直接失败，而它只会
+    报一句 "Load failed"，看起来像"服务端没起"。
+    NSAllowsLocalNetworking 允许本地网段，NSAllowsArbitraryLoads 兜住
+    其它内网地址（本项目没有公网 https 部署，先全放开；将来上真证书
+    应当只留 LocalNetworking）。
+  -->
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsArbitraryLoads</key><true/>
+    <key>NSAllowsLocalNetworking</key><true/>
+  </dict>
+
+  <!-- macOS 15 起访问局域网需要用户授权；没有这句说明，系统弹出的
+       "允许访问本地网络"对话框里没有可展示的用途说明（也可能直接不问）。 -->
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>EchoTeam 需要访问局域网内的消息服务器。</string>
 </dict>
 </plist>
 PLIST

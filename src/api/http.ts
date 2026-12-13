@@ -155,8 +155,13 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
             : JSON.stringify(options.body),
     })
   } catch (cause) {
-    // 网络层失败（断网、代理挂了）也要变成统一形状，UI 只有一种错误处理路径
-    throw new HttpError('network', `无法连接服务端：${describeCause(cause)}`, 0)
+    // 网络层失败（断网、代理挂了、系统拦了明文连接）也要变成统一形状，
+    // UI 只有一种错误处理路径。
+    //
+    // **带上目标地址**：WebKit 对跨源失败只会说 "Load failed"，不带地址
+    // 的话用户和排查者都不知道刚才打到哪儿去了——而桌面壳里的地址是
+    // 打包时写死的，这恰恰是最需要被看见的一项信息。
+    throw new HttpError('network', `无法连接服务端：${describeCause(cause)}（目标 ${url}）`, 0)
   }
 
   if (!response.ok) {

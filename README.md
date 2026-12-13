@@ -123,6 +123,21 @@ macOS 安装包的，这是它最可信的依据。
 DMG 的正确性在 Linux 上可以自证：用 `dmg2img` 反向解码回 HFS+ 镜像、loop 挂载、
 检查卷里确有 `.app` 与 `_CodeSignature`。这套往返验证已写进流程，不是靠肉眼。
 
+### 壳里连不上服务端时
+
+按这三层依次查，别一上来就改代码：
+
+1. **地址对不对**：登录页默认折叠着一条"服务器"栏，点开能改地址并"测试连接"。
+   地址错是最常见的原因——壳里的地址是打包时写死的，换机器/换端口就失效。
+2. **系统放不放行明文 http**：macOS 的 App Transport Security 默认禁止 http，
+   表现为 `无法连接服务端：Load failed`。`.app` 的 `Info.plist` 必须带
+   `NSAppTransportSecurity`（见 `scripts/docker/build-macos-cross.sh`）。
+   macOS 15 起还有"本地网络"权限，首次连接会弹窗，拒绝之后要自己去
+   `系统设置 → 隐私与安全性 → 本地网络` 打开。
+3. **服务端 CORS 放不放行壳的 Origin**：`tauri://localhost`、`http://tauri.localhost`，
+   某些 WebKit 版本会把自定义协议的 Origin 序列化成字面量 `null`，三种都必须在
+   `allowed_origins` 里。
+
 ### 三个容易踩的坑
 
 1. **服务端 CORS 要放行壳的 origin**。壳里的页面不是 http origin，浏览器照样会带
