@@ -91,6 +91,7 @@ import ApprovalCard from './ApprovalCard.vue'
 import CallBar from './CallBar.vue'
 import EditMessageModal from './EditMessageModal.vue'
 import MemberPanel from './MemberPanel.vue'
+import MobileShell from './MobileShell.vue'
 import MessageList from './MessageList.vue'
 import NewChannelModal from './NewChannelModal.vue'
 import SearchPanel from './SearchPanel.vue'
@@ -112,35 +113,49 @@ const banner = ref<Banner | null>(null)
 const showNewChannel = ref(false)
 
 /*
- * 移动端两个侧栏的开合状态。
+ * ─────────────── 移动端：页面式导航 ───────────────
  *
- * 桌面端这两个值恒为 false 且不产生任何视觉效果（按钮由 CSS 隐藏）——
- * 三栏常驻时不存在"打开侧栏"这个动作。用**同一套组件**而不是给手机另做
- *一套，是因为两侧栏内部（频道列表、成员列表、在线状态）本来就是响应式的，
- * 唯一的问题是它们并排时在小屏上放不下：264 + 296 = 560px，比 390px 的
- * 手机屏宽还宽，光两栏就溢出。
+ * 手机上不是"三栏挤进一屏"，而是两层导航：会话列表页 → 聊天页。
+ *
+ * 判据用 `matchMedia('(max-width: 768px)')` 而不是 CSS 媒体查询，因为这里
+ * 要切换的是**结构**（渲染哪些组件），CSS 只能切外观。断点值与样式层
+ * （app.scss 的注释、AppShell 的 @media）保持一致，改一处必须改三处——
+ * 集中在这一个常量上，至少不用满文件找魔法数字。
+ *
+ * 桌面端这几个值恒为初始值且不产生任何视觉效果：`isMobile` 为 false 时
+ * MobileShell 根本不渲染，返回按钮也不存在。
  */
-const sidebarOpen = ref(false)
-const membersOpen = ref(false)
-const overlayOpen = computed(() => sidebarOpen.value || membersOpen.value)
+const MOBILE_BREAKPOINT = '(max-width: 768px)'
+const mobileQuery = window.matchMedia(MOBILE_BREAKPOINT)
+const isMobile = ref(mobileQuery.matches)
 
-function closeOverlays(): void {
-  sidebarOpen.value = false
-  membersOpen.value = false
+function syncMobile(event: MediaQueryListEvent): void {
+  isMobile.value = event.matches
+  // 从窄转宽：移动端的页面状态必须先归位，否则回到窄屏时会停在一个
+  // 半开的状态（比如"在聊天页"但其实是桌面布局）
+  if (!event.matches) {
+    mobileChatOpen.value = false
+  }
 }
 
-/*
- * 选了频道就把侧栏收起来。
- *
- * 手机上侧栏是覆盖层：不收起的话用户点完频道，看到的仍是抽屉而不是消息流。
- * 桌面端 sidebarOpen 本来就是 false，这个 watch 是空操作。
+/** 移动端底部导航当前页：会话列表 / 账号。设置走抽屉，不占页面位。 */
+const mobileTab = ref<'chats' | 'account'>('chats')
+/**
+ * 是否停在聊天页。与 `currentChannel` 分开：返回列表时**不清空**当前频道，
+ * 用户再进去时消息、滚动位置、未读游标都还在原地。
  */
-watch(
-  () => currentChannel.value?.id,
-  () => {
-    sidebarOpen.value = false
-  }
-)
+const mobileChatOpen = ref(false)
+
+/** 成员抽屉：聊天页右上角点开。移动端唯一保留的覆盖层（会话已是独立页面）。 */
+const membersOpen = ref(false)
+
+function openMobileChannel(): void {
+  mobileChatOpen.value = true
+}
+
+function backToChats(): void {
+  mobileChatOpen.value = false
+}
 
 /** 消息流容器：滚动/高亮都从它里面找（MessageList 内部渲染，外壳只做 querySelector） */
 const mainRef = ref<HTMLElement | null>(null)
@@ -617,6 +632,7 @@ const threadOpen = computed({
 const threadChannelId = computed(() => channelState.currentChannelId)
 
 onMounted(() => {
+  mobileQuery.addEventListener('change', syncMobile)
   const token = getToken()
   if (token !== null) {
     offFrame = realtime.onFrame(handleFrame)
@@ -650,6 +666,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  mobileQuery.removeEventListener('change', syncMobile)
   offFrame?.()
   offState?.()
   offFrame = null
@@ -674,21 +691,29 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="shell">
-    <header class="shell__top">
+    <!--
+      顶栏只在「桌面」或「移动端聊天页」出现。
+
+      移动端主页（会话列表 / 账号）自己有一条页头（工作区头像 + 名称 + 搜索），
+      语义与这条不同：那条的标题是"我在哪个工作区"，这条的标题是"我在哪个
+      频道"。共用一条会让两页看起来像同一个地方，而它们不是。
+    -->
+    <header v-show="!isMobile || mobileChatOpen" class="shell__top">
       <!--
-        移动端专用：打开频道侧栏。桌面端由 CSS 隐藏（三栏常驻，不需要开关）。
-        40px 而不是 32px：这是手机上最常点的按钮，命中区域按触屏最小尺寸给。
+        移动端聊天页的返回。桌面端不渲染（三栏常驻，没有"上一页"）。
+        44px 命中区——这是手机上最常点的按钮。
       -->
       <NeumorphismButton
-        class="shell__burger"
+        v-if="isMobile"
+        class="shell__back"
         variant="ghost"
         shape="square"
-        :size="40"
-        title="频道列表"
-        aria-label="打开频道列表"
-        @click="sidebarOpen = true"
+        :size="44"
+        title="返回会话列表"
+        aria-label="返回会话列表"
+        @click="backToChats"
       >
-        <NeumorphismIcon name="list" size="sm" />
+        <NeumorphismIcon name="arrow-left" size="sm" />
       </NeumorphismButton>
 
       <div class="shell__brand">
@@ -747,8 +772,9 @@ onBeforeUnmount(() => {
       </NeumorphismButton>
       <span class="shell__agents">{{ onlineAgents }} 个 Agent 在线</span>
       <ConnectionBadge class="shell__conn" :state="connection" />
-      <!-- 移动端专用：打开成员栏，与左上角的频道按钮对称 -->
+      <!-- 移动端聊天页：打开成员列表。桌面端三栏常驻，不需要这个入口。 -->
       <NeumorphismButton
+        v-if="isMobile"
         class="shell__members-toggle"
         variant="ghost"
         shape="square"
@@ -762,14 +788,41 @@ onBeforeUnmount(() => {
     </header>
 
     <div class="shell__body">
+      <!-- 桌面三栏：整组只在非移动端渲染。移动端它们由 MobileShell 与聊天页替代。 -->
       <ChannelSidebar
-        :class="{ 'is-open': sidebarOpen }"
+        v-if="!isMobile"
         @new-channel="showNewChannel = true"
         @search="openSearch"
         @open-settings="showSettings = true"
       />
 
-      <main ref="mainRef" class="shell__main">
+      <!--
+        移动端：会话列表页 / 账号页。
+        与下面的 <main> 是**互斥**的两页，用 v-if 切换而不是叠加。
+      -->
+      <MobileShell
+        v-if="isMobile && !mobileChatOpen"
+        :tab="mobileTab"
+        @update:tab="mobileTab = $event"
+        @open-channel="openMobileChannel"
+        @open-settings="showSettings = true"
+        @search="openSearch"
+        @new-channel="showNewChannel = true"
+      />
+
+      <!--
+        消息区：桌面是网格的中间列，移动端是聊天页整屏。
+
+        用 v-show 而不是 v-if 让它一直挂载：从聊天返回列表再进来时，消息列表
+        的滚动位置、已加载历史、输入框草稿都还在原地。v-if 会把这些全部丢弃，
+        用户回来看到的是"跳回最新一条"（甚至要重新拉历史）。
+      -->
+      <main
+        v-show="!isMobile || mobileChatOpen"
+        ref="mainRef"
+        class="shell__main"
+        :class="{ 'shell__main--mobile': isMobile }"
+      >
         <NeumorphismAlert
           v-if="banner"
           class="shell__banner"
@@ -812,7 +865,25 @@ onBeforeUnmount(() => {
         </div>
       </main>
 
-      <MemberPanel :class="{ 'is-open': membersOpen }" :channel="currentChannel" />
+      <MemberPanel
+        v-if="!isMobile"
+        class="member-panel"
+        :class="{ 'is-open': membersOpen }"
+        :channel="currentChannel"
+      />
+
+      <!--
+        移动端聊天页的成员抽屉。
+        与桌面端同一份 MemberPanel 实例：它内部（分组、在线状态、管理入口）
+        本来就是响应式的，唯一的问题是并排时放不下。移动端让它脱离网格流、
+        从右侧滑入。
+      -->
+      <MemberPanel
+        v-if="isMobile"
+        class="member-panel"
+        :class="{ 'is-open': membersOpen }"
+        :channel="currentChannel"
+      />
     </div>
 
     <!--
@@ -824,9 +895,9 @@ onBeforeUnmount(() => {
     -->
     <div
       class="shell__backdrop"
-      :class="{ 'shell__backdrop--show': overlayOpen }"
+      :class="{ 'shell__backdrop--show': membersOpen }"
       aria-hidden="true"
-      @click="closeOverlays"
+      @click="membersOpen = false"
     />
 
     <NewChannelModal v-model="showNewChannel" @created="channel => handleChannelCreated(channel.id)" />
@@ -990,27 +1061,30 @@ onBeforeUnmount(() => {
 
 
 /* ═══════════════════════════════════════════════════════════════════
-   移动端：三栏 → 单栏 + 两个抽屉
+   响应式
 
-   触发条件是**视口宽度**而不是 `pointer: coarse`：平板横屏也可能有触屏，
-   但三栏在 1024px 宽下是放得下且好用的；反过来桌面浏览器把窗口拖窄到
-   400px 时，三栏同样是坏的。结构该不该变取决于"还剩多少横向空间"，
-   与输入设备无关。触屏的最小命中尺寸是另一件事，用 pointer: coarse 单独管。
+   三档，按"还剩多少横向空间"分：
+     ≥ 1101px        264 / 1fr / 296     桌面
+     769–1100px      208 / 1fr / 240     平板竖屏、笔记本半屏
+     ≤ 768px         页面式导航           手机（结构由 MobileShell 接管）
+
+   判据是**视口宽度**而不是 `pointer: coarse`：平板横屏有触屏但三栏放得下；
+   桌面浏览器把窗口拖到 400px 时三栏同样是坏的。结构该不该变取决于横向空间，
+   与输入设备无关。触屏最小命中尺寸是另一件事，用 pointer: coarse 单独管
+   （见 ChannelSidebar / MessageRow）。
    ═══════════════════════════════════════════════════════════════════ */
 
-/* 桌面端：移动端专用控件不占位、不显示（不是 v-if，结构保持稳定） */
-.shell__burger,
-.shell__members-toggle,
+/* 遮罩默认不存在。只在移动端 + 成员抽屉打开时由 .shell__backdrop--show 点亮 */
 .shell__backdrop {
   display: none;
 }
 
 /*
- * 中间档：769–1100px（平板竖屏 / 笔记本半屏窗）。
-
+ * 中间档：769–1100px。
+ *
  * 这一档如果沿用 264/296 的固定侧栏，769px 宽时消息区只剩 209px——比手机
  * 单栏还窄，等于"三栏放不下还硬放"。两侧栏各收 56px 之后消息区回到 321px。
- * 更窄的取舍是"先把消息区保住，侧栏内容稍微紧一点"，因为消息流是主视图。
+ * 取舍是"先把消息区保住，侧栏内容稍微紧一点"，因为消息流是主视图。
  */
 @media (min-width: 769px) and (max-width: 1100px) {
   .shell__body {
@@ -1036,18 +1110,12 @@ onBeforeUnmount(() => {
     gap: var(--et-gap-inline);
   }
 
-  /* 手机上顶栏只留：频道按钮 / 频道名 / 搜索 / 成员 */
+  /* 聊天页顶栏只留：返回 / 频道名 / 搜索 / 成员 */
   .shell__brand,
   .shell__agents,
   .shell__call,
   .shell__channel-topic {
     display: none;
-  }
-
-  .shell__burger,
-  .shell__members-toggle {
-    display: inline-flex;
-    flex: none;
   }
 
   /* 频道名与品牌之间的分隔线：品牌隐藏后就成了一根悬空的竖线 */
@@ -1080,67 +1148,59 @@ onBeforeUnmount(() => {
     min-width: 0;
   }
 
-  /* 三栏 → 单栏。两侧栏改 position: fixed 后脱离网格流，这里只留主栏。 */
+  /*
+   * 网格只剩一格。
+   *
+   * 移动端渲染的子元素是二选一的：MobileShell（列表/账号页）或
+   * shell__main（聊天页）。两者都必须占满这一格——MobileShell 自己声明了
+   * grid-column: 1/-1，主栏在这里补上。
+   */
   .shell__body {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .shell__main--mobile {
+    grid-column: 1 / -1;
+  }
+
   /*
-   * 两侧栏变抽屉。
+   * 成员栏变右侧抽屉。
    *
    * 宽度 min(86vw, 320px)：390px 的手机上算出来 320px，右侧留 70px 露出
    * 遮罩——这 70px 是"点这里可以关掉"的可视提示，抽屉铺满整屏反而不好关。
    *
-   * `height: 100%` + dvh：手机浏览器的 100vh 包含会被地址栏吃掉的那部分，
-   * 用 100dvh 跟随可视高度变化（Tauri WebView 无地址栏，两者等价，但
-   * 在移动浏览器里调样式时行为才对）。
+   * `100dvh`：手机浏览器的 100vh 包含会被地址栏吃掉的那部分，dvh 跟随
+   * 可视高度变化（Tauri WebView 无地址栏，两者等价）。
    */
-  .shell__body :deep(.sidebar),
   .shell__body :deep(.member-panel) {
     position: fixed;
     top: 0;
     bottom: 0;
+    right: 0;
     z-index: var(--nm-z-overlay);
     width: min(86vw, 320px);
     height: 100dvh;
-    /* 抽屉顶部同样要让开刘海：内容从安全区下方开始 */
+    /* 抽屉顶部让开刘海、底部让开手势条 */
     padding-top: max(var(--et-pad-panel), env(safe-area-inset-top, 0px));
     padding-bottom: max(var(--et-pad-panel), env(safe-area-inset-bottom, 0px));
     transition: transform 0.26s cubic-bezier(0.32, 0.72, 0, 1);
     will-change: transform;
-  }
-
-  .shell__body :deep(.sidebar) {
-    left: 0;
-    /* 关着的抽屉移出屏外。visibility 一并收起：否则屏外的可聚焦元素
-       仍会被 Tab 键选中（桌面窄窗口下的键盘用户能"跳进看不见的侧栏"）。 */
-    transform: translateX(-100%);
-    visibility: hidden;
-    box-shadow: 8px 0 24px rgb(0 0 0 / 18%);
-  }
-
-  .shell__body :deep(.member-panel) {
-    right: 0;
     transform: translateX(100%);
     visibility: hidden;
     box-shadow: -8px 0 24px rgb(0 0 0 / 18%);
   }
 
-  .shell__body :deep(.sidebar.is-open),
   .shell__body :deep(.member-panel.is-open) {
     transform: translateX(0);
     visibility: visible;
   }
 
-  /* 抽屉打开时，主栏不要再滚（否则手指一划，背景在抽屉后面滚） */
-  .shell__body:has(:deep(.sidebar.is-open)),
+  /* 抽屉打开时主栏不要再滚（否则手指一划，背景在抽屉后面滚） */
   .shell__body:has(:deep(.member-panel.is-open)) {
     touch-action: none;
   }
-}
 
-/* 遮罩：只在移动端、且有抽屉打开时才出现在可见层 */
-@media (max-width: 768px) {
+  /* 遮罩：只在成员抽屉打开时出现 */
   .shell__backdrop--show {
     display: block;
     position: fixed;
@@ -1162,7 +1222,6 @@ onBeforeUnmount(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .shell__body :deep(.sidebar),
   .shell__body :deep(.member-panel) {
     transition: none;
   }
