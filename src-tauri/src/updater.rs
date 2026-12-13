@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 /// 发给前端的身份信息：`tauri.conf.json` 里的版本才是**安装包**的版本。
 #[derive(Debug, Clone, Serialize)]
