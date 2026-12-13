@@ -99,6 +99,7 @@ import SettingsDrawer from './SettingsDrawer.vue'
 import ThreadPanel from './ThreadPanel.vue'
 import UpdateBanner from './UpdateBanner.vue'
 import { callState, startCall } from '../stores/call'
+import { useBackLayer } from '../composables/useBackLayer'
 
 const toast = useToast({ maxCount: 4 })
 
@@ -630,6 +631,53 @@ const threadOpen = computed({
 })
 
 const threadChannelId = computed(() => channelState.currentChannelId)
+
+/*
+ * ─────────────── 返回手势 / 返回键 ───────────────
+ *
+ * Android 的返回手势与浏览器的返回键走的是 **WebView 历史栈**，不认识这里的
+ * `ref`。每打开一层覆盖层就往历史里压一个哨兵条目，返回时弹掉它并关掉对应
+ * 的那一层——详见 composables/useBackLayer.ts 顶部。
+ *
+ * 挂载顺序无所谓：栈按"实际打开顺序"入栈，不按这里的书写顺序。
+ *
+ * 为什么把「聊天页」也接上：从会话列表进聊天页是这个应用里最常见的一次
+ * 前进，返回手势却不生效的话，用户只能去点左上角那个小箭头——而 Android
+ * 用户的第一反应一定是划一下。
+ */
+useBackLayer(showSettings, () => {
+  showSettings.value = false
+})
+useBackLayer(showSearch, () => {
+  closeSearch()
+})
+useBackLayer(showNewChannel, () => {
+  showNewChannel.value = false
+})
+useBackLayer(editOpen, () => {
+  closeEditor()
+})
+useBackLayer(threadOpen, () => {
+  closeThread()
+})
+useBackLayer(membersOpen, () => {
+  membersOpen.value = false
+})
+useBackLayer(mobileChatOpen, () => {
+  mobileChatOpen.value = false
+})
+
+/*
+ * 账号页 → 会话页。
+ *
+ * 它不是一个布尔开关而是底部 tab 的取值，所以单独包一个 computed。
+ * 包里带上 `isMobile`：桌面端 tab 没有意义，不能因为留着 `mobileTab='account'`
+ * 就往历史里压条目（桌面端按 Alt+← 会莫名其妙退一步）。
+ */
+const accountPageOpen = computed(() => isMobile.value && mobileTab.value === 'account')
+useBackLayer(accountPageOpen, () => {
+  mobileTab.value = 'chats'
+})
 
 onMounted(() => {
   mobileQuery.addEventListener('change', syncMobile)
