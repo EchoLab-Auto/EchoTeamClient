@@ -16,12 +16,24 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-# 不启用任何额外 feature：这个壳只负责显示网页，不碰文件系统、剪贴板、
-# 通知等系统 API。系统通知由网页里的 Web Push 走 Service Worker 处理，
-# 壳不需要介入（也避免了 Android/iOS 上通知权限的第二套流程）。
+# 不启用任何额外 feature：这个壳只负责显示网页 + 自更新，不碰剪贴板、通知等
+# 系统 API。系统通知由网页里的 Web Push 走 Service Worker 处理，壳不需要介入
+# （也避免了 Android/iOS 上通知权限的第二套流程）。
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# ── 自更新（src/updater.rs）───────────────────────────────
+# 用 rustls 而不是系统 openssl：Windows 官方包里没有 openssl，链接会直接失败；
+# macOS 的系统库版本又老，rustls 一次解决两个平台。
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+futures-util = "0.3"
+# 校验安装包：不验哈希就等于"服务器给什么就装什么"。
+sha2 = "0.10"
+hex = "0.4"
+# macOS 的更新包是 .app.tar.gz，解压要它俩。
+tar = "0.4"
+flate2 = "1"
 
 [profile.release]
 codegen-units = 1

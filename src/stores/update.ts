@@ -1,0 +1,302 @@
+/**
+ * 客户端更新：状态机 + 两种落地方式。
+ *
+ * ## 为什么更新分两种
+ *
+ * | 形态 | 「更新」实际是什么 | 能做的事 |
+ * | --- | --- | --- |
+ * | 浏览器标签页（`flavor: 'web'`） | 页面重新加载，拿到服务端托管的新前端产物 | 只能刷新 |
+ * | 桌面程序（`flavor: 'desktop'`） | 下载新安装包、校验、替换自己、重启 | 真自动 |
+ *
+ * 浏览器里的网页**物理上无法替换自己**：它没有写文件系统的权限，也没有替换
+ * 正在运行的可执行文件的能力。所以网页形态的"更新"就是刷新——这不是妥协，
+ * 而是这个形态的全部可能。用户看到的差别是：网页点一下闪一下就好，桌面程序
+ * 点一下会退出再自动起来。
+ *
+ * ## 为什么状态机是 store 而不是组件里的 ref
+ *
+ * 更新会在「连接建立 → 收到推送 → 用户点确认 → 下载 → 安装 → 重启」之间跨
+ * 好几个组件生命周期，而且重连后服务端会**再推一次**同一份更新。状态放在
+ * 组件里，一次重连就会把"正在下载"重置成"有可用更新"。
+ *
+ * ## 为什么不信任 URL、只信任 sha256
+ *
+ * 服务端给的 `url` + `sha256` 一起构成一次发行。下载后必须自己算一遍哈希：
+ * TLS 保护传输链路，保护不了「服务器上的文件被人换掉」和「下了一半」。
+ * 校验放在 Rust 侧（下载和写盘都在那儿），前端只传期望值���
+ */
+
+import { reactive } from 'vue'
+import { apiBase } from '../api/base'
+import { getToken } from '../api/http'
+import type { UpdateRelease } from '../api/types'
+
+/** 构建期注入（见 vite.config.ts）。 */
+export const appVersion = __APP_VERSION__
+export const appBuild = __APP_BUILD__
+
+/** `desktop` = 装过、能替换自己；`web` = 浏览器标签页，只能刷新。 */
+export type Flavor = 'desktop' | 'web'
+
+export type UpdatePhase =
+  | 'idle'
+  | 'available'
+  | 'downloading'
+  | 'installing'
+  | 'error'
+
+export interface UpdateState {
+  phase: UpdatePhase
+  /** 服务端说该升到哪个版本；`null` = 当前没有可用更新。 */
+  release: UpdateRelease | null
+  /** 进度 0..1；`null` 表示不可知（桌面壳下载时不报进度）。 */
+  progress: number | null
+  error: string | null
+  /** 用户点了「以后再说」的版本号；同一个版本不再打扰，直到重连。 */
+  dismissedVersion: string | null
+}
+
+export const update = reactive<UpdateState>({
+  phase: 'idle',
+  release: null,
+  progress: null,
+  error: null,
+  dismissedVersion: null,
+})
+
+// ─────────────────────────── 身份探测 ───────────────────────────
+
+/**
+ * Tauri v2 把内部 API 挂在 `window.__TAURI_INTERNALS__` 上。
+ *
+ * 为什么直接用它而不是装 `@tauri-apps/api`：本仓库的桌面壳刻意保持"零运行时
+ * 依赖"（见 src-tauri/src/lib.rs 的说明），多装一个包就多一条版本要跟随的
+ * 依赖。`invoke` 的形状在 v2 内是稳定的——官方 JS 包本身也只是在它外面薄薄
+ * 包一层。真要换成官方包时，改这一个文件里的 `invoke` 就行。
+ */
+interface TauriInternals {
+  invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown>
+}
+
+function tauriInternals(): TauriInternals | null {
+  if (typeof window === 'undefined') return null
+  const raw = (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
+  if (typeof raw !== 'object' || raw === null) return null
+  const invoke = (raw as { invoke?: unknown }).invoke
+  if (typeof invoke !== 'function') return null
+  return raw as TauriInternals
+}
+
+/** 当前是否跑在桌面壳里（而不是浏览器标签页）。 */
+export function isDesktop(): boolean {
+  return tauriInternals() !== null
+}
+
+export function flavor(): Flavor {
+  return isDesktop() ? 'desktop' : 'web'
+}
+
+/**
+ * 猜平台。浏览器只能从 UA 里读，猜错也无所谓——浏览器形态按 `web` 上报，
+ * 服务端匹配的是 `platform=web` 的条目，具体是 Windows 还是 macOS 不影响
+ * 「刷新页面」这个动作。
+ */
+function guessPlatform(): string {
+  if (typeof navigator === 'undefined') return 'web'
+  const ua = navigator.userAgent
+  if (/Windows/i.test(ua)) return 'windows'
+  if (/Mac OS X|Macintosh/i.test(ua)) return 'macos'
+  if (/Android/i.test(ua)) return 'android'
+  if (/Linux/i.test(ua)) return 'linux'
+  return 'web'
+}
+
+function guessArch(): string {
+  if (typeof navigator === 'undefined') return 'any'
+  // 苹果芯片的 Safari/Chrome 会带 `arm64`；其余一律按 x86_64 报。
+  // 桌面形态下这个值随后会被 Rust 侧的真值覆盖（见 refreshIdentity）。
+  return /arm64|aarch64/i.test(navigator.userAgent) ? 'aarch64' : 'x86_64'
+}
+
+let cachedIdentity: { version: string; platform: string; arch: string } | null = null
+
+/**
+ * 我要上报给服务端的身份。
+ *
+ * 桌面形态**必须问一次 Rust**：`tauri.conf.json` 里的版本才是安装包的版本，
+ * 而 `__APP_VERSION__` 是前端产物构建时的版本。两者应当相同（发布流程要求
+ * 同步），但「该不该更新」这件事必须比的是安装包版本——比错了会出现
+ * 「明明更新过了，启动还是提示有新版」这种死循环。
+ */
+export async function identity(): Promise<{
+  version: string
+  platform: string
+  arch: string
+}> {
+  if (cachedIdentity !== null) return cachedIdentity
+  const fallback = {
+    version: appVersion,
+    platform: flavor() === 'web' ? 'web' : guessPlatform(),
+    arch: guessArch(),
+  }
+  const internals = tauriInternals()
+  if (internals === null) {
+    cachedIdentity = fallback
+    return cachedIdentity
+  }
+  try {
+    const info = (await internals.invoke('update_identity')) as
+      | { version?: unknown; platform?: unknown; arch?: unknown }
+      | null
+    const version = typeof info?.version === 'string' && info.version !== '' ? info.version : null
+    const platform = typeof info?.platform === 'string' && info.platform !== '' ? info.platform : null
+    const arch = typeof info?.arch === 'string' && info.arch !== '' ? info.arch : null
+    cachedIdentity = {
+      version: version ?? fallback.version,
+      platform: platform ?? fallback.platform,
+      arch: arch ?? fallback.arch,
+    }
+  } catch {
+    // 壳里没有这个 command（旧版壳）：退回构建期版本，功能降级但不崩
+    cachedIdentity = fallback
+  }
+  return cachedIdentity
+}
+
+// ─────────────────────────── 收到推送 ───────────────────────────
+
+/**
+ * 服务端推来一份发行。
+ *
+ * 已经在下载 / 安装中时不覆盖状态：重连会再推一次同一份，把"下载到 80%"
+ * 打回"有可用更新"是纯粹的倒退。
+ */
+export function receive(release: UpdateRelease): void {
+  if (update.phase === 'downloading' || update.phase === 'installing') return
+  if (release.version === update.dismissedVersion) return
+  update.release = release
+  update.error = null
+  update.progress = null
+  update.phase = 'available'
+}
+
+/** 用户点了「以后再说」。只对这个版本生效，下次服务端推别的版本还会提示。 */
+export function dismiss(): void {
+  update.dismissedVersion = update.release?.version ?? null
+  update.release = null
+  update.phase = 'idle'
+  update.progress = null
+}
+
+// ─────────────────────────── 执行更新 ───────────────────────────
+
+/**
+ * 点「更新」之后发生的事。返回 `true` 表示已经接管（页面即将刷新或进程即将
+ * 退出），返回 `false` 表示失败了、界面要显示错误。
+ */
+export async function apply(): Promise<boolean> {
+  const release = update.release
+  if (release === null) return false
+  update.error = null
+
+  if (flavor() === 'web') {
+    return reloadShell(release.version)
+  }
+  return installDesktop(release)
+}
+
+/**
+ * 网页形态：重新加载，拿新的前端产物。
+ *
+ * 为什么 URL 上加时间戳而不是裸 `reload()`：服务端已经给 `index.html` 声明了
+ * `no-cache`，但用户和服务器之间可能还有一层不听话的代理/企业缓存。换一个
+ * query 就等于换一个缓存键，那条路必然打回源站。清理时不影响路由——SPA 的
+ * `_v` 参数没人读，下一次导航就自然消失。
+ */
+function reloadShell(version: string): boolean {
+  update.phase = 'installing'
+  update.progress = null
+  try {
+    const url = new URL(window.location.href)
+    url.searchParams.set('_v', version)
+    window.location.replace(url.toString())
+    return true
+  } catch (e) {
+    update.phase = 'error'
+    update.error = `刷新失败：${errorText(e)}`
+    return false
+  }
+}
+
+/** 桌面形态：交给 Rust 下载、校验、替换自己。 */
+async function installDesktop(release: UpdateRelease): Promise<boolean> {
+  const internals = tauriInternals()
+  if (internals === null) {
+    update.phase = 'error'
+    update.error = '这个客户端没有安装更新组件，请手动下载新版。'
+    return false
+  }
+  if (release.url === '') {
+    update.phase = 'error'
+    update.error = '服务端没有为这个平台提供安装包。'
+    return false
+  }
+  update.phase = 'downloading'
+  update.progress = null
+  try {
+    // 下载地址在服务端是鉴权的：把令牌和期望的校验值一起交给壳。
+    // 壳负责下载 → 算 sha256 → 校验 → 替换 → 退出；前端拿不到结果（进程
+    // 会先退出），所以这里只处理"还没开始就失败"的情况。
+    await internals.invoke('install_update', {
+      url: absoluteReleaseUrl(release.url),
+      sha256: release.sha256,
+      kind: release.kind,
+      version: release.version,
+      token: readToken(),
+    })
+    update.phase = 'installing'
+    return true
+  } catch (e) {
+    update.phase = 'error'
+    update.error = `更新失败：${errorText(e)}`
+    return false
+  }
+}
+
+/**
+ * 把服务端给的相对路径拼成绝对地址。
+ *
+ * 桌面壳里的页面来自 `tauri://localhost`，相对路径会解析到壳自己身上——请求
+ * 打得出去才有鬼。基点为空时（同源托管）用 `window.location.origin`。
+ */
+function absoluteReleaseUrl(url: string): string {
+  if (/^https?:\/\//i.test(url)) return url
+  const base = apiBase()
+  const origin = base !== '' ? base : window.location.origin
+  const suffix = url.startsWith('/') ? url : `/${url}`
+  return `${origin}${suffix}`
+}
+
+/** 令牌：下载安装包同样需要鉴权（它和 `/api` 是同一套 Bearer）。 */
+function readToken(): string {
+  try {
+    return getToken() ?? ''
+  } catch {
+    return ''
+  }
+}
+
+function errorText(e: unknown): string {
+  if (e instanceof Error) return e.message
+  if (typeof e === 'string') return e
+  return '未知错误'
+}
+
+/** 退出登录时清干净：换账号后不该还挂着上一个人的更新提示。 */
+export function reset(): void {
+  update.phase = 'idle'
+  update.release = null
+  update.progress = null
+  update.error = null
+  update.dismissedVersion = null
+}

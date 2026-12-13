@@ -167,6 +167,105 @@ DMG 的正确性在 Linux 上可以自证：用 `dmg2img` 反向解码回 HFS+ �
    装成桌面应用或 APK 后 E2EE 与通话**仍然可用**——只有"用浏览器打开 http 页面"
    这种形态会被限制。
 
+### 自动更新（服务端推送 + 客户端自替换）
+
+服务端记着"最新版是哪个"。客户端连上 WS 后自报版本，落后就收到
+`update_available` 帧，界面顶部出现一条提示；用户点「立即更新」后：
+
+| 形态 | 点下去发生什么 |
+| --- | --- |
+| 浏览器标签页 | 页面重新加载，拿到服务端托管的新前端产物 |
+| 桌面程序 | 后台下载安装包 → 校验 SHA-256 → 替换自己 → 自动重启 |
+
+浏览器形态**做不到**替换自己（没有文件系统权限，也动不了正在运行的可执行
+文件），那里的"更新"就是刷新——界面文案如实这么写，不做"自动安装"的虚假承诺。
+
+#### 链路
+
+```text
+连上 WS ──→ 发 client_hello{version, platform, arch, flavor}
+              │
+服务端比对 ────┤ 没有更新 → 什么都不发
+              └ 有更新   → 推 update_available{release}
+                              │
+                     AppShell 交给 stores/update
+                              │
+                        UpdateBanner 显示
+                              │
+                     用户点「立即更新」
+                              │
+        ┌─────────────────────┴─────────────────────┐
+   浏览器形态                                  桌面形态
+   location.replace(?_v=版本)              invoke('install_update')
+   （换缓存键，绕过任何代理）                    │
+                                          Rust: 下载 → sha256 比对
+                                                → 平台各自的替换逻辑
+                                                → 退出/重启
+```
+
+#### 三个平台的替换方式
+
+| 平台 | 安装包 | 做法 |
+| --- | --- | --- |
+| Windows | NSIS `.exe` | spawn `setup.exe /S`（静默），随即退出自己，让安装器接管 |
+| macOS | `.app.tar.gz` | 解压出新 bundle，把旧的改名让位，新的放进去，`open` 启动，后台删旧的 |
+| Linux | `.AppImage` | 覆盖 `$APPIMAGE` 指向的文件（先写 `.new` 再 rename，原子），再启动它 |
+
+`deb` 装的客户端不支持自动更新——需要 root，`updater.rs` 会直接返回错误让用户
+手动装，而不是弹一个没人看的授权框。
+
+#### 为什么不用 Tauri 官方的 updater 插件
+
+官方文档明确写着签名**不可关闭**（"needs a signature … This cannot be
+disabled."）。本项目的更新源是自己的一台服务器，不想引入一套必须长期保管的
+私钥。代价是三份平台安装逻辑自己维护；收益是更新源完全自己掌控。
+
+**安全边界必须说清**：现在的校验只到 SHA-256 + TLS。防得住「传了一半」和
+「文件被换但清单没换」，**防不住「服务器被完全接管」**（能同时改文件和清单）。
+要堵这个洞，就得回到自签密钥那条路。
+
+#### 发布新版本的完整流程
+
+见服务端仓库的 `docs/operations.md`「客户端发行」一节。简述：
+
+```bash
+# 1. CI 出包（.github/workflows/{windows,macos}-app.yml）
+# 2. 传到服务端
+scp EchoTeam_0.2.0_x64-setup.exe me@server:<data_dir>/releases/files/
+# 3. 登记（本仓库的脚本，服务端自己算校验值）
+ECHOTEAM_TOKEN=<管理员令牌> node scripts/publish-release.mjs \
+  --server http://192.168.31.151:8788 \
+  --file ./EchoTeam_0.2.0_x64-setup.exe \
+  --version 0.2.0 --platform windows --arch x86_64 --kind nsis
+```
+
+发浏览器形态（不需要安装包，只是通知"该刷新了"）：
+
+```bash
+node scripts/publish-release.mjs --server … --version 0.2.0 \
+  --platform web --arch any --kind web
+```
+
+#### 版本号
+
+`package.json` 的 `version` 是唯一来源，构建期注入成 `__APP_VERSION__`。
+桌面壳另有一份 `src-tauri/tauri.conf.json` 的 `version`——**这两个必须一起改**：
+
+- 判断「该不该更新」时比的是**安装包版本**（壳的版本），
+- 判断「页面是不是新的」时比的是**前端产物版本**。
+
+两者不一致会出现「刚更新完，启动还是提示有新版」的死循环。
+
+#### 验收状态
+
+- 服务端链路（检查 / 登记 / 下载 / WS 推送 / 热发布推送）：已在真机端到端
+  验证，含 10 个端点测试与 9 个清单逻辑测试。
+- 网页形态刷新：已验证服务端对 `index.html` 发 `no-cache`、对 `/assets/*` 发
+  `immutable`。
+- **Windows / macOS 的自替换尚未在真机上验证**：构建这些产物需要 Windows 与
+  Apple 的机器（CI 里会编译，能挡住编译错误），但"点一下自动装完重启"这个
+  行为必须在真机上看一遍。
+
 ### 图标
 
 `scripts/make-icon.py` 生成 1024×1024 的母版（Python + Pillow），

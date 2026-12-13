@@ -69,6 +69,13 @@ import {
   upsert as upsertApproval,
 } from '../stores/approvals'
 import { applyHello, applySnapshot, session } from '../stores/session'
+import {
+  identity as clientIdentity,
+  isDesktop,
+  receive as receiveUpdate,
+  reset as resetUpdate,
+  update as updateState,
+} from '../stores/update'
 import { applyUnreadSummary, markRead, noteIncomingMessage, resetUnread } from '../stores/unread'
 import ChannelSidebar from './ChannelSidebar.vue'
 import ComposerBar from './ComposerBar.vue'
@@ -82,6 +89,7 @@ import NewChannelModal from './NewChannelModal.vue'
 import SearchPanel from './SearchPanel.vue'
 import SettingsDrawer from './SettingsDrawer.vue'
 import ThreadPanel from './ThreadPanel.vue'
+import UpdateBanner from './UpdateBanner.vue'
 import { callState, startCall } from '../stores/call'
 
 const toast = useToast({ maxCount: 4 })
@@ -149,6 +157,38 @@ function subscribeKnownChannels(): void {
   // 发送成功才记账：连接未就绪时保持"未订阅"，等 open 后重试
   for (const id of ids) subscribed.add(id)
 }
+
+/**
+ * 向服务端自报版本号（连上后一次，重连后一次）。
+ *
+ * 为什么不放在 `connect()` 之前：`identity()` 在桌面形态下要去问 Rust 拿
+ * 安装包版本，是异步的；而 WS 的 open 事件可能在它之前就来了。放这里等
+ * open 再发，天然避开了"帧还没连上就发出去"的问题（`send` 会返回 false）。
+ */
+async function announceClient(): Promise<void> {
+  const info = await clientIdentity()
+  realtime.send({
+    type: 'client_hello',
+    version: info.version,
+    platform: info.platform,
+    arch: info.arch,
+    flavor: isDesktop() ? 'desktop' : 'web',
+  })
+}
+
+/**
+ * 登出时把更新状态清干净。
+ *
+ * 不写在 `session.logout()` 里是为了不让依赖倒流：`stores/update` 要读令牌
+ * （`api/http`），而 `session` 已经在被 `api/http` 通知——再让 session 反过来
+ * import update 就成环了。外壳本来就是"把 store 粘起来"的那一层，放这儿合适。
+ */
+watch(
+  () => session.status,
+  next => {
+    if (next === 'anonymous') resetUpdate()
+  }
+)
 
 function handleFrame(frame: ServerFrame): void {
   switch (frame.type) {
@@ -257,6 +297,12 @@ function handleFrame(frame: ServerFrame): void {
       // 但这是依赖别人宽容，一旦 store 里加了非幂等逻辑就会悄悄写两遍。
       //
       // 这里保留 case 分支只是为了让 `assertNever` 的穷尽检查成立。
+      break
+    }
+    case 'update_available': {
+      // 服务端推来的发行信息：交给 store 管状态（它要跨重连存活），
+      // 这里不做任何判断——"该不该更新"是服务端算的，客户端只负责执行。
+      receiveUpdate(frame.release)
       break
     }
     case 'error': {
@@ -505,6 +551,8 @@ onMounted(() => {
         // 新连接上服务端的订阅关系已丢失，全部重订
         subscribed.clear()
         subscribeKnownChannels()
+        // 自报版本：服务端据此判断要不要推更新（不报就永远不推）
+        void announceClient()
       }
     })
     realtime.connect(token)
@@ -618,6 +666,9 @@ onBeforeUnmount(() => {
           closable
           @close="banner = null"
         />
+
+        <!-- 更新提示：不自动消失（用户没做决定之前一直在），见 UpdateBanner 顶部说明 -->
+        <UpdateBanner v-if="updateState.phase !== 'idle'" class="shell__update" />
 
         <!-- 待审批卡片：压在消息流上方，因为它是"阻塞 wait"的——Agent 停在这里等回答 -->
         <section v-if="pendingApprovals.length > 0" class="shell__approvals" aria-label="待审批的工具调用">
@@ -775,6 +826,12 @@ onBeforeUnmount(() => {
 }
 
 .shell__banner {
+  flex: none;
+  margin: var(--nm-spacing-sm) var(--nm-spacing-md) 0;
+}
+
+// 更新提示条：和错误 banner 同一套外边距，视觉上属于同一个"系统消息区"
+.shell__update {
   flex: none;
   margin: var(--nm-spacing-sm) var(--nm-spacing-md) 0;
 }

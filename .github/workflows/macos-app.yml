@@ -83,9 +83,40 @@ jobs:
             echo "- 后端地址：$API_BASE"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # 自更新要的是 `.app.tar.gz`：客户端 `updater.rs` 里直接解 tar.gz 拿到
+      # bundle 再替换自己。zip 只有人手动下载时装，不参与自动更新。
+      # 两者的区别不是偏好——tar 能保留权限位，解开就能跑；zip 处理符号链接
+      # 要额外参数，少一个就得到一个打不开的 app。
+      - name: 打包自更新用的 tar.gz
+        run: |
+          set -euo pipefail
+          BUNDLE=src/EchoTeamClient/src-tauri/target/universal-apple-darwin/release/bundle
+          tar -czf EchoTeam-macos-universal.app.tar.gz -C "$BUNDLE/macos" EchoTeam.app
+          ls -lh EchoTeam-macos-universal.app.tar.gz
+          shasum -a 256 EchoTeam-macos-universal.app.tar.gz | awk '{print $1}' > EchoTeam-macos-universal.app.tar.gz.sha256
+          cat EchoTeam-macos-universal.app.tar.gz.sha256
+
+      - name: 登记指引
+        run: |
+          {
+            echo "## 发布这条发行（在能访问服务器的机器上跑）"
+            echo '```bash'
+            echo "# 1. 把包放到服务端"
+            echo "scp EchoTeam-macos-universal.app.tar.gz <用户>@<服务器>:<data_dir>/releases/files/"
+            echo "# 2. 登记（版本号改成本次发布的版本）"
+            echo "node scripts/publish-release.mjs --server $API_BASE --token \$ECHOTEAM_TOKEN \\"
+            echo "  --file ./EchoTeam-macos-universal.app.tar.gz --version <X.Y.Z> \\"
+            echo "  --platform macos --arch any --kind app"
+            echo '```'
+            echo "注意：--arch any 是因为这里打的是 universal 包，一个包同时覆盖 Intel 与 Apple Silicon。"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/upload-artifact@v4
         with:
           name: EchoTeam-macos-universal
-          path: EchoTeam-macos-universal.zip
+          path: |
+            EchoTeam-macos-universal.zip
+            EchoTeam-macos-universal.app.tar.gz
+            EchoTeam-macos-universal.app.tar.gz.sha256
           retention-days: 30
           if-no-files-found: error

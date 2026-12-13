@@ -8,3 +8,9 @@ declare module '*.vue' {
   const component: DefineComponent<Record<string, unknown>, Record<string, unknown>, unknown>
   export default component
 }
+
+// 构建期注入（见 vite.config.ts 的 `define`）。
+// 声明成字面量类型会让每个引用点都变成独立的字面量，反而不好比较，
+// 所以这里就是 string。
+declare const __APP_VERSION__: string
+declare const __APP_BUILD__: string

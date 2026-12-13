@@ -204,6 +204,20 @@ function isApiError(v) {
   return isRecord(v) && isString(v.code) && isString(v.message)
 }
 
+/** 客户端发行信息：与 types.ts 的 `isUpdateRelease` 一一对应。 */
+function isUpdateRelease(v) {
+  return (
+    isRecord(v) &&
+    isString(v.version) &&
+    isString(v.url) &&
+    isNumber(v.size) &&
+    isString(v.sha256) &&
+    isNumber(v.pub_date) &&
+    isString(v.kind) &&
+    (v.notes === undefined || isString(v.notes))
+  )
+}
+
 /** 下行帧守卫：与 types.ts 的 `isServerFrame` 一一对应。 */
 function isServerFrame(v) {
   if (!isRecord(v) || !isString(v.type)) return false
@@ -280,6 +294,9 @@ function isServerFrame(v) {
       )
     case 'call_signal':
       return isString(v.call_id) && isString(v.from)
+    // 客户端更新推送（M5）：形状与 types.ts 的 isUpdateRelease 一一对应
+    case 'update_available':
+      return isUpdateRelease(v.release)
     case 'error':
       return isString(v.code) && isString(v.message)
     case 'pong':
@@ -460,11 +477,39 @@ async function main() {
   check('hello 协议版本一致', hello.server.protocol_version === PROTOCOL_VERSION, hello.server)
   check('hello.me 形状正确且是我', isMember(hello.me) && hello.me.id === me.id, hello.me)
 
+  // 更新端点：没有登记发行时必须回 204（不是 404——404 与"部署挂了"无法区分）
+  const updateCheck = await fetch(
+    `${BASE}/api/updates/check?platform=linux&arch=x86_64&version=0.0.0`,
+    { headers: { authorization: `Bearer ${token}` } }
+  )
+  check(
+    '更新检查返回 204 或 200（不是 404）',
+    updateCheck.status === 204 || updateCheck.status === 200,
+    updateCheck.status
+  )
+  if (updateCheck.status === 200) {
+    const release = await updateCheck.json()
+    check('更新信息形状合法', isUpdateRelease(release), release)
+    check('更新信息带 url 与 sha256', isString(release.url) && isString(release.sha256), release)
+  }
+
   const snapshot = await collector.waitFor(frame => frame.type === 'snapshot', 'snapshot', 10_000)
   check('snapshot.workspace 形状正确', isWorkspace(snapshot.workspace), snapshot.workspace)
   check('snapshot.channels 全部合法', snapshot.channels.every(isChannel), snapshot.channels)
   check('snapshot.members 全部合法', snapshot.members.every(isMember), snapshot.members)
   check('snapshot.me 是我', isMember(snapshot.me) && snapshot.me.id === me.id, snapshot.me)
+
+  // 客户端自报版本（真实客户端在 open 后立刻发这一帧）。服务端不认这一帧时
+  // 会回一条 bad_frame 错误帧——第 6 步的"链路中没有 error 帧"会当场抓到。
+  socket.send(
+    JSON.stringify({
+      type: 'client_hello',
+      version: '0.1.0',
+      platform: 'linux',
+      arch: 'x86_64',
+      flavor: 'desktop',
+    })
+  )
 
   socket.send(JSON.stringify({ type: 'subscribe', channel_ids: [channel.id] }))
   const history = await collector.waitFor(

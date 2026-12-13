@@ -101,11 +101,38 @@ jobs:
           # 单独的 exe（不加安装器）也留着：有人可能只想拿到可执行文件本身
           Copy-Item 'src/EchoTeamClient/src-tauri/target/release/echoteam-client.exe' -Destination 'EchoTeam-portable.exe'
 
+      # 自更新用的就是 NSIS 的 setup.exe（客户端以 `/S` 静默跑它）。
+      # 这里顺手算一份校验值：虽然服务端登记时会自己重算，但运维在把包传到
+      # 服务器之前先对一眼，能挡住"传错文件/传了一半"这类最常见的失误。
+      - name: 算校验值
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem 'src/EchoTeamClient/src-tauri/target/release/bundle/nsis' -Filter *.exe | Select-Object -First 1
+          $hash = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash" | Out-File -FilePath "$($setup.BaseName).sha256" -Encoding ascii -NoNewline
+          Write-Host "SHA-256: $hash"
+
+      - name: 登记指引
+        shell: pwsh
+        run: |
+          @"
+          ## 发布这条发行（在能访问服务器的机器上跑）
+          ```bash
+          # 1. 把包放到服务端
+          scp <setup.exe> <用户>@<服务器>:<data_dir>/releases/files/
+          # 2. 登记（版本号改成本次发布的版本）
+          node scripts/publish-release.mjs --server $env:API_BASE --token `$ECHOTEAM_TOKEN ``
+            --file ./<setup.exe> --version <X.Y.Z> ``
+            --platform windows --arch x86_64 --kind nsis
+          ```
+          "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
       - uses: actions/upload-artifact@v4
         with:
           name: EchoTeam-windows-x64
           path: |
             src/EchoTeamClient/src-tauri/target/release/bundle/nsis/*.exe
+            *.sha256
             EchoTeam-portable.exe
           retention-days: 30
           if-no-files-found: error

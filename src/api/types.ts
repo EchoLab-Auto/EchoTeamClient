@@ -434,9 +434,42 @@ export interface HealthResponse {
   protocol_version: number
 }
 
+/**
+ * 一次客户端发行（与服务端 `protocol::UpdateRelease` 一一对应）。
+ *
+ * `sha256` 不是可选项：客户端下载完必须自己校验一遍再执行。TLS 只保护传输
+ * 链路，保护不了「服务器上的文件被人换掉」和「下了一半」——而这两件事的后果
+ * 都是把一个坏掉的程序装进用户机器。
+ */
+export interface UpdateRelease {
+  version: string
+  notes: string
+  /** 站内相对路径（`/releases/xxx.exe`）或绝对 URL；`web` 形态为空串 */
+  url: string
+  size: number
+  sha256: string
+  pub_date: number
+  /** `nsis` | `app` | `appimage` | `deb` | `web` */
+  kind: string
+}
+
 // ─────────────────────────── 人类客户端 WS：上行帧 ───────────────────────────
 
 export type ClientFrame =
+  /**
+   * 自报身份：连上后发一次。服务端据此判断要不要推更新。
+   *
+   * 放在 ClientFrame 里而不是塞进 URL 参数：WS 建连时服务端已经发完 Hello，
+   * 那时页面还没跑起来；而版本号要等前端产物加载后才拿得到（它是构建期注入
+   * 的常量）。所以"连上之后再报一次"是唯一能拿到最新版本的时机。
+   */
+  | {
+      type: 'client_hello'
+      version: string
+      platform: string
+      arch: string
+      flavor: 'desktop' | 'web'
+    }
   | { type: 'subscribe'; channel_ids: string[] }
   | { type: 'unsubscribe'; channel_ids: string[] }
   | {
@@ -487,6 +520,7 @@ export type ServerFrame =
   | { type: 'unread_summary'; counts: UnreadCount[] }
   | { type: 'call_state'; call: CallView }
   | { type: 'call_signal'; call_id: string; from: string; payload: unknown }
+  | { type: 'update_available'; release: UpdateRelease }
   | { type: 'error'; code: string; message: string }
   | { type: 'pong' }
 
@@ -661,6 +695,20 @@ function isWorkspace(value: unknown): value is Workspace {
     isString(value.name) &&
     isString(value.owner_id) &&
     isNumber(value.created_at)
+  )
+}
+
+export function isUpdateRelease(value: unknown): value is UpdateRelease {
+  if (!isRecord(value)) return false
+  return (
+    isString(value.version) &&
+    isString(value.url) &&
+    isNumber(value.size) &&
+    isString(value.sha256) &&
+    isNumber(value.pub_date) &&
+    isString(value.kind) &&
+    // notes 是纯文本，服务端允许空串
+    (value.notes === undefined || isString(value.notes))
   )
 }
 
@@ -841,6 +889,8 @@ export function isServerFrame(value: unknown): value is ServerFrame {
       return isCallView(value.call)
     case 'call_signal':
       return isString(value.call_id) && isString(value.from) && 'payload' in value
+    case 'update_available':
+      return isUpdateRelease(value.release)
     case 'error':
       return isString(value.code) && isString(value.message)
     case 'pong':

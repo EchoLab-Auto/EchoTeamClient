@@ -12,12 +12,22 @@
 //! 不注入自定义协议——因此不需要 Tauri 的 http / websocket 插件，
 //! 也就不需要在 capabilities 里放行它们。
 
+mod updater;
+
 /// 移动端入口：Android 用 `#[tauri::mobile_entry_point]` 生成 JNI 侧调用点。
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        // 没有 plugin、没有 command、没有菜单定制：
-        // 需要任何系统能力时再加，并同步更新 capabilities/default.json。
+        // 两个自定义命令，都只服务于"客户端自更新"这一件事：
+        // - `update_identity`：告诉网页"我是哪个版本、跑在什么平台"
+        // - `install_update`：下载 → 校验 → 替换自己 → 退出
+        //
+        // 没有接 Tauri 官方的 updater 插件：它强制要求签名密钥（文档明确写了
+        // 不可关闭），而本项目的更新源是自己的一台服务器。详见 updater.rs 顶部。
+        .invoke_handler(tauri::generate_handler![
+            updater::update_identity,
+            updater::install_update
+        ])
         .run(tauri::generate_context!())
         .expect("EchoTeam 外壳启动失败");
 }
