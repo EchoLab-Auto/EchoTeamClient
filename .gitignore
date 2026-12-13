@@ -27,3 +27,6 @@ dist-ssr/
 
 # 本地交叉编译的发布产物
 /dist-release/
+
+# Windows 交叉编译的中间产物（免安装包解压在仓库里跑会生成）
+/dist-win/

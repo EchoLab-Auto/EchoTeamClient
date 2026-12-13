@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# 在 Linux 上交叉编译 Windows 客户端（x64），产出 .exe 安装包与免安装 zip。
+#
+# 用法：
+#   scripts/build-windows-cross.sh                              # 默认后端地址
+#   scripts/build-windows-cross.sh http://192.168.31.151:8788    # 指定后端地址
+#
+# 产物：dist-release/
+#   EchoTeam-0.1.0-windows-x64-setup.exe    NSIS 安装包
+#   EchoTeam-0.1.0-windows-x64.zip          免安装（exe + WebView2Loader.dll）
+#
+# ## 为什么这条路能成（与 macOS 那条同源，但坑不同）
+#
+# Rust 的 `x86_64-pc-windows-gnu` 目标配 MinGW-w64 就能产出真正的 PE32+ 可执行
+# 文件；Tauri 的 Windows 依赖（tao / wry / webview2-com / windows-rs）在 gnu
+# 工具链下都能编译。NSIS 安装包由 Tauri 的 bundler 调 makensis 生成，Linux 上
+# 有 makensis 这个包，不需要 Windows。
+#
+# ## 两个必须处理的前提
+#
+# 1. **WebView2Loader.dll 要跟着走**。webview2-com-sys 的 build.rs 里写着：
+#    `target_env = "msvc"` 时静态链接 WebView2LoaderStatic.lib，否则动态链接
+#    `WebView2Loader.dll`。我们用 gnu 工具链 → 必须有这个 DLL 在旁边。
+#    Tauri 的 NSIS bundler 会自动把它打进安装包（installer.nsi 里有
+#    `File /oname=WebView2Loader.dll`），但**免安装 zip 必须自己带上**。
+# 2. **前端要在注入后端地址之后再编译 Rust**。前端产物是 `generate_context!`
+#    在编译期嵌进二进制的（还是压缩存储，所以事后 strings 查不到）。不 touch
+#    源码的话 cargo 会复用旧 rlib，改了前端也打不进新包。
+#
+# ## 做不到什么
+#
+# 代码签名。Windows 的 Authenticode 要买证书、要用 signtool；没有签名的 exe
+# 首次运行会被 SmartScreen 拦（"更多信息 → 仍要运行"）。这与 macOS 的
+# 公证是同一种缺失：能生成，不能"让系统信任"。
+set -euo pipefail
+
+API_BASE="${1:-http://192.168.31.151:8788}"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OUT_DIR="$REPO_ROOT/dist-release"
+CACHE_ROOT="$HOME/.cache/echoteam-build"
+IMAGE=echoteam-android-builder   # 已含 Rust + Node，只需再装 mingw 与 NSIS
+
+mkdir -p "$OUT_DIR" "$CACHE_ROOT/cargo-registry"
+
+docker run --rm \
+  -v "$REPO_ROOT:/work/EchoTeamClient" \
+  -v "$(dirname "$REPO_ROOT")/ui-frame:/work/ui-frame" \
+  -v "$OUT_DIR:/work/out" \
+  -v "$CACHE_ROOT/cargo-registry:/root/.cargo/registry" \
+  -e API_BASE="$API_BASE" \
+  -e HOST_UID="$(id -u)" \
+  -e HOST_GID="$(id -g)" \
+  "$IMAGE" \
+  bash -lc '
+    set -euo pipefail
+    trap "chown -R $HOST_UID:$HOST_GID /work/out /work/EchoTeamClient/dist /work/EchoTeamClient/node_modules /work/EchoTeamClient/src-tauri/target 2>/dev/null || true" EXIT
+
+    echo "=== 1. 工具链 ==="
+    if ! command -v x86_64-w64-mingw32-gcc > /dev/null || ! command -v makensis > /dev/null; then
+      echo "安装 mingw-w64 与 nsis（约 200 MB，第一次慢）…"
+      apt-get update -qq
+      DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+        mingw-w64 nsis zip > /dev/null
+    fi
+    rustup target add x86_64-pc-windows-gnu > /dev/null 2>&1
+    echo "gcc: $(x86_64-w64-mingw32-gcc --version | head -1)"
+
+    echo
+    echo "=== 2. 前端（注入后端地址）==="
+    cd /work/EchoTeamClient
+    if [ ! -f /work/ui-frame/dist/index.d.ts ]; then
+      ( cd /work/ui-frame && npm install --no-audit --no-fund && npm run build )
+    fi
+    npm install --no-audit --no-fund > /dev/null 2>&1
+    VITE_ECHOTEAM_API="$API_BASE" npm run build 2>&1 | tail -3
+
+    echo
+    echo "=== 3. 交叉编译 + 打 NSIS 安装包 ==="
+    export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
+    # touch 强制重编：前端是编译期嵌入的，不碰源码会复用旧 rlib
+    touch src-tauri/src/lib.rs
+    npx tauri build --target x86_64-pc-windows-gnu --bundles nsis 2>&1 | tail -12
+
+    echo
+    echo "=== 4. 收集产物 ==="
+    RELEASE=/work/EchoTeamClient/src-tauri/target/x86_64-pc-windows-gnu/release
+    cd /work/out
+    cp "$RELEASE/bundle/nsis/EchoTeam_0.1.0_x64-setup.exe" "EchoTeam-0.1.0-windows-x64-setup.exe"
+    # 免安装版：exe 与 DLL 必须放一起（见文件头注释第 1 条）
+    cp "$RELEASE/echoteam-client.exe" EchoTeam.exe
+    cp "$RELEASE/WebView2Loader.dll" WebView2Loader.dll
+    zip -q -9 EchoTeam-0.1.0-windows-x64.zip EchoTeam.exe WebView2Loader.dll
+    rm -f EchoTeam.exe WebView2Loader.dll
+    ls -lh EchoTeam-0.1.0-windows-x64-setup.exe EchoTeam-0.1.0-windows-x64.zip
+  '
+
+echo
+echo "产物在 $OUT_DIR/"
+ls -lh "$OUT_DIR"/*windows* 2>/dev/null || true

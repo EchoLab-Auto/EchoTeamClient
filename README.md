@@ -84,11 +84,26 @@ origin。装进壳之后页面来自自定义协议（Linux/macOS 是 `tauri://l
 | Ubuntu 桌面 | `npm run build:desktop -- http://HOST:8788` | Docker | `src-tauri/target/release/bundle/{deb,appimage}/` |
 | Android | `npm run build:android -- http://HOST:8788` | Docker | `src-tauri/gen/android/app/build/outputs/apk/` |
 | macOS | `npm run build:macos -- http://HOST:8788` | **只能在 macOS 上跑** | `src-tauri/target/release/bundle/{macos,dmg}/` |
+| macOS（交叉） | `npm run build:macos:cross -- http://HOST:8788` | Docker | `dist-release/EchoTeam-macos-arm64.zip` |
+| macOS（DMG） | `npm run build:macos:dmg -- http://HOST:8788` | Docker | `dist-release/EchoTeam-0.1.0-universal.dmg` |
+| Windows（交叉） | `npm run build:windows:cross -- http://HOST:8788` | Docker | `dist-release/EchoTeam-0.1.0-windows-x64-{setup.exe,..zip}` |
 
 **为什么 Linux / Android 走容器**：Tauri 在 Linux 上编译要 `webkit2gtk-4.1-dev` 等
 六个系统开发包，Android 要 JDK + SDK + NDK + 四个 Rust 交叉 target（合计 6-8 GB），
 装这些都要 root。把工具链关在镜像里，删掉镜像即复原，不污染宿主机。
 `scripts/docker/*.Dockerfile` 是那两个环境。
+
+**Windows 也能在 Linux 上交叉编译**（`npm run build:windows:cross`）：Rust 的
+`x86_64-pc-windows-gnu` + MinGW-w64 就能产出真正的 PE32+；NSIS 安装包由
+Tauri 的 bundler 调 `makensis` 生成，而 `makensis` 有 Linux 版。
+
+两个必须处理的前提（都写在 `scripts/build-windows-cross.sh` 的注释里）：
+`target_env = "msvc"` 才静态链接 WebView2 载入器，gnu 工具链下必须有
+`WebView2Loader.dll` 在 exe 旁边（安装包会自动带，免安装 zip 得自己带）；
+前端产物是编译期嵌进二进制的，改完前端要 `touch` 源码才会重编。
+
+签名同 macOS 一样做不到：Authenticode 要买证书，没签名的 exe 首次运行会被
+SmartScreen 拦（"更多信息 → 仍要运行"）。
 
 **macOS 其实可以交叉编译**（`npm run build:macos:cross`，在 Linux 上跑）。
 

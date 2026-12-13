@@ -16,7 +16,8 @@
     "build:android": "bash scripts/build-android.sh",
     "build:macos": "bash scripts/build-macos.sh",
     "build:macos:cross": "bash scripts/build-macos-cross.sh",
-    "build:macos:dmg": "bash scripts/build-macos-dmg.sh"
+    "build:macos:dmg": "bash scripts/build-macos-dmg.sh",
+    "build:windows:cross": "bash scripts/build-windows-cross.sh"
   },
   "dependencies": {
     "@echolab-auto/ui-frame": "file:../ui-frame",
