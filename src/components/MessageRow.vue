@@ -296,7 +296,7 @@ async function submitRecall(): Promise<void> {
 // ── 宿主气泡配方（对照 ui-frame examples/pages/ChatPage.vue）──────────────
 .chat-row {
   max-width: min(78%, 720px);
-  padding: var(--nm-spacing-sm) var(--nm-spacing-14);
+  padding: var(--nm-spacing-sm) var(--nm-spacing-12);
   border-radius: var(--nm-border-radius-md);
   display: flex;
   flex-direction: column;

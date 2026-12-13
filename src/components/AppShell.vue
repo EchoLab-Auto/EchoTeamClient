@@ -26,7 +26,13 @@ import {
   useToast,
 } from '@echolab-auto/ui-frame'
 import { errorMessage, getToken, listAgents, searchMessages } from '../api/http'
-import { PROTOCOL_VERSION, type ApprovalView, type SearchHit, type ServerFrame } from '../api/types'
+import {
+  PROTOCOL_VERSION,
+  type ApprovalView,
+  type Message,
+  type SearchHit,
+  type ServerFrame,
+} from '../api/types'
 import { realtime, type ConnectionState } from '../api/ws'
 import {
   agentMembers,
@@ -77,6 +83,7 @@ import {
   update as updateState,
 } from '../stores/update'
 import { applyUnreadSummary, markRead, noteIncomingMessage, resetUnread } from '../stores/unread'
+import { notifyMessage } from '../stores/desktop-notify'
 import ChannelSidebar from './ChannelSidebar.vue'
 import ComposerBar from './ComposerBar.vue'
 import ConnectionBadge from './ConnectionBadge.vue'
@@ -131,6 +138,37 @@ const pendingApprovals = computed<ApprovalView[]>(() => {
 function nameOf(memberId: string | null | undefined): string | undefined {
   if (memberId === null || memberId === undefined || memberId === '') return undefined
   return memberById(memberId)?.display_name ?? memberId
+}
+
+/**
+ * 一条消息的系统通知文案。
+ *
+ * 正文取第一个 text 块：推理块与工具块对"有新消息"这个提示没有价值，
+ * 而加密块的明文此刻可能还没解出来——解不出来时说"加密消息"比给一串
+ * 乱码诚实。
+ */
+function notifyIncoming(message: Message): void {
+  const channel = channelState.channels.find(item => item.id === message.channel_id)
+  if (channel === undefined) return
+  const me = session.me?.id ?? ''
+  const sender = nameOf(message.sender_id) ?? '有人'
+  const textBlock = message.blocks.find(block => block.type === 'text')
+  const encrypted = message.blocks.some(block => block.type === 'encrypted')
+  const attachment = message.blocks.some(block => block.type === 'attachment')
+  const body =
+    textBlock !== undefined && textBlock.type === 'text'
+      ? textBlock.text
+      : encrypted
+        ? '（加密消息）'
+        : attachment
+          ? '（发来一个附件）'
+          : '（新消息）'
+  void notifyMessage({
+    channelTitle: channelTitle(channel, me),
+    senderName: sender,
+    body,
+    inCurrentChannel: currentChannel.value?.id === message.channel_id,
+  })
 }
 
 function showBanner(type: Banner['type'], titleText: string, message: string): void {
@@ -226,6 +264,11 @@ function handleFrame(frame: ServerFrame): void {
         seq: frame.message.seq,
         fromSelf: frame.message.sender_id === (session.me?.id ?? ''),
       })
+      // 桌面壳里没有 Web Push（WebView 没有浏览器的推送身份），
+      // 由壳直接调系统通知中心。浏览器形态下 notifyMessage 自己会短路。
+      if (frame.message.sender_id !== (session.me?.id ?? '')) {
+        notifyIncoming(frame.message)
+      }
       break
     }
     case 'message_updated': {
@@ -617,7 +660,7 @@ onBeforeUnmount(() => {
         v-if="currentChannel && callState.current === null"
         variant="ghost"
         shape="square"
-        :size="30"
+        :size="32"
         title="发起语音通话"
         aria-label="发起语音通话"
         @click="startAudioCall"
@@ -628,7 +671,7 @@ onBeforeUnmount(() => {
         v-if="currentChannel && callState.current === null"
         variant="ghost"
         shape="square"
-        :size="30"
+        :size="32"
         title="发起视频通话"
         aria-label="发起视频通话"
         @click="startVideoCall"
@@ -638,7 +681,7 @@ onBeforeUnmount(() => {
       <NeumorphismButton
         variant="ghost"
         shape="square"
-        :size="30"
+        :size="32"
         title="搜索消息"
         aria-label="搜索消息"
         @click="openSearch"
@@ -746,13 +789,16 @@ onBeforeUnmount(() => {
   color: var(--nm-text-primary);
 }
 
+// 顶栏：三栏共用的横骨架线（y=56）。这里的高度必须与左栏 workspace 区、
+// 右栏 head 严格相等，否则三栏的第一条内容线会错开——这是"整齐"的基准。
+// 间距只用 12px（= --nm-spacing-12），与左侧栏 nav/头部内边距同源。
 .shell__top {
   display: flex;
   align-items: center;
-  gap: var(--nm-spacing-md);
+  gap: var(--nm-spacing-12);
   flex: none;
   height: 56px;
-  padding: 0 var(--nm-spacing-md);
+  padding: 0 var(--nm-spacing-12);
   border-bottom: 1px solid var(--nm-shadow-dark);
   box-shadow: 0 1px 0 var(--nm-shadow-light);
 }
@@ -780,7 +826,7 @@ onBeforeUnmount(() => {
   align-items: baseline;
   gap: var(--nm-spacing-sm);
   min-width: 0;
-  padding-left: var(--nm-spacing-md);
+  padding-left: var(--nm-spacing-12);
   border-left: 1px solid var(--nm-shadow-dark);
 }
 
@@ -825,25 +871,27 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
+// 系统消息区（banner / 更新条 / 审批区）共用同一条竖骨架线 x=12，
+// 与消息列表、输入框的左右内边距对齐；四档间距只有 8/12。
 .shell__banner {
   flex: none;
-  margin: var(--nm-spacing-sm) var(--nm-spacing-md) 0;
+  margin: var(--nm-spacing-sm) var(--nm-spacing-12) 0;
 }
 
 // 更新提示条：和错误 banner 同一套外边距，视觉上属于同一个"系统消息区"
 .shell__update {
   flex: none;
-  margin: var(--nm-spacing-sm) var(--nm-spacing-md) 0;
+  margin: var(--nm-spacing-sm) var(--nm-spacing-12) 0;
 }
 
 .shell__approvals {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-xs);
+  gap: var(--nm-spacing-sm);
   max-height: 40vh;
   overflow-y: auto;
-  margin: var(--nm-spacing-sm) var(--nm-spacing-md) 0;
+  margin: var(--nm-spacing-sm) var(--nm-spacing-12) 0;
   scrollbar-width: thin;
 }
 

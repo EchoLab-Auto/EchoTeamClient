@@ -466,15 +466,16 @@ const placeholder = computed(() => {
   display: flex;
   flex-direction: column;
   gap: var(--nm-spacing-xs);
-  padding: var(--nm-spacing-sm) var(--nm-spacing-md) var(--nm-spacing-md);
+  // 左右 12px：与消息流、两侧栏同一条竖骨架线
+  padding: var(--nm-spacing-sm) var(--nm-spacing-12) var(--nm-spacing-md);
   border-top: 1px solid var(--nm-shadow-dark);
   box-shadow: 0 -1px 0 var(--nm-shadow-light);
 }
 
 .composer-bar__mention {
   position: absolute;
-  left: var(--nm-spacing-md);
-  right: var(--nm-spacing-md);
+  left: var(--nm-spacing-12);
+  right: var(--nm-spacing-12);
   bottom: calc(100% - var(--nm-spacing-xs));
   z-index: var(--nm-z-dropdown);
 }

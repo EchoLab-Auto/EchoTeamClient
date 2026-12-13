@@ -1,6 +1,6 @@
 {
   "name": "echoteam-client",
-  "version": "0.2.0",
+  "version": "0.2.2",
   "private": true,
   "type": "module",
   "description": "EchoTeam 客户端：类飞书的即时通讯界面，Agent 为一等成员",
@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@echolab-auto/ui-frame": "file:../ui-frame",
+    "@tauri-apps/plugin-notification": "^2.8.1",
     "vue": "^3.5.42"
   },
   "devDependencies": {

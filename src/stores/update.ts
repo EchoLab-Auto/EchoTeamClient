@@ -29,6 +29,7 @@
 import { reactive } from 'vue'
 import { apiBase } from '../api/base'
 import { getToken } from '../api/http'
+import { checkUpdate as apiCheckUpdate } from '../api/http'
 import type { UpdateRelease } from '../api/types'
 
 /** 构建期注入（见 vite.config.ts）。 */
@@ -161,6 +162,50 @@ export async function identity(): Promise<{
     cachedIdentity = fallback
   }
   return cachedIdentity
+}
+
+// ─────────────────────────── 手动检查 ───────────────────────────
+
+export interface CheckOutcome {
+  /** 是否有可用更新（有则界面切到 `available`，提示条会自己冒出来） */
+  available: boolean
+  /** 说明文案：给设置面板显示"已是最新版本 0.2.1"这类反馈 */
+  message: string
+}
+
+/**
+ * 主动查一次（设置面板的「检查更新」按钮）。
+ *
+ * 与 WS 推送的区别：推送是**服务端知道有新版本时主动告诉我们**，可能在连上
+ * 的那一秒就发生，用户压根没看到过"有没有更新"这件事。这个函数是给用户
+ * 一个能自己按的按钮——否则装到最新版的人会觉得"根本没有更新功能"。
+ *
+ * 已经在下载/安装中时不打扰（那是正在进行的事，再查一次只会打乱状态）。
+ */
+export async function checkNow(): Promise<CheckOutcome> {
+  if (update.phase === 'downloading' || update.phase === 'installing') {
+    return { available: true, message: '正在更新中…' }
+  }
+  update.error = null
+  try {
+    const me = await identity()
+    const release = await apiCheckUpdate(me)
+    if (release === null) {
+      update.release = null
+      update.phase = 'idle'
+      return { available: false, message: `已是最新版本 ${me.version}` }
+    }
+    // 手动检查时无视「以后再说」：用户主动来问了，就该告诉他
+    update.dismissedVersion = null
+    receive(release)
+    return {
+      available: true,
+      message: `发现新版本 ${release.version}（当前 ${me.version}）`,
+    }
+  } catch (cause) {
+    update.error = cause instanceof Error ? cause.message : String(cause)
+    return { available: false, message: `检查失败：${update.error}` }
+  }
 }
 
 // ─────────────────────────── 收到推送 ───────────────────────────

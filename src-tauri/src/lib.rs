@@ -12,6 +12,7 @@
 //! 不注入自定义协议——因此不需要 Tauri 的 http / websocket 插件，
 //! 也就不需要在 capabilities 里放行它们。
 
+mod notify;
 mod updater;
 
 /// 移动端入口：Android 用 `#[tauri::mobile_entry_point]` 生成 JNI 侧调用点。
@@ -24,9 +25,13 @@ pub fn run() {
         //
         // 没有接 Tauri 官方的 updater 插件：它强制要求签名密钥（文档明确写了
         // 不可关闭），而本项目的更新源是自己的一台服务器。详见 updater.rs 顶部。
+        // 系统通知：桌面壳里唯一能让消息"弹出来"的路径。
+        // Web Push 在 WebView 里不可用（没有 PushManager），见 notify.rs 顶部。
+        .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
             updater::update_identity,
-            updater::install_update
+            updater::install_update,
+            notify::notify
         ])
         .run(tauri::generate_context!())
         .expect("EchoTeam 外壳启动失败");

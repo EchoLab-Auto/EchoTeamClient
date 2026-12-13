@@ -29,6 +29,13 @@ import {
 import type { TabItem } from '@echolab-auto/ui-frame'
 import * as http from '../api/http'
 import { errorMessage } from '../api/http'
+import { appVersion, checkNow as checkUpdateNow, update as updateStore } from '../stores/update'
+import {
+  isShell as desktopNotifyAvailable,
+  notifyState,
+  sendTest as sendTestNotification,
+  setEnabled as setDesktopNotifyEnabled,
+} from '../stores/desktop-notify'
 import type { WorkspaceMembership } from '../api/types'
 import { ensureIdentity, isSupported as e2eeSupported, publicKeyB64 } from '../crypto/e2ee'
 import {
@@ -82,6 +89,7 @@ const TABS: TabItem[] = [
   { key: 'webhook', label: 'Webhook' },
   { key: 'push', label: '通知' },
   { key: 'identity', label: '加密身份' },
+  { key: 'about', label: '关于' },
 ]
 
 const tab = ref('workspace')
@@ -255,6 +263,52 @@ function dismissSecret(): void {
 // ─────────────────────────── 通知 ───────────────────────────
 
 const pushSupportReason = computed(() => unsupportedReason())
+
+// ─────────────────────────── 关于 / 检查更新 ───────────────────────────
+
+/**
+ * 自更新是**服务端推送驱动**的：有新版时服务端主动推 `update_available`，
+ * 界面顶部冒出提示条。用户在最新版上时那一刻永远不会发生——所以这里必须给
+ * 一个能自己按的按钮，否则"更新功能"看起来根本不存在。
+ */
+const checking = ref(false)
+const checkResult = ref('')
+
+/** 更新状态的人话版本（store 里的 phase 是给代码用的）。 */
+function updatePhaseLabel(): string {
+  switch (updateStore.phase) {
+    case 'idle':
+      return '已是最新（未发现可用更新）'
+    case 'available':
+      return `有新版本 ${updateStore.release?.version ?? ''}`
+    case 'downloading':
+      return '正在下载…'
+    case 'installing':
+      return '正在安装…'
+    case 'error':
+      return '上次更新失败'
+    default:
+      return '未知'
+  }
+}
+
+async function onCheckUpdate(): Promise<void> {
+  if (checking.value) return
+  checking.value = true
+  checkResult.value = ''
+  try {
+    const outcome = await checkUpdateNow()
+    checkResult.value = outcome.message
+  } finally {
+    checking.value = false
+  }
+}
+
+/** 壳里的"发测试通知"：失败信息已经在 notifyState.error 里，这里只需触发。 */
+async function onTestDesktopNotify(): Promise<void> {
+  await sendTestNotification()
+}
+
 
 const PERMISSION_LABELS: Record<NotificationPermission, string> = {
   granted: '已允许',
@@ -593,6 +647,54 @@ async function copyText(text: string, field: string): Promise<void> {
 
       <!-- ───────────── 通知 ───────────── -->
       <section v-else-if="tab === 'push'" class="panel">
+        <!--
+          桌面壳里的通知走系统通知中心，不是 Web Push。
+          原因见 stores/desktop-notify.ts：WebView 没有浏览器的推送服务身份，
+          PushManager 在 WKWebView / WebView2 里根本不存在，所以下面那块
+          "浏览器通知"在壳里永远订阅不上——那不是配置问题。
+        -->
+        <template v-if="desktopNotifyAvailable()">
+          <div class="panel__header">
+            <span class="panel__label">系统通知</span>
+            <NeumorphismButton :size="28" variant="ghost" @click="onTestDesktopNotify">
+              发测试通知
+            </NeumorphismButton>
+          </div>
+
+          <div class="panel__card">
+            <div class="panel__meta panel__meta--column">
+              <span>状态：{{ notifyState.enabled ? '已开启' : '已关闭' }}</span>
+              <span>本次会话已发送：{{ notifyState.sent }} 条</span>
+              <span>窗口有焦点且正在看该频道时不打扰</span>
+            </div>
+          </div>
+
+          <div class="panel__actions">
+            <NeumorphismButton
+              :size="34"
+              :variant="notifyState.enabled ? 'raised' : 'primary'"
+              @click="setDesktopNotifyEnabled(!notifyState.enabled)"
+            >
+              {{ notifyState.enabled ? '关闭桌面通知' : '开启桌面通知' }}
+            </NeumorphismButton>
+          </div>
+
+          <NeumorphismAlert
+            v-if="notifyState.error"
+            type="error"
+            title="通知发送失败"
+            :message="notifyState.error"
+            :closable="false"
+          />
+
+          <p class="panel__hint">
+            没弹出时先看系统设置里的通知权限：macOS 在「系统设置 → 通知 → EchoTeam」，
+            Windows 在「设置 → 系统 → 通知」。这条路径不经过浏览器，与下面的
+            Web Push 是两回事。
+          </p>
+        </template>
+
+        <template v-else>
         <div class="panel__header">
           <span class="panel__label">浏览器通知</span>
           <NeumorphismButton :size="28" variant="ghost" :loading="pushState.loading" @click="loadPushStatus">
@@ -651,6 +753,72 @@ async function copyText(text: string, field: string): Promise<void> {
           :message="pushState.error"
           :closable="false"
         />
+        </template>
+      </section>
+
+      <!-- ───────────── 关于 / 检查更新 ───────────── -->
+      <section v-else-if="tab === 'about'" class="panel">
+        <div class="panel__header">
+          <span class="panel__label">版本</span>
+          <NeumorphismButton
+            :size="28"
+            variant="ghost"
+            :loading="checking"
+            @click="onCheckUpdate"
+          >
+            检查更新
+          </NeumorphismButton>
+        </div>
+
+        <div class="panel__card">
+          <div class="panel__meta panel__meta--column">
+            <span>当前版本：{{ appVersion }}</span>
+            <span>运行形态：{{ desktopNotifyAvailable() ? '桌面客户端' : '浏览器' }}</span>
+            <span>更新状态：{{ updatePhaseLabel() }}</span>
+          </div>
+        </div>
+
+        <div class="panel__actions">
+          <NeumorphismButton
+            v-if="updateStore.phase === 'available'"
+            :size="34"
+            variant="primary"
+            @click="onCheckUpdate"
+          >
+            有新版本 {{ updateStore.release?.version }}，点此查看
+          </NeumorphismButton>
+          <NeumorphismButton
+            v-else
+            :size="34"
+            variant="raised"
+            :loading="checking"
+            :disabled="checking"
+            @click="onCheckUpdate"
+          >
+            检查更新
+          </NeumorphismButton>
+        </div>
+
+        <NeumorphismAlert
+          v-if="checkResult"
+          :type="updateStore.phase === 'available' ? 'info' : 'success'"
+          :title="updateStore.phase === 'available' ? '有可用更新' : '检查结果'"
+          :message="checkResult"
+          :closable="false"
+        />
+
+        <NeumorphismAlert
+          v-if="updateStore.error"
+          type="error"
+          title="更新失败"
+          :message="updateStore.error"
+          :closable="false"
+        />
+
+        <p class="panel__hint">
+          有新版本时会自动在界面顶部弹出提示条——不需要到这里手点。
+          这个按钮是给"我想确认一下"用的：在最新版上时服务端不会主动推任何东西。
+        </p>
       </section>
 
       <!-- ───────────── 加密身份 ───────────── -->

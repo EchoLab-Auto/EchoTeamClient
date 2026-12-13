@@ -134,7 +134,8 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   gap: var(--nm-spacing-12);
-  padding: 18px var(--nm-spacing-md) var(--nm-spacing-lg);
+  // 左右 12px = 三栏共用骨架线（原来是 16px，与两侧栏差 4px）
+  padding: var(--nm-spacing-md) var(--nm-spacing-12) var(--nm-spacing-lg);
   background-color: var(--nm-chat-tray-bg);
   // 凹陷滚动井：与新拟态的凸起卡片形成"内容在井里"的层次
   box-shadow:

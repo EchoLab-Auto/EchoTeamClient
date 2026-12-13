@@ -323,21 +323,26 @@ async function submitPassword(): Promise<void> {
 </template>
 
 <style scoped lang="scss">
+// 与左侧栏对称：竖骨架 8+4=12px，横骨架 head 高 56px（= 中栏顶栏 = 左栏 workspace 区）
 .member-panel {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: var(--nm-spacing-md) var(--nm-spacing-sm) var(--nm-spacing-sm);
+  padding: 0 var(--nm-spacing-sm) var(--nm-spacing-sm);
   gap: var(--nm-spacing-sm);
   background-color: var(--nm-surface-color);
   border-left: 1px solid var(--nm-shadow-dark);
   box-shadow: -1px 0 0 var(--nm-shadow-light);
 }
 
+// 原来用 baseline 对齐，与左栏 workspace 区的 center 不是同一套；
+// 统一 center 后三栏头部文字基线才落在同一条横线上。
 .member-panel__head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--nm-spacing-xs);
+  flex: none;
+  height: 56px;
   padding: 0 var(--nm-spacing-xs);
 }
 
@@ -384,12 +389,12 @@ async function submitPassword(): Promise<void> {
 .member-group {
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-xs);
+  gap: 2px;
 }
 
 .member-group__title {
   margin: 0;
-  padding: 0 var(--nm-spacing-xs);
+  padding: 0 var(--nm-spacing-sm) var(--nm-spacing-xs);
   font-size: var(--nm-font-xs);
   font-weight: 600;
   color: var(--nm-text-placeholder);
@@ -398,16 +403,18 @@ async function submitPassword(): Promise<void> {
 
 .member-group__empty {
   margin: 0;
-  padding: 0 var(--nm-spacing-xs);
+  padding: 0 var(--nm-spacing-sm);
   font-size: var(--nm-font-xs);
   color: var(--nm-text-disabled);
 }
 
+// 左右内边距与左栏频道行同源（列表 4 + 行 8 = 16，头像左线落在 20px）
 .human {
   display: flex;
   align-items: center;
   gap: var(--nm-spacing-sm);
-  padding: 4px var(--nm-spacing-xs);
+  min-height: 40px;
+  padding: 4px var(--nm-spacing-sm);
   border-radius: var(--nm-border-radius-sm);
 }
 

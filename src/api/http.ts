@@ -30,6 +30,7 @@ import type {
   ServerInfo,
   StorageUsage,
   UnreadCount,
+  UpdateRelease,
   UploadResponse,
   VapidView,
   WebhookView,
@@ -361,6 +362,47 @@ export function deleteAttachment(id: string): Promise<{ ok: boolean }> {
   return request<{ ok: boolean }>(`/api/attachments/${encodeURIComponent(id)}`, {
     method: 'DELETE',
   })
+}
+
+/**
+ * 主动查一次更新。
+ *
+ * 服务端在**没有更新**时返回 204（不是 200 + 空对象，也不是 404）——
+ * 204 与"端点不存在"在客户端侧必须能区分开，所以这里用 `response.status`
+ * 判定，不能走 `request()`（它假设所有成功响应都有 JSON body，204 会解析失败）。
+ */
+export async function checkUpdate(query: {
+  platform: string
+  arch: string
+  version: string
+}): Promise<UpdateRelease | null> {
+  const params = new URLSearchParams({
+    platform: query.platform,
+    arch: query.arch,
+    version: query.version,
+  })
+  const headers: Record<string, string> = { accept: 'application/json' }
+  const token = currentToken
+  if (token !== null) headers.authorization = `Bearer ${token}`
+
+  let response: Response
+  try {
+    response = await fetch(resolveUrl(`/api/updates/check?${params.toString()}`), { headers })
+  } catch (cause) {
+    throw new HttpError('network', `无法连接服务端：${describeCause(cause)}`, 0)
+  }
+
+  if (response.status === 204) return null
+  if (!response.ok) {
+    const payload: unknown = await response.json().catch(() => null)
+    if (response.status === 401) notifyUnauthorized()
+    if (isApiError(payload)) {
+      throw new HttpError(payload.code, payload.message, response.status)
+    }
+    throw new HttpError('http_error', `检查更新失败（HTTP ${response.status}）`, response.status)
+  }
+  const payload: unknown = await response.json()
+  return payload as UpdateRelease
 }
 
 export function storageUsage(): Promise<StorageUsage> {

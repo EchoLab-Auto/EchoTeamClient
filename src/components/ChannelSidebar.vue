@@ -198,11 +198,13 @@ function channelHint(channel: Channel): string {
 </template>
 
 <style scoped lang="scss">
+// 竖骨架：容器左内边距 8 + 列表内边距 4 = 12px（与中栏消息流、右栏成员栏同一条线）。
+// 横骨架：workspace 区高 56px，与中栏顶栏 / 右栏 head 等高，三栏第一行内容齐平。
 .sidebar {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: var(--nm-spacing-md) var(--nm-spacing-sm) var(--nm-spacing-sm);
+  padding: 0 var(--nm-spacing-sm) var(--nm-spacing-sm);
   gap: var(--nm-spacing-sm);
   background-color: var(--nm-surface-color);
   border-right: 1px solid var(--nm-shadow-dark);
@@ -213,6 +215,8 @@ function channelHint(channel: Channel): string {
   display: flex;
   align-items: center;
   gap: var(--nm-spacing-sm);
+  flex: none;
+  height: 56px;
   padding: 0 var(--nm-spacing-xs);
   min-width: 0;
 }
@@ -263,7 +267,7 @@ function channelHint(channel: Channel): string {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-12);
+  gap: var(--nm-spacing-md);
   padding: var(--nm-spacing-xs);
   scrollbar-width: thin;
 }
@@ -274,8 +278,9 @@ function channelHint(channel: Channel): string {
   gap: 2px;
 }
 
+// 分组标题左线与频道行图标左线严格对齐（容器 8 + 列表 4 + 内边距 8 = 20px）
 .sidebar__group-title {
-  padding: 0 var(--nm-spacing-sm);
+  padding: 0 var(--nm-spacing-sm) var(--nm-spacing-xs);
   font-size: var(--nm-font-xs);
   font-weight: 600;
   color: var(--nm-text-placeholder);
@@ -297,7 +302,8 @@ function channelHint(channel: Channel): string {
   align-items: center;
   gap: var(--nm-spacing-xs);
   width: 100%;
-  padding: 6px var(--nm-spacing-sm);
+  min-height: 32px;
+  padding: 0 var(--nm-spacing-sm);
   border-radius: var(--nm-border-radius-sm);
   color: var(--nm-text-secondary);
   font-size: var(--nm-font-base);

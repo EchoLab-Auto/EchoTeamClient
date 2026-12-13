@@ -1,6 +1,6 @@
 [package]
 name = "echoteam-client"
-version = "0.2.0"
+version = "0.2.2"
 description = "EchoTeam 桌面与移动客户端外壳"
 authors = ["EchoLab-Auto"]
 edition = "2021"
@@ -20,6 +20,10 @@ tauri-build = { version = "2", features = [] }
 # 系统 API。系统通知由网页里的 Web Push 走 Service Worker 处理，壳不需要介入
 # （也避免了 Android/iOS 上通知权限的第二套流程）。
 tauri = { version = "2", features = [] }
+
+# 系统通知。桌面壳里 Web Push 根本不存在（WebView 没有浏览器的推送服务身份），
+# 要让消息弹出来只能由壳直接调系统通知中心。见 src/notify.rs 顶部。
+tauri-plugin-notification = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
