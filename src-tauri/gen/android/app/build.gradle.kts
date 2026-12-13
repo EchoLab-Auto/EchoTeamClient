@@ -18,7 +18,7 @@ android {
     compileSdk = 36
     namespace = "com.echolab.echoteam"
     defaultConfig {
-        manifestPlaceholders["usesCleartextTraffic"] = "false"
+        manifestPlaceholders["usesCleartextTraffic"] = "true"
         applicationId = "com.echolab.echoteam"
         minSdk = 24
         targetSdk = 36
