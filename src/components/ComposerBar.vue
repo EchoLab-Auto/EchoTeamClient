@@ -519,7 +519,7 @@ const placeholder = computed(() => {
 // 上沿只留 6px——它挨着消息流的凹陷井，再多就是两段空白叠加。
 .composer-card {
   flex: none;
-  margin: var(--nm-spacing-6) var(--nm-spacing-12) var(--nm-spacing-12);
+  margin: var(--et-gap-inline) var(--et-pad-panel) var(--et-pad-panel);
   // 卡片自己会裁圆角（overflow: hidden），但 @ 补全弹层要浮到卡片上方，
   // 被裁掉就永远看不见了。本卡内容全部被 padding 包住、不触边，无需裁剪。
   overflow: visible;
@@ -532,8 +532,10 @@ const placeholder = computed(() => {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-sm);
-  padding: var(--nm-spacing-12);
+  // 卡片内子块（回复条 / 附件条 / 输入行）之间用 gap-block，与消息流同节奏：
+  // 两个容器都是「padding 12 + 块间 12」，从消息流过渡到输入区时读不出接缝。
+  gap: var(--et-gap-block);
+  padding: var(--et-pad-panel);
 }
 
 // ChatComposer 自带 padding，会与卡片内边距叠成双层留白 → 清零，
@@ -546,9 +548,9 @@ const placeholder = computed(() => {
 // 左右对齐卡片内边距线，与输入槽同宽。
 .composer-bar__mention {
   position: absolute;
-  left: var(--nm-spacing-12);
-  right: var(--nm-spacing-12);
-  bottom: calc(100% - var(--nm-spacing-xs));
+  left: var(--et-pad-panel);
+  right: var(--et-pad-panel);
+  bottom: calc(100% - var(--et-pad-gutter));
   z-index: var(--nm-z-dropdown);
 }
 
@@ -564,8 +566,8 @@ const placeholder = computed(() => {
 .composer-bar__reply {
   display: flex;
   align-items: center;
-  gap: var(--nm-spacing-xs);
-  padding: var(--nm-spacing-xs) var(--nm-spacing-sm);
+  gap: var(--et-gap-inline);
+  padding: var(--et-pad-gutter) var(--et-gap-inline);
   border-radius: var(--nm-border-radius-sm);
   background-color: color-mix(in srgb, var(--nm-accent-text) 10%, transparent);
   color: var(--nm-text-secondary);
@@ -592,7 +594,7 @@ const placeholder = computed(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--nm-spacing-xs);
+  gap: var(--et-gap-inline);
 }
 
 .composer-bar__attachments-summary {
@@ -604,8 +606,8 @@ const placeholder = computed(() => {
 .attachment-chip {
   display: inline-flex;
   align-items: center;
-  gap: var(--nm-spacing-xs);
-  padding: 2px var(--nm-spacing-xs) 2px var(--nm-spacing-sm);
+  gap: var(--et-gap-tight);
+  padding: var(--et-gap-tight) var(--et-gap-inline);
   border-radius: var(--nm-border-radius-full);
   background-color: color-mix(in srgb, var(--nm-shadow-ambient-md) 60%, transparent);
   font-size: var(--nm-font-xs);
@@ -649,7 +651,7 @@ const placeholder = computed(() => {
   .composer-bar :deep(.nm-chat-composer__row) {
     flex-wrap: wrap;
     justify-content: flex-end;
-    row-gap: var(--nm-spacing-sm);
+    row-gap: var(--et-gap-inline);
   }
 
   // basis 100% 独占一行 → 按钮自然被挤到下一行

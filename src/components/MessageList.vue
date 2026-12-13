@@ -133,9 +133,10 @@ onMounted(async () => {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-12);
-  // 左右 12px = 三栏共用骨架线（原来是 16px，与两侧栏差 4px）
-  padding: var(--nm-spacing-md) var(--nm-spacing-12) var(--nm-spacing-lg);
+  gap: var(--et-gap-block);
+  // 四边同值：原来这里是 16/12/24（上 16、下 24、左右 12，三个值），
+  // 看不出理由，只是历史上三次不同理由各自加了一层。现在与卡片内边距同量纲。
+  padding: var(--et-pad-panel);
   background-color: var(--nm-chat-tray-bg);
   // 凹陷滚动井：与新拟态的凸起卡片形成"内容在井里"的层次
   box-shadow:
@@ -152,16 +153,16 @@ onMounted(async () => {
 
 .message-list__jump {
   position: absolute;
-  right: var(--nm-spacing-md);
-  bottom: var(--nm-spacing-md);
+  right: var(--et-gap-block);
+  bottom: var(--et-gap-block);
 }
 
 .typing {
   align-self: flex-start;
   display: inline-flex;
   align-items: center;
-  gap: var(--nm-spacing-xs);
-  padding: 2px var(--nm-spacing-sm);
+  gap: var(--et-gap-tight);
+  padding: var(--et-gap-tight) var(--et-gap-inline);
   font-size: var(--nm-font-xs);
   color: var(--nm-text-placeholder);
 }

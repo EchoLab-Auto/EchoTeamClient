@@ -328,8 +328,10 @@ async function submitPassword(): Promise<void> {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: 0 var(--nm-spacing-sm) var(--nm-spacing-sm);
-  gap: var(--nm-spacing-sm);
+  padding: 0 var(--et-pad-row) var(--et-pad-panel);
+  // 容器内的区块（头部 / 操作区 / 列表 / 底部）之间：同一个 gap-block，
+  // 与消息流、卡片内保持一致。列表**分组**之间才升到 gap-section(16)。
+  gap: var(--et-gap-block);
   background-color: var(--nm-surface-color);
   border-left: 1px solid var(--nm-shadow-dark);
   box-shadow: -1px 0 0 var(--nm-shadow-light);
@@ -340,10 +342,10 @@ async function submitPassword(): Promise<void> {
 .member-panel__head {
   display: flex;
   align-items: center;
-  gap: var(--nm-spacing-xs);
+  gap: var(--et-gap-inline);
   flex: none;
-  height: 56px;
-  padding: 0 var(--nm-spacing-xs);
+  height: var(--et-header-height);
+  padding: 0 var(--et-pad-gutter);
 }
 
 .member-panel__title {
@@ -365,14 +367,14 @@ async function submitPassword(): Promise<void> {
 .password-form {
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-block);
 }
 
 .password-form__actions {
   display: flex;
   justify-content: flex-end;
-  gap: var(--nm-spacing-sm);
-  margin-top: var(--nm-spacing-xs);
+  gap: var(--et-gap-inline);
+  margin-top: var(--et-gap-block);
 }
 
 .member-panel__scroll {
@@ -381,20 +383,20 @@ async function submitPassword(): Promise<void> {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-md);
-  padding: var(--nm-spacing-xs);
+  gap: var(--et-gap-section);
+  padding: var(--et-pad-gutter);
   scrollbar-width: thin;
 }
 
 .member-group {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--et-gap-tight);
 }
 
 .member-group__title {
   margin: 0;
-  padding: 0 var(--nm-spacing-sm) var(--nm-spacing-xs);
+  padding: 0 var(--et-gap-inline) var(--et-pad-gutter);
   font-size: var(--nm-font-xs);
   font-weight: 600;
   color: var(--nm-text-placeholder);
@@ -403,7 +405,7 @@ async function submitPassword(): Promise<void> {
 
 .member-group__empty {
   margin: 0;
-  padding: 0 var(--nm-spacing-sm);
+  padding: 0 var(--et-gap-inline);
   font-size: var(--nm-font-xs);
   color: var(--nm-text-disabled);
 }
@@ -412,9 +414,9 @@ async function submitPassword(): Promise<void> {
 .human {
   display: flex;
   align-items: center;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-inline);
   min-height: 40px;
-  padding: 4px var(--nm-spacing-sm);
+  padding: var(--et-pad-gutter) var(--et-pad-row);
   border-radius: var(--nm-border-radius-sm);
 }
 
@@ -457,8 +459,8 @@ async function submitPassword(): Promise<void> {
 .agent {
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-xs);
-  padding: var(--nm-spacing-sm);
+  gap: var(--et-gap-inline);
+  padding: var(--et-pad-panel);
   border-radius: var(--nm-border-radius-md);
   background-color: var(--nm-surface-raised);
   box-shadow:
@@ -474,7 +476,7 @@ async function submitPassword(): Promise<void> {
 .agent__head {
   display: flex;
   align-items: center;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-inline);
 }
 
 .agent__text {
@@ -486,7 +488,7 @@ async function submitPassword(): Promise<void> {
 .agent__name {
   display: inline-flex;
   align-items: center;
-  gap: var(--nm-spacing-xs);
+  gap: var(--et-gap-tight);
   font-size: var(--nm-font-base);
   font-weight: 600;
   color: var(--nm-text-primary);
@@ -525,7 +527,7 @@ async function submitPassword(): Promise<void> {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--nm-spacing-xs);
+  gap: var(--et-gap-inline);
   font-size: var(--nm-font-xs);
 }
 

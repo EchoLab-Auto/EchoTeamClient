@@ -791,14 +791,14 @@ onBeforeUnmount(() => {
 
 // 顶栏：三栏共用的横骨架线（y=56）。这里的高度必须与左栏 workspace 区、
 // 右栏 head 严格相等，否则三栏的第一条内容线会错开——这是"整齐"的基准。
-// 间距只用 12px（= --nm-spacing-12），与左侧栏 nav/头部内边距同源。
+// 间距一律走 --et-* 语义刻度（定义在 src/styles/app.scss），不写裸数值。
 .shell__top {
   display: flex;
   align-items: center;
-  gap: var(--nm-spacing-12);
+  gap: var(--et-gap-block);
   flex: none;
-  height: 56px;
-  padding: 0 var(--nm-spacing-12);
+  height: var(--et-header-height);
+  padding: 0 var(--et-pad-panel);
   border-bottom: 1px solid var(--nm-shadow-dark);
   box-shadow: 0 1px 0 var(--nm-shadow-light);
 }
@@ -806,7 +806,7 @@ onBeforeUnmount(() => {
 .shell__brand {
   display: flex;
   align-items: baseline;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-inline);
   flex: none;
 }
 
@@ -824,9 +824,9 @@ onBeforeUnmount(() => {
 .shell__channel {
   display: flex;
   align-items: baseline;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-inline);
   min-width: 0;
-  padding-left: var(--nm-spacing-12);
+  padding-left: var(--et-gap-block);
   border-left: 1px solid var(--nm-shadow-dark);
 }
 
@@ -875,30 +875,30 @@ onBeforeUnmount(() => {
 // 与消息列表、输入框的左右内边距对齐；四档间距只有 8/12。
 .shell__banner {
   flex: none;
-  margin: var(--nm-spacing-sm) var(--nm-spacing-12) 0;
+  margin: var(--et-gap-inline) var(--et-pad-panel) 0;
 }
 
 // 更新提示条：和错误 banner 同一套外边距，视觉上属于同一个"系统消息区"
 .shell__update {
   flex: none;
-  margin: var(--nm-spacing-sm) var(--nm-spacing-12) 0;
+  margin: var(--et-gap-inline) var(--et-pad-panel) 0;
 }
 
 .shell__approvals {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-inline);
   max-height: 40vh;
   overflow-y: auto;
-  margin: var(--nm-spacing-sm) var(--nm-spacing-12) 0;
+  margin: var(--et-gap-inline) var(--et-pad-panel) 0;
   scrollbar-width: thin;
 }
 
 .shell__approvals-title {
   display: inline-flex;
   align-items: center;
-  gap: var(--nm-spacing-xs);
+  gap: var(--et-gap-inline);
   font-size: var(--nm-font-xs);
   font-weight: 600;
   color: var(--nm-color-warning);

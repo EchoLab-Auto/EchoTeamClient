@@ -296,11 +296,11 @@ async function submitRecall(): Promise<void> {
 // ── 宿主气泡配方（对照 ui-frame examples/pages/ChatPage.vue）──────────────
 .chat-row {
   max-width: min(78%, 720px);
-  padding: var(--nm-spacing-sm) var(--nm-spacing-12);
+  padding: var(--et-gap-inline) var(--et-gap-block);
   border-radius: var(--nm-border-radius-md);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--et-gap-tight);
 
   &--user {
     align-self: flex-end;
@@ -328,7 +328,7 @@ async function submitRecall(): Promise<void> {
   max-width: 92%;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--et-gap-tight);
   font-size: var(--nm-font-sm);
   color: var(--nm-chat-system-color);
 
@@ -345,7 +345,7 @@ async function submitRecall(): Promise<void> {
   &--deleted {
     flex-direction: row;
     align-items: center;
-    gap: var(--nm-spacing-xs);
+    gap: var(--et-gap-inline);
     color: var(--nm-text-disabled);
     font-style: italic;
 
@@ -357,7 +357,7 @@ async function submitRecall(): Promise<void> {
 }
 
 .system-row__text {
-  padding: 2px var(--nm-spacing-sm);
+  padding: var(--et-gap-tight) var(--et-gap-inline);
   border-radius: var(--nm-border-radius-full);
   background-color: color-mix(in srgb, var(--nm-shadow-ambient-md) 60%, transparent);
 }
@@ -365,9 +365,9 @@ async function submitRecall(): Promise<void> {
 .chat-row__head {
   display: flex;
   align-items: center;
-  gap: var(--nm-spacing-xs);
+  gap: var(--et-gap-inline);
   min-height: 22px;
-  margin-bottom: 2px;
+  margin-bottom: var(--et-gap-tight);
 }
 
 .chat-row__avatar {
@@ -388,14 +388,14 @@ async function submitRecall(): Promise<void> {
 .chat-row__state {
   font-size: var(--nm-font-xs);
   color: var(--nm-text-disabled);
-  padding: 0 4px;
+  padding: 0 var(--et-pad-gutter);
   border-radius: var(--nm-border-radius-full);
   background-color: color-mix(in srgb, var(--nm-shadow-ambient-md) 80%, transparent);
 }
 
 .chat-row__spacer {
   flex: 1;
-  min-width: var(--nm-spacing-sm);
+  min-width: var(--et-gap-inline);
 }
 
 .chat-row__edited {
@@ -412,7 +412,7 @@ async function submitRecall(): Promise<void> {
 .chat-row__body {
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-xs);
+  gap: var(--et-gap-inline);
   color: var(--nm-text-primary);
   font-size: var(--nm-font-md);
   min-width: 0;
@@ -426,9 +426,9 @@ async function submitRecall(): Promise<void> {
   align-self: flex-start;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  margin-top: 2px;
-  padding: 1px 6px;
+  gap: var(--et-gap-inline);
+  margin-top: var(--et-gap-tight);
+  padding: var(--et-gap-tight) var(--et-gap-inline);
   border-radius: var(--nm-border-radius-full);
   font-size: var(--nm-font-xs);
   color: var(--nm-accent-text);
@@ -443,7 +443,7 @@ async function submitRecall(): Promise<void> {
 .streaming-dot {
   width: 7px;
   height: 7px;
-  margin-top: 2px;
+  margin-top: var(--et-gap-tight);
   border-radius: 50%;
   background-color: var(--nm-accent-text);
   animation: streaming-breath 1.1s ease-in-out infinite;
@@ -498,7 +498,7 @@ async function submitRecall(): Promise<void> {
 .chat-row__actions {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--et-gap-tight);
   opacity: 0;
   transition: opacity var(--nm-transition-fast);
 

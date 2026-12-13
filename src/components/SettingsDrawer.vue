@@ -581,7 +581,7 @@ async function copyText(text: string, field: string): Promise<void> {
           </p>
         </div>
 
-        <div class="panel__card panel__card--form">
+        <div class="panel__card">
           <span class="panel__label">新建 Webhook</span>
           <NeumorphismInput
             v-model="webhookUrl"
@@ -918,12 +918,27 @@ async function copyText(text: string, field: string): Promise<void> {
 </template>
 
 <style scoped lang="scss">
+/*
+ * 留白只能有一层。
+ *
+ * 420px 宽的抽屉里，原先是 Drawer body 32px + Tabs panel 16px = 左右各 48px，
+ * 可排版宽度只剩 324px（实测），四分之一宽度被两层内边距吃掉。Tabs 这一层
+ * 由本组件接管并归零，`.panel` 的间距成为唯一来源 → 内容宽 356px（+32）。
+ *
+ * Drawer body 那一层（32px）保留：它是 teleport 出去的根元素，不继承本组件的
+ * scopeId，`:deep()` 与 class 透传都够不到（实测 attrs 不会落到 teleport 根上）。
+ * 单层 32px 对 420px 的侧边抽屉是可接受的留白，不值得为它改 ui-frame。
+ */
+:deep(.nm-tabs__panel) {
+  padding: 0;
+}
+
 /* 抽屉底部的版本条：任何标签页下都在，是"我在哪个版本"的唯一常驻答案 */
 .about-bar {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-inline);
   min-width: 0;
 }
 
@@ -932,7 +947,7 @@ async function copyText(text: string, field: string): Promise<void> {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--et-gap-tight);
 }
 
 .about-bar__version {
@@ -956,18 +971,58 @@ async function copyText(text: string, field: string): Promise<void> {
   color: var(--nm-accent-text);
 }
 
+/*
+ * 面板的垂直节律（"间隔一致"的可执行定义）。
+ *
+ * 原先是所有子元素一律 16px 等距——等距不等于整齐：一条解释性附注和一张
+ * 信息卡片用同样的间隔，读起来就是"七件事平铺"，眼睛找不到分组。
+ *
+ * 现在只有两级：
+ *   - gap-block(12)  区块之间（卡片 / 列表 / 操作按钮 / 提示条）
+ *   - gap-inline(8)  组内（标题↔它的内容、附注↔它解释的对象）
+ *
+ * 组内那 4px 差用负 margin 实现：flex 的 gap 不与 margin 折叠，所以
+ * `margin-top: 8 - 12 = -4px` 正好把间距收到 8。为什么不直接给每种组合
+ * 写 gap：`.panel` 的子元素顺序由 template 决定（header 后面有时跟 list、
+ * 有时跟 alert），逐个列举组合会在改动 template 时静默失效；
+ * 用 `+` 相邻选择器表达"紧跟标题的就是它的内容"，语义稳定。
+ */
 .panel {
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-md);
-  padding: var(--nm-spacing-xs) 0 var(--nm-spacing-md);
+  gap: var(--et-gap-block);
 }
 
+/*
+ * 组内：标题或说明文字与它描述的对象贴得更近。
+ * 选择器要写成 `.panel > ...`（特异性 0,2,0）：`.panel__hint` 自己的规则里
+ * 有 `margin: 0`（覆盖 `<p>` 的默认外边距），弱选择器会被它压掉。
+ *
+ * `.panel__label + *` 只匹配**面板直属**的标签（如"公钥（base64url …）"与它下面
+ * 那段 key-block）。卡片内的 `.panel__label` 是卡片标题，与首个字段保持区块级
+ * 12px——标题加字段挤到 8px 会让表单读起来局促。
+ */
+.panel > .panel__header + *,
+.panel > .panel__label + *,
+.panel > .panel__hint {
+  margin-top: calc(var(--et-gap-inline) - var(--et-gap-block));
+}
+
+/* 附注后面若还有内容，间距回到区块级 */
+.panel > .panel__hint + * {
+  margin-top: var(--et-gap-block);
+}
+
+/*
+ * 卡片内是「padding 12 + 子块间距 12」——与主界面的消息流、输入卡片同一套
+ * 节奏（它们也是 12+12），所以从外面切进设置抽屉时接缝看不出来。
+ * 原来卡片 padding 16 而内部 gap 只有 8，内部比外部还紧，卡片显得空。
+ */
 .panel__card {
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-sm);
-  padding: var(--nm-spacing-md);
+  gap: var(--et-gap-block);
+  padding: var(--et-pad-panel);
   border-radius: var(--nm-border-radius-md);
   background-color: var(--nm-surface-raised);
   box-shadow:
@@ -975,19 +1030,28 @@ async function copyText(text: string, field: string): Promise<void> {
     -2px -2px 6px var(--nm-shadow-light);
 }
 
-.panel__card--form {
-  gap: var(--nm-spacing-sm);
+/*
+ * 卡片里的 `.panel__label`（如"新建 Webhook"）是这张卡片的**标题**，
+ * 不是普通字段标签：原来它和卡片外的标签同字号、同颜色，缩进却差 16px，
+ * 于是同一列里出现两条不同的标签线。这里把它提成标题样式，让"缩进差"
+ * 读作"层级"而不是"没对齐"。
+ */
+.panel__card > .panel__label {
+  font-size: var(--nm-font-base);
+  font-weight: 600;
+  color: var(--nm-text-primary);
 }
 
 .panel__row {
   display: flex;
   align-items: center;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-inline);
 }
 
 .panel__stack {
   display: flex;
   flex-direction: column;
+  gap: var(--et-gap-tight);
   min-width: 0;
 }
 
@@ -1002,24 +1066,25 @@ async function copyText(text: string, field: string): Promise<void> {
   color: var(--nm-text-placeholder);
 }
 
+/* 键值对信息行：同一组内的多行，用 gap-stack(4)，比区块间紧一档 */
 .panel__meta {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--nm-spacing-xs);
+  gap: var(--et-gap-stack) var(--et-gap-inline);
   font-size: var(--nm-font-xs);
   color: var(--nm-text-secondary);
 }
 
 .panel__meta--column {
   flex-direction: column;
-  gap: 4px;
+  gap: var(--et-gap-stack);
 }
 
 .panel__header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-inline);
 }
 
 .panel__label {
@@ -1031,7 +1096,7 @@ async function copyText(text: string, field: string): Promise<void> {
 .panel__actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-inline);
 }
 
 .panel__hint {
@@ -1043,7 +1108,7 @@ async function copyText(text: string, field: string): Promise<void> {
 
 .panel__empty {
   margin: 0;
-  padding: var(--nm-spacing-sm);
+  padding: var(--et-pad-row);
   font-size: var(--nm-font-xs);
   color: var(--nm-text-disabled);
 }
@@ -1051,14 +1116,14 @@ async function copyText(text: string, field: string): Promise<void> {
 .list {
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-xs);
+  gap: var(--et-gap-stack);
 }
 
 .list--audit {
-  gap: 2px;
+  gap: var(--et-gap-tight);
   max-height: 360px;
   overflow-y: auto;
-  padding: var(--nm-spacing-xs);
+  padding: var(--et-pad-gutter);
   border-radius: var(--nm-border-radius-sm);
   box-shadow:
     inset 1px 1px 4px var(--nm-shadow-dark),
@@ -1066,11 +1131,17 @@ async function copyText(text: string, field: string): Promise<void> {
   scrollbar-width: thin;
 }
 
+/*
+ * 行高固定 44：原来只有 padding 4/8，行高由内容撑（实测 44.8 / 36.8 / 33.6
+ * 三种），列表里每一行都不一样高。固定 min-height 之后行与行才对得上，
+ * 这也是"整齐"在读感上最直接的一条。
+ */
 .list-item {
   display: flex;
   align-items: center;
-  gap: var(--nm-spacing-sm);
-  padding: var(--nm-spacing-xs) var(--nm-spacing-sm);
+  gap: var(--et-gap-inline);
+  min-height: 44px;
+  padding: var(--et-pad-row) var(--et-pad-panel);
   border-radius: var(--nm-border-radius-sm);
   background-color: var(--nm-surface-color);
 
@@ -1083,7 +1154,7 @@ async function copyText(text: string, field: string): Promise<void> {
   &--column {
     flex-direction: column;
     align-items: stretch;
-    gap: 4px;
+    gap: var(--et-gap-stack);
   }
 }
 
@@ -1091,14 +1162,14 @@ async function copyText(text: string, field: string): Promise<void> {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-inline);
 }
 
 .list-item__foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-inline);
 }
 
 .list-item__body {
@@ -1106,6 +1177,7 @@ async function copyText(text: string, field: string): Promise<void> {
   min-width: 0;
   display: flex;
   flex-direction: column;
+  gap: var(--et-gap-tight);
 }
 
 .list-item__title {
@@ -1131,8 +1203,8 @@ async function copyText(text: string, field: string): Promise<void> {
 }
 
 .list-item__badge {
-  font-size: 9px;
-  padding: 2px 6px;
+  font-size: 10px;
+  padding: var(--et-gap-tight) var(--et-gap-inline);
   border-radius: var(--nm-border-radius-full);
   color: var(--nm-accent-text);
   background-color: var(--nm-chat-user-bg);
@@ -1141,14 +1213,14 @@ async function copyText(text: string, field: string): Promise<void> {
 .chips {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--nm-spacing-xs);
+  gap: var(--et-gap-inline);
 }
 
 .chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 8px;
+  gap: var(--et-gap-stack);
+  padding: var(--et-gap-stack) var(--et-gap-inline);
   border-radius: var(--nm-border-radius-full);
   font-size: var(--nm-font-xs);
   color: var(--nm-text-secondary);
@@ -1159,8 +1231,8 @@ async function copyText(text: string, field: string): Promise<void> {
 .audit-row {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 4px 6px;
+  gap: var(--et-gap-tight);
+  padding: var(--et-gap-stack) var(--et-pad-row);
   border-radius: var(--nm-border-radius-sm);
 }
 
@@ -1168,7 +1240,7 @@ async function copyText(text: string, field: string): Promise<void> {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-inline);
 }
 
 .audit-row__action {
@@ -1202,12 +1274,12 @@ async function copyText(text: string, field: string): Promise<void> {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: var(--nm-spacing-xs);
+  gap: var(--et-gap-block);
 }
 
 .key-block {
   display: block;
-  padding: var(--nm-spacing-sm);
+  padding: var(--et-pad-panel);
   border-radius: var(--nm-border-radius-sm);
   font-family: var(--nm-font-mono);
   font-size: 11px;

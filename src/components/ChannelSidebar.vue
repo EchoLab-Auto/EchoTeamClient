@@ -204,8 +204,10 @@ function channelHint(channel: Channel): string {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: 0 var(--nm-spacing-sm) var(--nm-spacing-sm);
-  gap: var(--nm-spacing-sm);
+  padding: 0 var(--et-pad-row) var(--et-pad-panel);
+  // 容器内的区块（头部 / 操作区 / 列表 / 底部）之间：同一个 gap-block，
+  // 与消息流、卡片内保持一致。列表**分组**之间才升到 gap-section(16)。
+  gap: var(--et-gap-block);
   background-color: var(--nm-surface-color);
   border-right: 1px solid var(--nm-shadow-dark);
   box-shadow: 1px 0 0 var(--nm-shadow-light);
@@ -214,10 +216,10 @@ function channelHint(channel: Channel): string {
 .sidebar__workspace {
   display: flex;
   align-items: center;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-inline);
   flex: none;
-  height: 56px;
-  padding: 0 var(--nm-spacing-xs);
+  height: var(--et-header-height);
+  padding: 0 var(--et-pad-gutter);
   min-width: 0;
 }
 
@@ -251,8 +253,8 @@ function channelHint(channel: Channel): string {
 .sidebar__actions {
   display: flex;
   align-items: center;
-  gap: var(--nm-spacing-xs);
-  margin: 0 var(--nm-spacing-xs);
+  gap: var(--et-gap-inline);
+  margin: 0 var(--et-pad-gutter);
 }
 
 .sidebar__new {
@@ -267,20 +269,20 @@ function channelHint(channel: Channel): string {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-md);
-  padding: var(--nm-spacing-xs);
+  gap: var(--et-gap-section);
+  padding: var(--et-pad-gutter);
   scrollbar-width: thin;
 }
 
 .sidebar__group {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--et-gap-tight);
 }
 
 // 分组标题左线与频道行图标左线严格对齐（容器 8 + 列表 4 + 内边距 8 = 20px）
 .sidebar__group-title {
-  padding: 0 var(--nm-spacing-sm) var(--nm-spacing-xs);
+  padding: 0 var(--et-gap-inline) var(--et-pad-gutter);
   font-size: var(--nm-font-xs);
   font-weight: 600;
   color: var(--nm-text-placeholder);
@@ -289,7 +291,7 @@ function channelHint(channel: Channel): string {
 
 .sidebar__empty {
   margin: 0;
-  padding: var(--nm-spacing-xs) var(--nm-spacing-sm);
+  padding: var(--et-pad-gutter) var(--et-gap-inline);
   font-size: var(--nm-font-xs);
   color: var(--nm-text-disabled);
 }
@@ -300,10 +302,10 @@ function channelHint(channel: Channel): string {
   background: transparent;
   display: flex;
   align-items: center;
-  gap: var(--nm-spacing-xs);
+  gap: var(--et-gap-inline);
   width: 100%;
   min-height: 32px;
-  padding: 0 var(--nm-spacing-sm);
+  padding: 0 var(--et-pad-row);
   border-radius: var(--nm-border-radius-sm);
   color: var(--nm-text-secondary);
   font-size: var(--nm-font-base);
@@ -381,8 +383,8 @@ function channelHint(channel: Channel): string {
 .sidebar__me {
   display: flex;
   align-items: center;
-  gap: var(--nm-spacing-xs);
-  padding: var(--nm-spacing-sm) var(--nm-spacing-xs) 0;
+  gap: var(--et-gap-inline);
+  padding: var(--et-pad-panel) 0 0;
   border-top: 1px solid var(--nm-shadow-dark);
   box-shadow: 0 -1px 0 var(--nm-shadow-light);
 }
