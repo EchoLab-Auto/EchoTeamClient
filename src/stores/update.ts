@@ -69,6 +69,13 @@ export interface UpdateState {
   error: string | null
   /** 用户点了「以后再说」的版本号；同一个版本不再打扰，直到重连。 */
   dismissedVersion: string | null
+  /**
+   * 一次性提示（Android 专用）。
+   *
+   * 桌面端装完就退出进程，不需要它；Android 装完进程还活着，得告诉用户
+   * "安装界面开过了、取消的话可以再点一次"。
+   */
+  notice: string | null
 }
 
 export const update = reactive<UpdateState>({
@@ -77,6 +84,7 @@ export const update = reactive<UpdateState>({
   progress: null,
   error: null,
   dismissedVersion: null,
+  notice: null,
 })
 
 // ─────────────────────────── 身份探测 ───────────────────────────
@@ -236,6 +244,7 @@ export function receive(release: UpdateRelease): void {
   update.release = release
   update.error = null
   update.progress = null
+  update.notice = null
   update.phase = 'available'
 }
 
@@ -245,6 +254,7 @@ export function dismiss(): void {
   update.release = null
   update.phase = 'idle'
   update.progress = null
+  update.notice = null
 }
 
 // ─────────────────────────── 执行更新 ───────────────────────────
@@ -323,11 +333,31 @@ async function installDesktop(release: UpdateRelease): Promise<boolean> {
       version: release.version,
       token: readToken(),
     })
+
+    /*
+     * Android 与桌面的**关键分歧**，这里必须分开：
+     *
+     * - 桌面：invoke 返回时几乎一定意味着"安装器已接管、进程即将退出"，
+     *   所以停在 `installing`（不给按钮，防止重复点击）。
+     * - Android：invoke 返回只是"系统安装器界面弹出来了"，进程原地还活着。
+     *   如果还按桌面那样停在 `installing`，用户一旦在安装界面点「取消」再退回
+     *   应用，横幅会永远卡在"请在弹出的安装界面点「安装」"且**没有任何按钮**
+     *   ——只能杀掉进程重来。这正是"apk 没成功更新"最容易被误判的形态。
+     *
+     * 所以 Android 回到 `available`，用 notice 说明情况，按钮仍在（可以再点）。
+     */
+    if (isAndroid) {
+      update.phase = 'available'
+      update.notice = '安装界面已打开。装完后重新启动应用即可生效；若被系统拦下，按提示开启「安装未知应用」后重试。'
+      return true
+    }
+
     update.phase = 'installing'
     return true
   } catch (e) {
     update.phase = 'error'
     update.error = `更新失败：${errorText(e)}`
+    update.notice = null
     return false
   }
 }

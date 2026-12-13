@@ -3,6 +3,8 @@ package com.echolab.echoteam
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.annotation.Keep
 import androidx.core.content.FileProvider
 import java.io.File
@@ -57,6 +59,30 @@ object ApkInstaller {
         val file = File(path)
         if (!file.isFile) {
             return "安装包不存在：$path"
+        }
+
+        /*
+         * 先查「安装未知应用」开关（Android 8+）。
+         *
+         * 不查的后果：startActivity 不会抛异常，系统安装器要么一闪而过、要么
+         * 弹一个"为了安全，你的手机不允许安装此来源的应用"。用户看到的就是
+         * "点了更新但什么都没发生"——最糟的那种失败（没有错误信息）。
+         *
+         * 查到了就直接把用户送到本应用的授权页面，而不是让他自己去设置里翻
+         * 三层菜单。返回文案告诉他回来再点一次。
+         */
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !context.packageManager.canRequestPackageInstalls()
+        ) {
+            return try {
+                context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+                "需要先允许「安装未知应用」：已为你打开设置页，打开开关后返回本页再点一次更新"
+            } catch (e: Exception) {
+                "需要先允许「安装未知应用」：请到 系统设置 → 应用 → EchoTeam → 安装未知应用 打开开关（${e.message}）"
+            }
         }
 
         return try {

@@ -70,10 +70,20 @@ const detail = computed<string>(() => {
     default: {
       if (release === null) return ''
       const lines: string[] = []
+      // Android 拉起安装器后回到 available，用这句说明"刚才发生了什么"
+      if (update.notice !== null) lines.push(update.notice)
       const notes = release.notes.trim()
       if (notes !== '') lines.push(notes)
       if (isWeb.value) {
         lines.push('点「立即更新」会重新加载页面。')
+      } else if (isAndroid) {
+        // Android 不会"自己重启"：它把 APK 交给系统安装器，装完由系统换掉进程。
+        // 承诺"自动重启"是骗人，用户装完回到桌面才发现还得自己点开。
+        lines.push(
+          sizeText.value === ''
+            ? '点「立即更新」会下载并校验安装包，然后打开系统安装界面。'
+            : `点「立即更新」会下载（${sizeText.value}）并校验安装包，然后打开系统安装界面。`
+        )
       } else {
         lines.push(
           sizeText.value === ''
