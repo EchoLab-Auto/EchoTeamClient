@@ -161,7 +161,7 @@ const toolStatusLabel: Record<ToolStatus, string> = {
 .block--encrypted__error {
   display: inline-flex;
   align-items: center;
-  gap: var(--nm-spacing-xs);
+  gap: var(--et-gap-inline);
   color: var(--nm-text-secondary);
   font-size: var(--nm-font-sm);
 }
@@ -184,13 +184,13 @@ const toolStatusLabel: Record<ToolStatus, string> = {
 }
 
 .block--reasoning {
-  margin: 2px 0;
+  margin: var(--et-gap-tight) 0;
 }
 
 .fold-head {
   display: inline-flex;
   align-items: center;
-  gap: var(--nm-spacing-xs);
+  gap: var(--et-gap-inline);
   min-width: 0;
 }
 
@@ -220,7 +220,7 @@ const toolStatusLabel: Record<ToolStatus, string> = {
 .tool-status {
   font-size: var(--nm-font-xs);
   font-weight: 600;
-  padding: 1px 6px;
+  padding: 1px var(--et-pad-row);
   border-radius: var(--nm-border-radius-full);
   background-color: color-mix(in srgb, var(--nm-shadow-ambient-md) 80%, transparent);
   color: var(--nm-text-secondary);
@@ -241,13 +241,13 @@ const toolStatusLabel: Record<ToolStatus, string> = {
 .tool-body {
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-block);
 }
 
 .tool-section {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--et-gap-tight);
 }
 
 .tool-label {
@@ -259,7 +259,7 @@ const toolStatusLabel: Record<ToolStatus, string> = {
 // 工具输入输出等宽：结构化文本对齐后可读性远高于比例字体
 .tool-pre {
   margin: 0;
-  padding: var(--nm-spacing-sm);
+  padding: var(--et-pad-panel);
   border-radius: var(--nm-border-radius-sm);
   background-color: var(--nm-chat-sunk-bg);
   box-shadow:
@@ -284,8 +284,8 @@ const toolStatusLabel: Record<ToolStatus, string> = {
 }
 
 .block--notice {
-  margin: 2px 0;
-  padding-left: var(--nm-spacing-sm);
+  margin: var(--et-gap-tight) 0;
+  padding-left: var(--et-pad-row);
   border-left: 2px solid var(--nm-neutral-300);
   color: var(--nm-text-secondary);
   font-size: var(--nm-font-sm);
@@ -297,8 +297,8 @@ const toolStatusLabel: Record<ToolStatus, string> = {
 .block--attachment {
   display: inline-flex;
   align-items: center;
-  gap: var(--nm-spacing-sm);
-  padding: var(--nm-spacing-sm) var(--nm-spacing-12);
+  gap: var(--et-gap-inline);
+  padding: var(--et-pad-row) var(--et-pad-panel);
   border-radius: var(--nm-border-radius-sm);
   background-color: var(--nm-surface-raised);
   box-shadow:

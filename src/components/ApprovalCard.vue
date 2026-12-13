@@ -277,9 +277,9 @@ function decide(approved: boolean): void {
 .approval {
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-block);
   max-width: min(100%, 640px);
-  padding: var(--nm-spacing-12) var(--nm-spacing-14);
+  padding: var(--et-pad-panel);
   border-radius: var(--nm-border-radius-md);
   // 左侧色条是「状态信号」：消息流里不用读文字就知道这是待办还是已决
   border-left: 3px solid var(--nm-border-color);
@@ -304,7 +304,7 @@ function decide(approved: boolean): void {
 .approval__head {
   display: flex;
   align-items: center;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-inline);
   min-width: 0;
 }
 
@@ -321,7 +321,7 @@ function decide(approved: boolean): void {
 
 .approval__spacer {
   flex: 1;
-  min-width: var(--nm-spacing-xs);
+  min-width: var(--et-gap-inline);
 }
 
 .approval__time {
@@ -344,7 +344,7 @@ function decide(approved: boolean): void {
 
 .approval__reason {
   margin: 0;
-  padding: var(--nm-spacing-xs) var(--nm-spacing-sm);
+  padding: var(--et-pad-row);
   border-left: 2px solid var(--nm-neutral-300);
   border-radius: var(--nm-border-radius-xs);
   background-color: var(--nm-chat-tray-bg);
@@ -358,7 +358,7 @@ function decide(approved: boolean): void {
 .approval__io {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--et-gap-tight);
   min-width: 0;
 }
 
@@ -371,7 +371,7 @@ function decide(approved: boolean): void {
 // 等宽 + 凹陷井：工具输入是结构化文本，对齐后可读性远高于比例字体
 .approval__pre {
   margin: 0;
-  padding: var(--nm-spacing-sm);
+  padding: var(--et-pad-panel);
   border-radius: var(--nm-border-radius-sm);
   background-color: var(--nm-chat-sunk-bg);
   box-shadow:
@@ -413,8 +413,8 @@ function decide(approved: boolean): void {
 .approval__actions {
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-sm);
-  padding-top: var(--nm-spacing-xs);
+  gap: var(--et-gap-block);
+  padding-top: var(--et-gap-inline);
   border-top: 1px solid var(--nm-border-subtle);
 }
 
@@ -426,7 +426,7 @@ function decide(approved: boolean): void {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-inline);
 }
 
 // 拒绝是破坏性动作，按钮文字用错误色（组件根节点的 class 特异性高于 .nm-button 的 color）
@@ -444,8 +444,8 @@ function decide(approved: boolean): void {
 .approval__decision {
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-2xs);
-  padding-top: var(--nm-spacing-xs);
+  gap: var(--et-gap-tight);
+  padding-top: var(--et-gap-inline);
   border-top: 1px solid var(--nm-border-subtle);
 }
 

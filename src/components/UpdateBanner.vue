@@ -126,8 +126,8 @@ const state = update as UpdateState
 .update-bar {
   display: flex;
   align-items: flex-start;
-  gap: var(--nm-spacing-sm);
-  padding: var(--nm-spacing-sm) var(--nm-spacing-md);
+  gap: var(--et-gap-inline);
+  padding: var(--et-pad-row) var(--et-pad-panel);
   border-radius: var(--nm-border-radius-md);
   background-color: var(--nm-surface-raised);
   box-shadow:
@@ -154,7 +154,7 @@ const state = update as UpdateState
   display: inline-flex;
   align-items: center;
   color: var(--nm-color-primary);
-  padding-top: 2px;
+  padding-top: var(--et-gap-tight);
 }
 
 .update-bar__body {
@@ -170,7 +170,7 @@ const state = update as UpdateState
 }
 
 .update-bar__detail {
-  margin: 2px 0 0;
+  margin: var(--et-gap-tight) 0 0;
   font-size: var(--nm-font-xs);
   line-height: 1.5;
   color: var(--nm-text-secondary);
@@ -184,7 +184,7 @@ const state = update as UpdateState
 .update-bar__actions {
   display: flex;
   align-items: center;
-  gap: var(--nm-spacing-xs);
+  gap: var(--et-gap-inline);
   flex-shrink: 0;
 }
 

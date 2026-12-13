@@ -327,8 +327,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
 .search-panel__head {
   display: flex;
   align-items: center;
-  gap: var(--nm-spacing-sm);
-  padding: var(--nm-spacing-12) var(--nm-spacing-14);
+  gap: var(--et-gap-inline);
+  padding: var(--et-pad-panel);
   border-bottom: 1px solid var(--nm-border-subtle);
 }
 
@@ -359,8 +359,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: var(--nm-spacing-sm);
-  padding: var(--nm-spacing-lg) var(--nm-spacing-md);
+  gap: var(--et-gap-block);
+  padding: var(--et-pad-state);
   color: var(--nm-text-placeholder);
 }
 
@@ -370,11 +370,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
 
 .search-panel__list {
   margin: 0;
-  padding: var(--nm-spacing-xs);
+  padding: var(--et-pad-gutter);
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--et-gap-tight);
 }
 
 // 结果行是整块可点的按钮（键盘可达），不是 li 上的 click
@@ -382,8 +382,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: var(--nm-spacing-sm) var(--nm-spacing-10);
+  gap: var(--et-gap-tight);
+  padding: var(--et-pad-row);
   border: none;
   border-radius: var(--nm-border-radius-sm);
   background: none;
@@ -407,7 +407,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
 .hit__head {
   display: flex;
   align-items: baseline;
-  gap: var(--nm-spacing-xs);
+  gap: var(--et-gap-inline);
   min-width: 0;
 }
 
@@ -429,7 +429,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
 
 .hit__spacer {
   flex: 1;
-  min-width: var(--nm-spacing-xs);
+  min-width: var(--et-gap-inline);
 }
 
 .hit__time {

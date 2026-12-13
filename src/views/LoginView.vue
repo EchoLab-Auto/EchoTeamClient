@@ -369,7 +369,7 @@ function backToForm(): void {
   height: 100%;
   display: grid;
   place-items: center;
-  padding: var(--nm-spacing-lg);
+  padding: var(--et-pad-state);
   box-sizing: border-box;
   background:
     radial-gradient(
@@ -382,15 +382,15 @@ function backToForm(): void {
 
 .login__card {
   width: min(440px, 100%);
-  padding: var(--nm-spacing-lg);
+  padding: var(--et-pad-state);
   box-sizing: border-box;
 }
 
 .login__head {
   display: flex;
   align-items: center;
-  gap: var(--nm-spacing-md);
-  margin-bottom: var(--nm-spacing-md);
+  gap: var(--et-gap-section);
+  margin-bottom: var(--et-gap-section);
 }
 
 .login__logo {
@@ -422,18 +422,18 @@ function backToForm(): void {
 }
 
 .login__subtitle {
-  margin: 2px 0 0;
+  margin: var(--et-gap-tight) 0 0;
   font-size: var(--nm-font-sm);
   color: var(--nm-text-secondary);
 }
 
 .login__points {
   list-style: none;
-  margin: 0 0 var(--nm-spacing-lg);
-  padding: var(--nm-spacing-sm) var(--nm-spacing-12);
+  margin: 0 0 var(--et-gap-section);
+  padding: var(--et-pad-row) var(--et-pad-panel);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--et-gap-block);
   border-radius: var(--nm-border-radius-sm);
   background-color: var(--nm-chat-tray-bg);
   box-shadow:
@@ -443,7 +443,7 @@ function backToForm(): void {
   li {
     display: flex;
     align-items: flex-start;
-    gap: var(--nm-spacing-xs);
+    gap: var(--et-gap-inline);
     font-size: var(--nm-font-xs);
     line-height: 1.6;
     color: var(--nm-text-secondary);
@@ -453,7 +453,7 @@ function backToForm(): void {
 .workspace-picker {
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-block);
 }
 
 .workspace-picker__intro {
@@ -468,7 +468,7 @@ function backToForm(): void {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-xs);
+  gap: var(--et-gap-stack);
   max-height: 260px;
   overflow-y: auto;
   scrollbar-width: thin;
@@ -477,7 +477,7 @@ function backToForm(): void {
 .workspace-picker__item {
   width: 100%;
   justify-content: space-between;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-inline);
 }
 
 .workspace-picker__name {
@@ -496,7 +496,7 @@ function backToForm(): void {
 .login__form {
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-md);
+  gap: var(--et-gap-section);
 }
 
 .login__submit {
@@ -505,7 +505,7 @@ function backToForm(): void {
 }
 
 .server {
-  margin-top: var(--nm-spacing-md);
+  margin-top: var(--et-gap-section);
   border-radius: var(--nm-border-radius-sm);
   background-color: var(--nm-chat-tray-bg);
   box-shadow:
@@ -518,8 +518,8 @@ function backToForm(): void {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: var(--nm-spacing-xs);
-  padding: 8px var(--nm-spacing-12);
+  gap: var(--et-gap-inline);
+  padding: var(--et-pad-row) var(--et-pad-panel);
   border: 0;
   background: none;
   cursor: pointer;
@@ -557,8 +557,8 @@ function backToForm(): void {
 .server__body {
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-xs);
-  padding: 0 var(--nm-spacing-12) var(--nm-spacing-12);
+  gap: var(--et-gap-stack);
+  padding: 0 var(--et-pad-panel);
 }
 
 .server__hint {
@@ -570,19 +570,19 @@ function backToForm(): void {
 
 .server__actions {
   display: flex;
-  gap: var(--nm-spacing-xs);
+  gap: var(--et-gap-inline);
   justify-content: flex-end;
 }
 
 .login__hint {
-  margin: var(--nm-spacing-md) 0 0;
+  margin: var(--et-gap-section) 0 0;
   font-size: var(--nm-font-xs);
   color: var(--nm-text-placeholder);
   text-align: center;
 
   code {
     font-family: var(--nm-font-mono);
-    padding: 1px 4px;
+    padding: 1px var(--et-pad-row);
     border-radius: 4px;
     background-color: var(--nm-chat-sunk-bg);
     color: var(--nm-text-secondary);

@@ -149,7 +149,7 @@ async function submit(mode: 'create' | 'enter'): Promise<void> {
 .new-workspace {
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-md);
+  gap: var(--et-gap-section);
 }
 
 .new-workspace__hint {
@@ -163,6 +163,6 @@ async function submit(mode: 'create' | 'enter'): Promise<void> {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-inline);
 }
 </style>

@@ -354,7 +354,7 @@ function channelHint(channel: Channel): string {
   flex: none;
   font-size: 9px;
   line-height: 1;
-  padding: 2px 4px;
+  padding: var(--et-gap-tight) var(--et-pad-gutter);
   border-radius: var(--nm-border-radius-full);
   color: var(--nm-text-on-primary);
   background-color: var(--nm-primary-color);
@@ -366,7 +366,7 @@ function channelHint(channel: Channel): string {
   flex: none;
   min-width: 16px;
   height: 16px;
-  padding: 0 5px;
+  padding: 0 var(--et-pad-gutter);
   display: inline-flex;
   align-items: center;
   justify-content: center;

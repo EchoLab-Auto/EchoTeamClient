@@ -302,15 +302,15 @@ function onFilterChange(value: string | number | (string | number)[] | undefined
   display: flex;
   flex-direction: column;
   min-height: 0;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-block);
   color: var(--nm-text-primary);
 }
 
 .audit-panel__head {
   display: flex;
   align-items: center;
-  gap: var(--nm-spacing-sm);
-  padding: 0 var(--nm-spacing-2xs);
+  gap: var(--et-gap-inline);
+  padding: 0 var(--et-pad-row);
 }
 
 .audit-panel__title {
@@ -328,7 +328,7 @@ function onFilterChange(value: string | number | (string | number)[] | undefined
 
 .audit-panel__spacer {
   flex: 1;
-  min-width: var(--nm-spacing-xs);
+  min-width: var(--et-gap-inline);
 }
 
 .audit-panel__filter {
@@ -349,8 +349,8 @@ function onFilterChange(value: string | number | (string | number)[] | undefined
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: var(--nm-spacing-sm);
-  padding: var(--nm-spacing-xl) var(--nm-spacing-md);
+  gap: var(--et-gap-block);
+  padding: var(--et-pad-state);
   color: var(--nm-text-placeholder);
 }
 
@@ -360,18 +360,18 @@ function onFilterChange(value: string | number | (string | number)[] | undefined
 
 .audit-panel__list {
   margin: 0;
-  padding: var(--nm-spacing-xs);
+  padding: var(--et-pad-gutter);
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-xs);
+  gap: var(--et-gap-stack);
 }
 
 .entry {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: var(--nm-spacing-sm) var(--nm-spacing-12);
+  gap: var(--et-gap-tight);
+  padding: var(--et-pad-panel);
   border-radius: var(--nm-border-radius-sm);
   background-color: var(--nm-surface-raised);
   box-shadow:
@@ -382,7 +382,7 @@ function onFilterChange(value: string | number | (string | number)[] | undefined
 .entry__head {
   display: flex;
   align-items: center;
-  gap: var(--nm-spacing-xs);
+  gap: var(--et-gap-inline);
   min-width: 0;
 }
 
@@ -406,7 +406,7 @@ function onFilterChange(value: string | number | (string | number)[] | undefined
 
 .entry__spacer {
   flex: 1;
-  min-width: var(--nm-spacing-xs);
+  min-width: var(--et-gap-inline);
 }
 
 .entry__target {
@@ -436,6 +436,6 @@ function onFilterChange(value: string | number | (string | number)[] | undefined
 .audit-panel__foot {
   display: flex;
   justify-content: center;
-  padding: var(--nm-spacing-xs) 0 var(--nm-spacing-2xs);
+  padding: var(--et-pad-row) 0 var(--et-pad-row);
 }
 </style>

@@ -519,7 +519,7 @@ const placeholder = computed(() => {
 // 上沿只留 6px——它挨着消息流的凹陷井，再多就是两段空白叠加。
 .composer-card {
   flex: none;
-  margin: var(--et-gap-inline) var(--et-pad-panel) var(--et-pad-panel);
+  margin: var(--et-gap-inline) var(--et-pad-panel);
   // 卡片自己会裁圆角（overflow: hidden），但 @ 补全弹层要浮到卡片上方，
   // 被裁掉就永远看不见了。本卡内容全部被 padding 包住、不触边，无需裁剪。
   overflow: visible;

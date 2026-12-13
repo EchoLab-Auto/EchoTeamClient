@@ -230,7 +230,7 @@ async function submit(): Promise<void> {
 .new-channel {
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-md);
+  gap: var(--et-gap-section);
 }
 
 .new-channel__label {
@@ -238,7 +238,7 @@ async function submit(): Promise<void> {
   font-size: var(--nm-font-sm);
   font-weight: 600;
   color: var(--nm-text-secondary);
-  margin-bottom: var(--nm-spacing-xs);
+  margin-bottom: var(--et-gap-inline);
 }
 
 .new-channel__kind {
@@ -248,11 +248,11 @@ async function submit(): Promise<void> {
 
 .new-channel__kind-buttons {
   display: flex;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-inline);
 }
 
 .new-channel__hint {
-  margin-top: 2px;
+  margin-top: var(--et-gap-tight);
   font-size: var(--nm-font-xs);
   color: var(--nm-text-placeholder);
 }
@@ -265,10 +265,10 @@ async function submit(): Promise<void> {
 .new-channel__member-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--et-gap-tight);
   max-height: 220px;
   overflow-y: auto;
-  padding: var(--nm-spacing-xs);
+  padding: var(--et-pad-gutter);
   border-radius: var(--nm-border-radius-sm);
   background-color: var(--nm-chat-sunk-bg);
   box-shadow:
@@ -280,8 +280,8 @@ async function submit(): Promise<void> {
 .member-option {
   display: flex;
   align-items: center;
-  gap: var(--nm-spacing-sm);
-  padding: 4px var(--nm-spacing-xs);
+  gap: var(--et-gap-inline);
+  padding: var(--et-pad-row);
   border-radius: var(--nm-border-radius-sm);
   cursor: pointer;
 
@@ -304,7 +304,7 @@ async function submit(): Promise<void> {
 .member-option__agent {
   margin-left: auto;
   font-size: 9px;
-  padding: 1px 5px;
+  padding: 1px var(--et-pad-row);
   border-radius: var(--nm-border-radius-full);
   color: var(--nm-accent-text);
   border: 1px solid var(--nm-accent-text);
@@ -312,7 +312,7 @@ async function submit(): Promise<void> {
 
 .new-channel__empty {
   margin: 0;
-  padding: var(--nm-spacing-xs);
+  padding: var(--et-pad-row);
   font-size: var(--nm-font-xs);
   color: var(--nm-text-disabled);
 }
@@ -320,7 +320,7 @@ async function submit(): Promise<void> {
 .new-channel__footer {
   display: flex;
   justify-content: flex-end;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-inline);
   width: 100%;
 }
 </style>

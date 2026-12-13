@@ -420,7 +420,7 @@ function resetInviteDraftOnly(): void {
 .manage {
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-md);
+  gap: var(--et-gap-section);
   max-height: min(64vh, 620px);
   overflow-y: auto;
   scrollbar-width: thin;
@@ -435,14 +435,14 @@ function resetInviteDraftOnly(): void {
 .manage__list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--et-gap-tight);
 }
 
 .member-row {
   display: flex;
   align-items: center;
-  gap: var(--nm-spacing-xs);
-  padding: 4px var(--nm-spacing-xs);
+  gap: var(--et-gap-inline);
+  padding: var(--et-pad-row);
   border-radius: var(--nm-border-radius-sm);
 
   &:hover {
@@ -460,7 +460,7 @@ function resetInviteDraftOnly(): void {
 .member-row__name {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--et-gap-inline);
   font-size: var(--nm-font-sm);
   font-weight: 600;
   color: var(--nm-text-primary);
@@ -486,8 +486,8 @@ function resetInviteDraftOnly(): void {
 .invite {
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-sm);
-  padding-top: var(--nm-spacing-sm);
+  gap: var(--et-gap-block);
+  padding-top: var(--et-gap-inline);
   border-top: 1px solid var(--nm-shadow-dark);
 }
 
@@ -501,7 +501,7 @@ function resetInviteDraftOnly(): void {
 .invite__row {
   display: flex;
   align-items: flex-end;
-  gap: var(--nm-spacing-xs);
+  gap: var(--et-gap-inline);
   flex-wrap: wrap;
 }
 

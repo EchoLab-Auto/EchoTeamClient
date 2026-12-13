@@ -169,7 +169,7 @@ onMounted(async () => {
 
 .typing__dots {
   display: inline-flex;
-  gap: 2px;
+  gap: var(--et-gap-tight);
 
   i {
     width: 4px;

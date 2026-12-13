@@ -252,12 +252,12 @@ function senderNameOf(message: Message): string {
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-block);
 }
 
 .thread__root {
   flex: none;
-  padding: var(--nm-spacing-sm);
+  padding: var(--et-pad-row);
   border-radius: var(--nm-border-radius-md);
   background-color: var(--nm-chat-agent-bg);
   box-shadow:
@@ -268,14 +268,14 @@ function senderNameOf(message: Message): string {
 .thread__root-head {
   display: flex;
   align-items: center;
-  gap: var(--nm-spacing-xs);
-  margin-bottom: 4px;
+  gap: var(--et-gap-inline);
+  margin-bottom: var(--et-gap-stack);
 }
 
 .thread__root-body {
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-xs);
+  gap: var(--et-gap-stack);
   font-size: var(--nm-font-sm);
   max-height: 200px;
   overflow-y: auto;
@@ -300,8 +300,8 @@ function senderNameOf(message: Message): string {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-sm);
-  padding: var(--nm-spacing-xs);
+  gap: var(--et-gap-block);
+  padding: var(--et-pad-gutter);
   border-radius: var(--nm-border-radius-md);
   background-color: var(--nm-chat-tray-bg);
   box-shadow:
@@ -314,8 +314,8 @@ function senderNameOf(message: Message): string {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: var(--nm-spacing-xs);
-  padding: var(--nm-spacing-md);
+  gap: var(--et-gap-inline);
+  padding: var(--et-pad-panel);
   font-size: var(--nm-font-xs);
   color: var(--nm-text-placeholder);
 }
@@ -323,8 +323,8 @@ function senderNameOf(message: Message): string {
 .reply {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: var(--nm-spacing-xs) var(--nm-spacing-sm);
+  gap: var(--et-gap-tight);
+  padding: var(--et-pad-row);
   border-radius: var(--nm-border-radius-sm);
   background-color: var(--nm-chat-agent-bg);
 }
@@ -332,7 +332,7 @@ function senderNameOf(message: Message): string {
 .reply__head {
   display: flex;
   align-items: center;
-  gap: var(--nm-spacing-xs);
+  gap: var(--et-gap-inline);
 }
 
 .reply__sender {
@@ -350,7 +350,7 @@ function senderNameOf(message: Message): string {
 .reply__body {
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-xs);
+  gap: var(--et-gap-stack);
   font-size: var(--nm-font-sm);
   min-width: 0;
 }
@@ -365,6 +365,6 @@ function senderNameOf(message: Message): string {
   flex: none;
   display: flex;
   align-items: flex-end;
-  gap: var(--nm-spacing-xs);
+  gap: var(--et-gap-inline);
 }
 </style>

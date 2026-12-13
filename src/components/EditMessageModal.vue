@@ -174,7 +174,7 @@ async function submit(): Promise<void> {
 .edit-message {
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-block);
 }
 
 .edit-message__hint {
@@ -187,7 +187,7 @@ async function submit(): Promise<void> {
 .edit-message__actions {
   display: flex;
   justify-content: flex-end;
-  gap: var(--nm-spacing-sm);
-  margin-top: var(--nm-spacing-xs);
+  gap: var(--et-gap-inline);
+  margin-top: var(--et-gap-inline);
 }
 </style>

@@ -118,9 +118,9 @@ function onHangup(): void {
 .call-bar__error {
   position: fixed;
   left: 50%;
-  bottom: var(--nm-spacing-xl);
+  bottom: var(--et-pad-state);
   transform: translateX(-50%);
   z-index: var(--nm-z-toast);
-  width: min(440px, calc(100vw - var(--nm-spacing-xl)));
+  width: min(440px, calc(100vw - var(--et-pad-state)));
 }
 </style>

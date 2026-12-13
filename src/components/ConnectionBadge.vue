@@ -70,8 +70,8 @@ const hint = computed<string>(() => {
 .conn-badge {
   display: inline-flex;
   align-items: center;
-  gap: var(--nm-spacing-xs);
-  padding: 3px var(--nm-spacing-10);
+  gap: var(--et-gap-inline);
+  padding: var(--et-pad-row);
   border-radius: var(--nm-border-radius-full);
   font-size: var(--nm-font-xs);
   color: var(--nm-text-secondary);

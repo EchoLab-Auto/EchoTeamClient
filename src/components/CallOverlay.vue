@@ -347,7 +347,7 @@ watchEffect(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--nm-spacing-lg);
+  padding: var(--et-pad-state);
   background-color: var(--nm-overlay-bg);
 }
 
@@ -355,8 +355,8 @@ watchEffect(() => {
   width: min(420px, 100%);
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-md);
-  padding: var(--nm-spacing-20);
+  gap: var(--et-gap-section);
+  padding: var(--et-pad-state);
   border-radius: var(--nm-border-radius-lg);
   background-color: var(--nm-surface-color);
   box-shadow:
@@ -372,7 +372,7 @@ watchEffect(() => {
 .call-overlay__head {
   display: flex;
   align-items: baseline;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-inline);
   min-width: 0;
 }
 
@@ -395,7 +395,7 @@ watchEffect(() => {
 
 .call-overlay__spacer {
   flex: 1;
-  min-width: var(--nm-spacing-xs);
+  min-width: var(--et-gap-inline);
 }
 
 .call-overlay__timer {
@@ -438,8 +438,8 @@ watchEffect(() => {
 // 画中画：绝对定位压住视频右上角，尺寸固定不随远端画面变化
 .call-overlay__local {
   position: absolute;
-  top: var(--nm-spacing-sm);
-  right: var(--nm-spacing-sm);
+  top: var(--et-gap-inline);
+  right: var(--et-gap-inline);
   width: 104px;
   aspect-ratio: 4 / 3;
   object-fit: cover;
@@ -521,7 +521,7 @@ watchEffect(() => {
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: var(--nm-spacing-sm);
+  gap: var(--et-gap-inline);
 }
 
 // 挂断/拒绝是破坏性动作：文字用错误色（scoped 选择器特异性高于 .nm-button 的 color）

@@ -42,8 +42,8 @@ const emit = defineEmits<{ (e: 'pick', member: Member): void }>()
 .mention {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: var(--nm-spacing-xs);
+  gap: var(--et-gap-tight);
+  padding: var(--et-pad-row);
   border-radius: var(--nm-border-radius-md);
   background-color: var(--nm-surface-raised);
   box-shadow:
@@ -61,8 +61,8 @@ const emit = defineEmits<{ (e: 'pick', member: Member): void }>()
   background: transparent;
   display: flex;
   align-items: center;
-  gap: var(--nm-spacing-sm);
-  padding: 6px var(--nm-spacing-sm);
+  gap: var(--et-gap-inline);
+  padding: var(--et-pad-row) var(--et-pad-panel);
   border-radius: var(--nm-border-radius-sm);
   color: var(--nm-text-primary);
   font-size: var(--nm-font-sm);

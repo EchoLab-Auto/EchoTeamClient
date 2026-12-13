@@ -515,7 +515,7 @@ async function submitPassword(): Promise<void> {
 .agent__caps {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--et-gap-stack);
 }
 
 .agent__caps-empty {
