@@ -16,6 +16,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   NeumorphismButton,
+  NeumorphismCard,
   NeumorphismIcon,
   NeumorphismSpinner,
   useToast,
@@ -375,6 +376,19 @@ function handleCancel(): void {
   }
 }
 
+/**
+ * 当前频道是否有消息正在流式生成。
+ *
+ * 决定「停止」按钮存不存在：原来 `ChatComposer` 的 `cancelable` 让「取消任务」
+ * 常驻在输入框上方，而没有生成任务时点它只会弹一句错误——一个 90% 时间都是
+ * 噪音的按钮。改成按需出现，它就从"常驻占位"变成"生成中才有意义"的上下文操作。
+ */
+const hasStreaming = computed(() => {
+  const channel = currentChannel.value
+  if (channel === null) return false
+  return lastStreamingMessage(channel.id) !== undefined
+})
+
 const placeholder = computed(() => {
   if (!props.connected) return '正在连接实时通道…'
   if (replyTo.value !== null) return `回复 ${replyTo.value.senderName}…`
@@ -383,95 +397,153 @@ const placeholder = computed(() => {
 </script>
 
 <template>
-  <div ref="rootRef" class="composer-bar" @paste="handlePaste">
-    <MentionSuggest
-      v-if="mentionVisible"
-      class="composer-bar__mention"
-      :members="mentionCandidates"
-      :active-index="activeIndex"
-      @pick="pickMember"
-    />
+  <!--
+    输入区是一张**卡片**，不再是"带一条上边框的条"。
 
-    <!-- 回复目标：一条细条 + 取消按钮，明确"这条消息会挂在谁下面" -->
-    <div v-if="replyTo" class="composer-bar__reply">
-      <NeumorphismIcon name="arrow-left" size="xs" />
-      <span class="composer-bar__reply-label">回复 {{ replyTo.senderName }}</span>
-      <span class="composer-bar__reply-preview">{{ replyTo.preview }}</span>
-      <NeumorphismButton
-        variant="ghost"
-        shape="square"
-        :size="20"
-        title="取消回复"
-        aria-label="取消回复"
-        @click="clearReplyTo()"
-      >
-        <NeumorphismIcon name="close" size="xs" />
-      </NeumorphismButton>
-    </div>
+    为什么必须卡片化：消息流是凹陷的滚动井（inset 阴影），输入区若只用 1px
+    上边框分隔，两者就是被一条线"切开"的两个平面，层次是平的。改成凸起的
+    卡片之后，「井里的内容 / 井外的手柄」这一层关系才立起来——这也顺带解释了
+    为什么卡片要留外边距：它得能"浮"在背景上，贴边就浮不起来。
+  -->
+  <NeumorphismCard class="composer-card" :elevation="2" :radius="18" no-padding>
+    <div ref="rootRef" class="composer-bar" @paste="handlePaste">
+      <MentionSuggest
+        v-if="mentionVisible"
+        class="composer-bar__mention"
+        :members="mentionCandidates"
+        :active-index="activeIndex"
+        @pick="pickMember"
+      />
 
-    <!-- 待发送附件：上传中显示 Spinner，完成后显示大小，可单独移除 -->
-    <div v-if="pending.length > 0" class="composer-bar__attachments">
-      <span class="composer-bar__attachments-summary">
-        附件 {{ pending.length }} 个<template v-if="totalSize > 0"> · {{ formatBytes(totalSize) }}</template>
-      </span>
-      <span v-for="item in pending" :key="item.key" class="attachment-chip">
-        <NeumorphismSpinner v-if="item.uploading" :size="12" />
-        <NeumorphismIcon v-else name="file" size="xs" />
-        <span class="attachment-chip__name">{{ item.name }}</span>
+      <!-- 回复目标：一条细条 + 取消按钮，明确"这条消息会挂在谁下面" -->
+      <div v-if="replyTo" class="composer-bar__reply">
+        <NeumorphismIcon name="arrow-left" size="xs" />
+        <span class="composer-bar__reply-label">回复 {{ replyTo.senderName }}</span>
+        <span class="composer-bar__reply-preview">{{ replyTo.preview }}</span>
         <NeumorphismButton
           variant="ghost"
           shape="square"
-          :size="18"
-          :title="`移除 ${item.name}`"
-          :aria-label="`移除 ${item.name}`"
-          @click="removeAttachment(item)"
+          :size="20"
+          title="取消回复"
+          aria-label="取消回复"
+          @click="clearReplyTo()"
         >
           <NeumorphismIcon name="close" size="xs" />
         </NeumorphismButton>
-      </span>
-    </div>
+      </div>
 
-    <div class="composer-bar__row">
+      <!-- 待发送附件：上传中显示 Spinner，完成后显示大小，可单独移除 -->
+      <div v-if="pending.length > 0" class="composer-bar__attachments">
+        <span class="composer-bar__attachments-summary">
+          附件 {{ pending.length }} 个<template v-if="totalSize > 0"> · {{ formatBytes(totalSize) }}</template>
+        </span>
+        <span v-for="item in pending" :key="item.key" class="attachment-chip">
+          <NeumorphismSpinner v-if="item.uploading" :size="12" />
+          <NeumorphismIcon v-else name="file" size="xs" />
+          <span class="attachment-chip__name">{{ item.name }}</span>
+          <NeumorphismButton
+            variant="ghost"
+            shape="square"
+            :size="18"
+            :title="`移除 ${item.name}`"
+            :aria-label="`移除 ${item.name}`"
+            @click="removeAttachment(item)"
+          >
+            <NeumorphismIcon name="close" size="xs" />
+          </NeumorphismButton>
+        </span>
+      </div>
+
       <input ref="fileInputRef" type="file" class="composer-bar__file" multiple @change="onFileChange" />
-      <NeumorphismButton
-        class="composer-bar__attach"
-        variant="raised"
-        shape="square"
-        :size="40"
-        title="添加附件"
-        aria-label="添加附件"
-        :disabled="!connected"
-        @click="openFilePicker"
-      >
-        <NeumorphismIcon name="file" size="sm" />
-      </NeumorphismButton>
 
+      <!--
+        附件 / 停止 / 发送三个按钮全部收进 `actions` 插槽：它们与输入槽同属
+        一个 flex 行（`align-items: flex-end`），于是**底边严格在同一条线**上，
+        高度也统一为 44px。
+
+        这正是"对话框附近不整齐"的根因：改造前附件按钮在 ComposerBar 的外层
+        row 里，发送按钮在 ChatComposer 的内层 padding 里，两者底边实测相差
+        16px；而"取消任务"还常驻在输入框上方 35px 高处，谁也对不齐。现在前者
+        合进同一行，后者改成生成中才出现的「停止」。
+      -->
       <ChatComposer
         v-model="input"
         class="composer-bar__input"
         :disabled="!connected"
         :placeholder="placeholder"
-        cancelable
         :rows="3"
         @send="handleSend"
-        @cancel="handleCancel"
-      />
+      >
+        <template #actions="{ submit, canSubmit }">
+          <NeumorphismButton
+            v-if="hasStreaming"
+            class="composer-bar__stop"
+            variant="raised"
+            shape="square"
+            :size="44"
+            title="停止生成"
+            aria-label="停止生成"
+            @click="handleCancel"
+          >
+            <NeumorphismIcon name="close" size="sm" />
+          </NeumorphismButton>
+          <NeumorphismButton
+            class="composer-bar__attach"
+            variant="raised"
+            shape="square"
+            :size="44"
+            title="添加附件"
+            aria-label="添加附件"
+            :disabled="!connected"
+            @click="openFilePicker"
+          >
+            <NeumorphismIcon name="file" size="sm" />
+          </NeumorphismButton>
+          <NeumorphismButton
+            class="composer-bar__send"
+            variant="primary"
+            shape="pill"
+            :disabled="!connected || !canSubmit"
+            @click="submit"
+          >
+            发送
+          </NeumorphismButton>
+        </template>
+      </ChatComposer>
     </div>
-  </div>
+  </NeumorphismCard>
 </template>
 
 <style scoped lang="scss">
+// 卡片外边距：左右与三栏骨架线同量纲（12px），下沿留白让卡片"浮"起来。
+// 上沿只留 6px——它挨着消息流的凹陷井，再多就是两段空白叠加。
+.composer-card {
+  flex: none;
+  margin: var(--nm-spacing-6) var(--nm-spacing-12) var(--nm-spacing-12);
+  // 卡片自己会裁圆角（overflow: hidden），但 @ 补全弹层要浮到卡片上方，
+  // 被裁掉就永远看不见了。本卡内容全部被 padding 包住、不触边，无需裁剪。
+  overflow: visible;
+}
+
+// 卡片内侧的唯一一层内边距：四周同值，任何元素到卡片边缘的距离都相等。
+// 之前这里是 8/12/16 三个不同的值，加上 ChatComposer 自带的 10/16/16，
+// 一共 6 个不同的留白数字叠在一起。
 .composer-bar {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: var(--nm-spacing-xs);
-  // 左右 12px：与消息流、两侧栏同一条竖骨架线
-  padding: var(--nm-spacing-sm) var(--nm-spacing-12) var(--nm-spacing-md);
-  border-top: 1px solid var(--nm-shadow-dark);
-  box-shadow: 0 -1px 0 var(--nm-shadow-light);
+  gap: var(--nm-spacing-sm);
+  padding: var(--nm-spacing-12);
 }
 
+// ChatComposer 自带 padding，会与卡片内边距叠成双层留白 → 清零，
+// 让"卡片的内边距"成为唯一来源。特异性 (0,2,0) 压过组件自身的 (0,1,0)。
+.composer-bar .composer-bar__input {
+  padding: 0;
+}
+
+// @ 补全弹层：贴卡片上沿外侧浮起（bottom 相对 composer-bar 的 100%）。
+// 左右对齐卡片内边距线，与输入槽同宽。
 .composer-bar__mention {
   position: absolute;
   left: var(--nm-spacing-12);
@@ -480,31 +552,20 @@ const placeholder = computed(() => {
   z-index: var(--nm-z-dropdown);
 }
 
-.composer-bar__row {
-  display: flex;
-  align-items: flex-end;
-  gap: var(--nm-spacing-sm);
-}
-
-.composer-bar__input {
-  flex: 1;
-  min-width: 0;
-}
-
-.composer-bar__attach {
-  flex: none;
-}
-
 // 文件选择器只作为触发器存在，视觉上完全藏起来
 .composer-bar__file {
   display: none;
 }
 
+// ---------------------------------------------------------------
+//  回复条 / 附件条：卡片顶部的两条"上下文行"
+//  两者共用同一套几何（圆角、内边距、字号），因为它们语义同级。
+// ---------------------------------------------------------------
 .composer-bar__reply {
   display: flex;
   align-items: center;
   gap: var(--nm-spacing-xs);
-  padding: 2px var(--nm-spacing-sm);
+  padding: var(--nm-spacing-xs) var(--nm-spacing-sm);
   border-radius: var(--nm-border-radius-sm);
   background-color: color-mix(in srgb, var(--nm-accent-text) 10%, transparent);
   color: var(--nm-text-secondary);
@@ -536,25 +597,75 @@ const placeholder = computed(() => {
 
 .composer-bar__attachments-summary {
   font-size: var(--nm-font-xs);
-  color: var(--nm-text-placeholder);
+  color: var(--nm-text-secondary);
 }
 
+// 附件 chip：与回复条同一套内边距与圆角，视觉上属于同一个"上下文行"家族
 .attachment-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  max-width: 220px;
-  padding: 1px 4px 1px 8px;
+  gap: var(--nm-spacing-xs);
+  padding: 2px var(--nm-spacing-xs) 2px var(--nm-spacing-sm);
   border-radius: var(--nm-border-radius-full);
-  background-color: color-mix(in srgb, var(--nm-shadow-ambient-md) 70%, transparent);
+  background-color: color-mix(in srgb, var(--nm-shadow-ambient-md) 60%, transparent);
   font-size: var(--nm-font-xs);
   color: var(--nm-text-secondary);
+  max-width: 220px;
 }
 
 .attachment-chip__name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+// ---------------------------------------------------------------
+//  操作按钮：三个都是 44×44 / 44 高，靠 actions 插槽的 flex-end 底对齐。
+//  这里只钉住"不许被压缩"，几何由组件的 :size="44" 决定——
+//  在样式里再写一遍高度，就会出现"改了 prop 忘了改 CSS"的漂移。
+// ---------------------------------------------------------------
+.composer-bar__stop,
+.composer-bar__attach {
+  flex: none;
+}
+
+.composer-bar__send {
+  flex: none;
+}
+
+// ---------------------------------------------------------------
+//  窄窗：操作按钮换到输入槽下面一行
+//
+//  三个按钮并排一共占 180px（44 + 8 + 44 + 8 + 76）。窗口收到 960px 时
+//  中栏只剩 400px，输入槽被挤到 216px——中文一行十来个字，没法写。
+//  换行之后输入槽拿到整行宽度（352px），按钮仍在第二行右对齐、底边依旧齐。
+//
+//  断点取 1150px 而不是更高：并排布局在 1150px 时输入槽还有 363px（约 25 个
+//  汉字），是仍能正常写字的宽度；再往上就不该换行——换行会让卡片长高 52px，
+//  而卡片高度直接吃消息流的高度。代价是跨越断点时输入槽宽度会跳 180px
+//  （按钮行的宽度），这是"并排 / 换行"两套排布之间无法避免的台阶。
+// ---------------------------------------------------------------
+@media (max-width: 1150px) {
+  .composer-bar :deep(.nm-chat-composer__row) {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: var(--nm-spacing-sm);
+  }
+
+  // basis 100% 独占一行 → 按钮自然被挤到下一行
+  .composer-bar :deep(.nm-chat-composer__field) {
+    flex: 0 0 100%;
+  }
+}
+
+// 设计系统的禁用态是 `opacity: 0.6`——对主色（亮绿）来说，打完折仍然读作
+// "可点"。而发送按钮的禁用必须一眼可辨（空输入时不能让人以为能发），
+// 所以这里显式置灰，与改造前 ChatComposer 内的实现保持同一观感。
+.composer-bar__send:disabled {
+  background-image: none;
+  background-color: var(--nm-surface-color);
+  color: var(--nm-text-disabled);
+  opacity: 1;
 }
 </style>
 
