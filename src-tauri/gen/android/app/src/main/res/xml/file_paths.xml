@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
   <external-path name="my_images" path="." />
+  <!--
+    自更新的 APK 落在应用私有 cache 目录（updater.rs 的 staging_dir 用的就是
+    app_cache_dir()）。`path="."` 让整个 cache 目录都可经 FileProvider 共享，
+    所以 echoteam-update-*/  下的 APK 能被系统安装器读到。
+    名字保留 my_cache_images 是为了不改动既有引用（改名没有任何收益，
+    而 authority 的 URI 片段一旦变了，旧版本共享出去的链接会失效）。
+  -->
   <cache-path name="my_cache_images" path="." />
 </paths>

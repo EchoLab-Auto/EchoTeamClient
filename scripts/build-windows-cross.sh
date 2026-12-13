@@ -53,7 +53,12 @@ if ! docker image inspect "$IMAGE" > /dev/null 2>&1; then
   IMAGE=echoteam-android-builder
 fi
 
-mkdir -p "$OUT_DIR" "$CACHE_ROOT/cargo-registry"
+# tauri 自己也会下载东西：NSIS 插件（nsis_tauri_utils.zip）等辅助工具落在
+# 容器的 /root/.cache/tauri。不挂出来的话每次构建都重新下载 GitHub 上的资源，
+# 而这条链路在这台机器上会偶发 TLS 断连（实测：`peer closed connection
+# without sending TLS close_notify`），表现是"编译全过、打成安装包时失败"。
+# 挂出来只下载一次。
+mkdir -p "$OUT_DIR" "$CACHE_ROOT/cargo-registry" "$CACHE_ROOT/tauri"
 
 # APP_VERSION 必须显式传进容器：下面的容器脚本由单引号包裹，
 # 宿主变量在里面不会展开，漏传就会产出文件名里版本为空的包。
@@ -62,6 +67,7 @@ docker run --rm \
   -v "$(dirname "$REPO_ROOT")/ui-frame:/work/ui-frame" \
   -v "$OUT_DIR:/work/out" \
   -v "$CACHE_ROOT/cargo-registry:/root/.cargo/registry" \
+  -v "$CACHE_ROOT/tauri:/root/.cache/tauri" \
   -e API_BASE="$API_BASE" \
   -e APP_VERSION="$APP_VERSION" \
   -e HOST_UID="$(id -u)" \

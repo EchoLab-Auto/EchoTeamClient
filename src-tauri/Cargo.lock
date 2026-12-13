@@ -845,11 +845,13 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "echoteam-client"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "flate2",
  "futures-util",
  "hex",
+ "jni",
+ "ndk-context",
  "reqwest 0.12.28",
  "serde",
  "serde_json",

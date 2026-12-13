@@ -1,6 +1,6 @@
 [package]
 name = "echoteam-client"
-version = "0.2.4"
+version = "0.2.5"
 description = "EchoTeam 桌面与移动客户端外壳"
 authors = ["EchoLab-Auto"]
 edition = "2021"
@@ -38,6 +38,21 @@ hex = "0.4"
 # macOS 的更新包是 .app.tar.gz，解压要它俩。
 tar = "0.4"
 flate2 = "1"
+
+# ── Android 安装（src/updater.rs 的 install_android）─────────────
+# 只有 Android 目标需要：桌面端拿不到 Application context，这两个 crate 也
+# 不会被编译进去。
+#
+# 为什么用 JNI 而不是写一个 Tauri Android 插件：
+#   - 插件要新建 gradle 模块并改 tauri.settings.gradle（那是 tauri CLI 的
+#     生成物，每次构建重写，手改会被冲掉）；
+#   - 我们只需要"调用一个静态方法"这一个动作，插件机制的注册/配置/生命周期
+#     全都用不上。
+# 这两个 crate 本来就在 tauri 的依赖树里（tauri 2.13 的传递依赖），加为直接
+# 依赖不引入新的下载与编译。
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"
 
 [profile.release]
 codegen-units = 1

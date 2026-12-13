@@ -14,7 +14,7 @@
  */
 import { computed } from 'vue'
 import { NeumorphismButton, NeumorphismIcon } from '@echolab-auto/ui-frame'
-import { apply, dismiss, flavor, update, type UpdateState } from '../stores/update'
+import { apply, dismiss, flavor, isAndroid, update, type UpdateState } from '../stores/update'
 
 const busy = computed(() => update.phase === 'downloading' || update.phase === 'installing')
 const isWeb = computed(() => flavor() === 'web')
@@ -34,7 +34,11 @@ const title = computed<string>(() => {
     case 'downloading':
       return '正在下载新版本…'
     case 'installing':
-      return isWeb.value ? '正在刷新到新版本…' : '正在安装，程序会自动重启'
+      if (isWeb.value) return '正在刷新到新版本…'
+      // Android 不会"自动重启"：它把 APK 交给系统安装器，用户点完安装后由
+      // 系统杀掉旧进程。写成"自动重启"是承诺一件这个平台做不到的事。
+      if (isAndroid) return '请在弹出的安装界面点「安装」'
+      return '正在安装，程序会自动重启'
     case 'error':
       return '更新没能完成'
     default:
@@ -56,7 +60,11 @@ const detail = computed<string>(() => {
         ? '下载完成后会自动安装并重启。'
         : `${sizeText.value} · 下载完成后会自动安装并重启。`
     case 'installing':
-      return isWeb.value ? '页面马上重新加载。' : '请稍等，结束后会自动打开新版本。'
+      if (isWeb.value) return '页面马上重新加载。'
+      if (isAndroid) {
+        return '安装包已下载并校验通过。若没看到安装界面，去系统设置里给本应用开启「安装未知应用」后重试。'
+      }
+      return '请稍等，结束后会自动打开新版本。'
     case 'error':
       return update.error ?? '未知原因。'
     default: {

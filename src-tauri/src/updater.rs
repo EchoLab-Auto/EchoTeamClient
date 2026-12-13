@@ -23,16 +23,32 @@
 //! | Windows | NSIS `.exe` | 静默跑安装器（`/S`），自己先退出；安装器会接管并重启新版 |
 //! | macOS | `.app.tar.gz` | 解压出新 bundle，把正在跑的旧 bundle 改名让位，新的放进去，`open` 启动 |
 //! | Linux | `.AppImage` | 覆盖 `$APPIMAGE` 指向的文件（rename 是原子的），再启动它 |
+//! | Android | `.apk` | **只把文件递给系统安装器**，不替换自己（详见下） |
 //!
 //! `deb` 装法需要 root 且依赖系统包管理器，本实现不支持——返回明确的错误让
 //! 用户去手动装，而不是尝试 `pkexec` 然后卡在一个没人看的授权弹窗上。
+//!
+//! ## Android 为什么只能"递文件"
+//!
+//! 三个桌面平台的最后一步都是**进程替换自己的磁盘映像**：Windows 交给 NSIS、
+//! macOS 换 bundle 目录、Linux 覆盖 AppImage。Android 上这条路被系统堵死——
+//! 应用对自己的 APK 是只读的，安装/覆盖只能由**系统安装器**完成，而安装器
+//! 需要用户点一次「安装」。
+//!
+//! 能做到静默安装的只有两种情况：APK 用平台签名签（只有系统应用能拿到），
+//! 或者应用是 Device Owner（企业 MDM 场景）。都不是这个内网工具的形态。
+//!
+//! 所以 Android 的"自动更新"到「拉起系统安装器」为止，最后一击交给用户：
+//! 下载、校验、解包、把 content:// URI 和 MIME 递过去，全自动。
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use tauri::AppHandle;
+// `Manager` 提供 `app.path()`：解析应用私有目录（cache/data）必须走它，
+// 不能用 std::env::temp_dir()——后者在 Android 上指向一个不可写的系统目录。
+use tauri::{AppHandle, Manager};
 
 /// 发给前端的身份信息：`tauri.conf.json` 里的版本才是**安装包**的版本。
 #[derive(Debug, Clone, Serialize)]
@@ -78,7 +94,7 @@ pub async fn install_update(
         return Err("服务端没有提供下载地址".to_string());
     }
 
-    let work = staging_dir(&version)?;
+    let work = staging_dir(&app, &version)?;
     let package = work.join(package_name(&url, &kind));
 
     download(&url, &token, &package).await?;
@@ -97,14 +113,30 @@ pub async fn install_update(
     install(&app, &work, &package, &kind)
 }
 
-fn staging_dir(version: &str) -> Result<PathBuf, String> {
+fn staging_dir(app: &AppHandle, version: &str) -> Result<PathBuf, String> {
     // 版本号来自服务端，虽然已经校验过形状，这里仍只允许安全字符——
     // 它会被拼进路径，带 `/` 或 `..` 就能写到任意位置。
     let safe: String = version
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-' || *c == '_')
         .collect();
-    let dir = std::env::temp_dir().join(format!("echoteam-update-{safe}"));
+    /*
+     * 落盘位置必须问 AppHandle，不能用 `std::env::temp_dir()`。
+     *
+     * 后者在 Android 上返回 `/data/local/tmp`——那是 shell 用户的目录，
+     * 应用**没有写权限**，创建目录就会失败（表现为"下载失败"，但实际连临时
+     * 目录都没建起来）。`app_cache_dir()` 在 Android 上是
+     * `/data/user/0/<pkg>/cache`（应用私有，可写），在桌面上是各自系统的
+     * cache 目录，四条平台统一。
+     *
+     * 选 cache 而不是 data 目录：更新包是一次性的，用完即弃；放 cache 里
+     * 空间不足时系统可以回收，不会让"忘了删的旧安装包"长期占用用户空间。
+     */
+    let base = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| format!("取应用缓存目录失败: {e}"))?;
+    let dir = base.join(format!("echoteam-update-{safe}"));
     // 上一次失败留下的半截文件会干扰这次下载：直接清空重建
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建临时目录失败: {e}"))?;
@@ -169,8 +201,92 @@ fn install(app: &AppHandle, work: &Path, package: &Path, kind: &str) -> Result<(
         ("linux", "deb") => Err("这个客户端是用 deb 装的，自动更新需要 root，这里不代劳。\
              请到服务端的下载页手动安装新版本。"
             .to_string()),
+        ("android", "apk") => install_android(app, package),
         (platform, kind) => Err(format!("不支持的安装方式：{platform} / {kind}")),
     }
+}
+
+// ─────────────────────────── Android ───────────────────────────
+
+/// 把已校验的 APK 递给系统安装器。
+///
+/// 与三个桌面分支的根本差别：**这里不替换自己**，因此函数返回 `Ok` 之后进程
+/// 继续活着（安装器盖在上面）。用户装完、系统把旧进程杀掉，才真正结束。
+///
+/// 真正的 Android 代码在 `ApkInstaller.kt`（gen/android 下），这里只做一次
+/// JNI 静态方法调用。为什么不在 Rust 里直接拼 Intent：
+/// `FileProvider.getUriForFile` 需要构造 `java.io.File`、查 authority、算
+/// 签名比对——全用 JNI 反射写要上百行且**编译期无法校验方法签名**，写错只
+/// 会在运行时抛 `NoSuchMethodException`。把它放在 Kotlin 里，编译器帮忙查。
+#[cfg(target_os = "android")]
+fn install_android(_app: &AppHandle, package: &Path) -> Result<(), String> {
+    use jni::objects::{JObject, JString, JValue};
+
+    // 路径必须转成字符串交给 Kotlin：它要用 java.io.File 打开同一个文件。
+    let path = package
+        .to_str()
+        .ok_or_else(|| "安装包路径不是合法 UTF-8".to_string())?
+        .to_string();
+
+    /*
+     * `ndk_context` 里存的是 **Application context**（tao 在启动时用
+     * `getApplicationContext()` 初始化的，见 tao 的 ndk_glue.rs）。
+     * 用 Application 而不是 Activity 发起 Intent 有一个约束：必须带
+     * `FLAG_ACTIVITY_NEW_TASK`，否则抛 AndroidRuntimeException。
+     * 这个 flag 在 Kotlin 侧加（install 方法内部），这里不用关心。
+     */
+    let ctx = ndk_context::android_context();
+    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }
+        .map_err(|e| format!("获取 JavaVM 失败: {e}"))?;
+    let mut env = vm
+        .attach_current_thread()
+        .map_err(|e| format!("附着到 JVM 失败: {e}"))?;
+
+    let context = unsafe { JObject::from_raw(ctx.context().cast()) };
+    let path_jstring = env
+        .new_string(&path)
+        .map_err(|e| format!("构造路径字符串失败: {e}"))?;
+
+    /*
+     * 调 `ApkInstaller.install(Context, String): String`——返回空串表示已成功
+     * 拉起安装器，非空是给人看的错误原因（比如"用户未允许安装未知应用"）。
+     *
+     * 为什么错误用 String 回传而不是抛异常：跨 JNI 的异常需要 `ExceptionCheck`
+     * + `ExceptionDescribe` 两步才能拿到消息，而且一旦漏检就会污染后续调用。
+     * 用返回值把错误变成数据，Rust 侧一次 match 就处理完。
+     */
+    let result = env
+        .call_static_method(
+            "com/echolab/echoteam/ApkInstaller",
+            "install",
+            "(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;",
+            &[JValue::Object(&context), JValue::Object(&path_jstring)],
+        )
+        .map_err(|e| format!("调用系统安装器失败: {e}"))?;
+
+    let message: JString = result
+        .l()
+        .map_err(|e| format!("读取安装结果失败: {e}"))?
+        .into();
+    let message = env
+        .get_string(&message)
+        .map_err(|e| format!("读取安装结果失败: {e}"))?
+        .to_string_lossy()
+        .to_string();
+
+    if message.is_empty() {
+        // 安装器已经盖在最上层。不 exit：让用户能点「取消」退回应用继续用旧版。
+        Ok(())
+    } else {
+        Err(message)
+    }
+}
+
+/// 非 Android 平台不该有这个函数被调用；给一个显式实现让 `install()` 的
+/// match 分支在桌面端也能编译（否则要写 `#[cfg]` 把分支整段去掉，可读性更差）。
+#[cfg(not(target_os = "android"))]
+fn install_android(_app: &AppHandle, _package: &Path) -> Result<(), String> {
+    Err("当前平台不支持 APK 安装".to_string())
 }
 
 // ─────────────────────────── Windows ───────────────────────────

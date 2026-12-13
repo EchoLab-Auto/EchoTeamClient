@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!--
+      自更新要用：把下载好的 APK 交给系统安装器。
+      没有它 startActivity(ACTION_VIEW + package-archive) 会被系统直接拒绝，
+      用户看到的是"安装包解析失败"这类误导读法。
+      Android 8+ 仍需用户在系统设置里对**本应用**单独开启「安装未知应用」——
+      那是 user-granted 开关，不是 Manifest 权限，代码里无法代劳。
+    -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />

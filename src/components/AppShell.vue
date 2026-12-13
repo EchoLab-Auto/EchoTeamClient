@@ -787,6 +787,15 @@ onBeforeUnmount(() => {
       </NeumorphismButton>
     </header>
 
+    <!--
+      更新提示放在**全局层**而不是消息区内。
+      原因：移动端主页是 MobileShell（会话列表 / 账号页），消息区被 v-show
+      隐藏——提示条若挂在里面，Android 用户在主页永远看不到"有新版本"。
+      语义上也更对：更新是应用级事件，不是某个频道的事件。
+      不自动消失（用户没做决定之前一直在），见 UpdateBanner 顶部说明。
+    -->
+    <UpdateBanner v-if="updateState.phase !== 'idle'" class="shell__update" />
+
     <div class="shell__body">
       <!-- 桌面三栏：整组只在非移动端渲染。移动端它们由 MobileShell 与聊天页替代。 -->
       <ChannelSidebar
@@ -833,8 +842,6 @@ onBeforeUnmount(() => {
           @close="banner = null"
         />
 
-        <!-- 更新提示：不自动消失（用户没做决定之前一直在），见 UpdateBanner 顶部说明 -->
-        <UpdateBanner v-if="updateState.phase !== 'idle'" class="shell__update" />
 
         <!-- 待审批卡片：压在消息流上方，因为它是"阻塞 wait"的——Agent 停在这里等回答 -->
         <section v-if="pendingApprovals.length > 0" class="shell__approvals" aria-label="待审批的工具调用">
@@ -1037,6 +1044,16 @@ onBeforeUnmount(() => {
 .shell__update {
   flex: none;
   margin: var(--et-gap-inline) var(--et-pad-panel) 0;
+}
+
+/*
+ * 移动端主页时顶栏是隐藏的（v-show），提示条就顶到了屏幕最上沿——
+ * 有刘海的机器上会被压住。这里补一次安全区。
+ */
+@media (max-width: 768px) {
+  .shell__update {
+    margin-top: max(var(--et-gap-inline), env(safe-area-inset-top, 0px));
+  }
 }
 
 .shell__approvals {

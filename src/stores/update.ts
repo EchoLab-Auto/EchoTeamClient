@@ -39,6 +39,20 @@ export const appBuild = __APP_BUILD__
 /** `desktop` = 装过、能替换自己；`web` = 浏览器标签页，只能刷新。 */
 export type Flavor = 'desktop' | 'web'
 
+/**
+ * 这个壳跑在 Android 上吗。
+ *
+ * 单独一个判据而不是并进 `Flavor`：Android 也是 `desktop` 形态（Tauri 壳、
+ * 有 Rust 侧、能自己下载校验），它与桌面的差别只落在**最后一步**——桌面替换
+ * 自己的磁盘映像并重启，Android 只能把 APK 递给系统安装器，然后停在"等用户
+ * 点安装"的状态。把这句话写进 Flavor 会污染所有 `flavor()` 的调用点。
+ *
+ * 判断依据是 UA：WebView 在 Android 上必然带 `Android`。不用 Tauri 的
+ * `platform` 值，是因为那需要异步 invoke 一次，而这个判断在渲染路径上。
+ */
+export const isAndroid: boolean =
+  typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent)
+
 export type UpdatePhase =
   | 'idle'
   | 'available'
@@ -273,7 +287,17 @@ function reloadShell(version: string): boolean {
   }
 }
 
-/** 桌面形态：交给 Rust 下载、校验、替换自己。 */
+/**
+ * 桌面 / Android 形态：交给 Rust 下载、校验，然后按平台安装。
+ *
+ * 两者的区别只在 Rust 侧的最后一步（见 updater.rs 顶部表格）：
+ * - 桌面：替换自己的磁盘映像 → 进程退出 → 新版起来（这个函数拿不到返回值）
+ * - Android：把 APK 递给系统安装器 → **本函数正常返回**，进程还活着
+ *
+ * 所以 Android 上 `phase` 停在 `installing` 是对的：安装器正盖在上面，用户
+ * 点完「安装」才会真的结束。界面文案必须跟着变（见 UpdateBanner），否则会
+ * 承诺"程序会自动重启"，而 Android 永远不会——它只会把旧进程杀掉。
+ */
 async function installDesktop(release: UpdateRelease): Promise<boolean> {
   const internals = tauriInternals()
   if (internals === null) {
