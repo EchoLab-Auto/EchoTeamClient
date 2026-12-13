@@ -110,6 +110,38 @@ interface Banner {
 const connection = ref<ConnectionState>(realtime.connectionState)
 const banner = ref<Banner | null>(null)
 const showNewChannel = ref(false)
+
+/*
+ * 移动端两个侧栏的开合状态。
+ *
+ * 桌面端这两个值恒为 false 且不产生任何视觉效果（按钮由 CSS 隐藏）——
+ * 三栏常驻时不存在"打开侧栏"这个动作。用**同一套组件**而不是给手机另做
+ *一套，是因为两侧栏内部（频道列表、成员列表、在线状态）本来就是响应式的，
+ * 唯一的问题是它们并排时在小屏上放不下：264 + 296 = 560px，比 390px 的
+ * 手机屏宽还宽，光两栏就溢出。
+ */
+const sidebarOpen = ref(false)
+const membersOpen = ref(false)
+const overlayOpen = computed(() => sidebarOpen.value || membersOpen.value)
+
+function closeOverlays(): void {
+  sidebarOpen.value = false
+  membersOpen.value = false
+}
+
+/*
+ * 选了频道就把侧栏收起来。
+ *
+ * 手机上侧栏是覆盖层：不收起的话用户点完频道，看到的仍是抽屉而不是消息流。
+ * 桌面端 sidebarOpen 本来就是 false，这个 watch 是空操作。
+ */
+watch(
+  () => currentChannel.value?.id,
+  () => {
+    sidebarOpen.value = false
+  }
+)
+
 /** 消息流容器：滚动/高亮都从它里面找（MessageList 内部渲染，外壳只做 querySelector） */
 const mainRef = ref<HTMLElement | null>(null)
 
@@ -643,6 +675,22 @@ onBeforeUnmount(() => {
 <template>
   <div class="shell">
     <header class="shell__top">
+      <!--
+        移动端专用：打开频道侧栏。桌面端由 CSS 隐藏（三栏常驻，不需要开关）。
+        40px 而不是 32px：这是手机上最常点的按钮，命中区域按触屏最小尺寸给。
+      -->
+      <NeumorphismButton
+        class="shell__burger"
+        variant="ghost"
+        shape="square"
+        :size="40"
+        title="频道列表"
+        aria-label="打开频道列表"
+        @click="sidebarOpen = true"
+      >
+        <NeumorphismIcon name="list" size="sm" />
+      </NeumorphismButton>
+
       <div class="shell__brand">
         <span class="shell__brand-name">EchoTeam</span>
         <span class="shell__brand-sub">Agent 是一等成员</span>
@@ -654,10 +702,18 @@ onBeforeUnmount(() => {
         </span>
       </div>
       <span class="shell__spacer" />
-      <!-- 通话入口：只有在频道里且没有正在进行时的通话时才显示，
-           避免出现"点了没反应"（store 会拒绝第二通） -->
+      <!--
+        通话入口：只有在频道里且没有正在进行时的通话时才显示，
+        避免出现"点了没反应"（store 会拒绝第二通）。
+
+        移动端隐藏：AndroidManifest 目前只申请了 INTERNET，没有 RECORD_AUDIO /
+        CAMERA，WebView 的 getUserMedia 会被系统直接拒。摆一个必然失败的按钮
+        比不摆更糟。要开移动端通话，得同时补 Manifest 权限 + WebView 的
+        onPermissionRequest 授权回调，那是另一件事。
+      -->
       <NeumorphismButton
         v-if="currentChannel && callState.current === null"
+        class="shell__call"
         variant="ghost"
         shape="square"
         :size="32"
@@ -669,6 +725,7 @@ onBeforeUnmount(() => {
       </NeumorphismButton>
       <NeumorphismButton
         v-if="currentChannel && callState.current === null"
+        class="shell__call"
         variant="ghost"
         shape="square"
         :size="32"
@@ -689,11 +746,24 @@ onBeforeUnmount(() => {
         <NeumorphismIcon name="search" size="sm" />
       </NeumorphismButton>
       <span class="shell__agents">{{ onlineAgents }} 个 Agent 在线</span>
-      <ConnectionBadge :state="connection" />
+      <ConnectionBadge class="shell__conn" :state="connection" />
+      <!-- 移动端专用：打开成员栏，与左上角的频道按钮对称 -->
+      <NeumorphismButton
+        class="shell__members-toggle"
+        variant="ghost"
+        shape="square"
+        :size="40"
+        title="成员"
+        aria-label="打开成员列表"
+        @click="membersOpen = true"
+      >
+        <NeumorphismIcon name="users" size="sm" />
+      </NeumorphismButton>
     </header>
 
     <div class="shell__body">
       <ChannelSidebar
+        :class="{ 'is-open': sidebarOpen }"
         @new-channel="showNewChannel = true"
         @search="openSearch"
         @open-settings="showSettings = true"
@@ -742,8 +812,22 @@ onBeforeUnmount(() => {
         </div>
       </main>
 
-      <MemberPanel :channel="currentChannel" />
+      <MemberPanel :class="{ 'is-open': membersOpen }" :channel="currentChannel" />
     </div>
+
+    <!--
+      移动端抽屉遮罩。桌面端恒为 display:none（结构不变，只是不可见）。
+
+      为什么用"点遮罩关闭"而不是给抽屉加关闭按钮：手机上抽屉几乎占满屏宽，
+      角上再放一个 × 会和侧栏里本来就有的设置/退出按钮抢位置；点空白处关闭
+      是原生 App 的手感，也给整个可见区域留了关闭命中的余地。
+    -->
+    <div
+      class="shell__backdrop"
+      :class="{ 'shell__backdrop--show': overlayOpen }"
+      aria-hidden="true"
+      @click="closeOverlays"
+    />
 
     <NewChannelModal v-model="showNewChannel" @created="channel => handleChannelCreated(channel.id)" />
 
@@ -902,6 +986,190 @@ onBeforeUnmount(() => {
   font-size: var(--nm-font-xs);
   font-weight: 600;
   color: var(--nm-color-warning);
+}
+
+
+/* ═══════════════════════════════════════════════════════════════════
+   移动端：三栏 → 单栏 + 两个抽屉
+
+   触发条件是**视口宽度**而不是 `pointer: coarse`：平板横屏也可能有触屏，
+   但三栏在 1024px 宽下是放得下且好用的；反过来桌面浏览器把窗口拖窄到
+   400px 时，三栏同样是坏的。结构该不该变取决于"还剩多少横向空间"，
+   与输入设备无关。触屏的最小命中尺寸是另一件事，用 pointer: coarse 单独管。
+   ═══════════════════════════════════════════════════════════════════ */
+
+/* 桌面端：移动端专用控件不占位、不显示（不是 v-if，结构保持稳定） */
+.shell__burger,
+.shell__members-toggle,
+.shell__backdrop {
+  display: none;
+}
+
+/*
+ * 中间档：769–1100px（平板竖屏 / 笔记本半屏窗）。
+
+ * 这一档如果沿用 264/296 的固定侧栏，769px 宽时消息区只剩 209px——比手机
+ * 单栏还窄，等于"三栏放不下还硬放"。两侧栏各收 56px 之后消息区回到 321px。
+ * 更窄的取舍是"先把消息区保住，侧栏内容稍微紧一点"，因为消息流是主视图。
+ */
+@media (min-width: 769px) and (max-width: 1100px) {
+  .shell__body {
+    grid-template-columns: 208px minmax(0, 1fr) 240px;
+  }
+}
+
+@media (max-width: 768px) {
+  /*
+   * 顶栏：刘海安全区补偿。
+   *
+   * 高度从固定值改成 min-height：`height: 56px` 配上 padding-top 会把内容区
+   * 压成 56 - 安全区，在有刘海的机器上（safe-area-top 常见 24–47px）
+   * 横向按钮会被压扁。`box-sizing: border-box` 是全局设定，所以必须让
+   * 高度跟着安全区一起长。
+   */
+  .shell__top {
+    height: auto;
+    min-height: calc(var(--et-header-height) + env(safe-area-inset-top, 0px));
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-right: max(var(--et-gap-inline), env(safe-area-inset-right, 0px));
+    padding-left: max(var(--et-gap-inline), env(safe-area-inset-left, 0px));
+    gap: var(--et-gap-inline);
+  }
+
+  /* 手机上顶栏只留：频道按钮 / 频道名 / 搜索 / 成员 */
+  .shell__brand,
+  .shell__agents,
+  .shell__call,
+  .shell__channel-topic {
+    display: none;
+  }
+
+  .shell__burger,
+  .shell__members-toggle {
+    display: inline-flex;
+    flex: none;
+  }
+
+  /* 频道名与品牌之间的分隔线：品牌隐藏后就成了一根悬空的竖线 */
+  .shell__channel {
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .shell__channel-name {
+    font-size: var(--nm-font-base);
+  }
+
+  /*
+   * 连接状态在手机上退化成一个小圆点。
+   *
+   * 实测：带文字的徽章占 87px，收成圆点后只占 8px，省出 79px。
+   * 360px 宽的屏上顶栏的空白（spacer）本来只剩 33px ——频道名稍微长一点
+   * （"general" 是 52px，再长两三个字就到顶了）就会被省略号切掉。
+   *
+   * 取舍依据：频道名是主信息，连接状态是辅助信息。断开时用户照样看得出来
+   * （圆点变红 + 呼吸动画），而"实时已连接"这五个字不值得在手机上占 87px。
+   * 完整描述保留在 title 上。
+   */
+  .shell__conn :deep(.conn-badge__text) {
+    display: none;
+  }
+
+  .shell__conn {
+    padding: 0;
+    min-width: 0;
+  }
+
+  /* 三栏 → 单栏。两侧栏改 position: fixed 后脱离网格流，这里只留主栏。 */
+  .shell__body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /*
+   * 两侧栏变抽屉。
+   *
+   * 宽度 min(86vw, 320px)：390px 的手机上算出来 320px，右侧留 70px 露出
+   * 遮罩——这 70px 是"点这里可以关掉"的可视提示，抽屉铺满整屏反而不好关。
+   *
+   * `height: 100%` + dvh：手机浏览器的 100vh 包含会被地址栏吃掉的那部分，
+   * 用 100dvh 跟随可视高度变化（Tauri WebView 无地址栏，两者等价，但
+   * 在移动浏览器里调样式时行为才对）。
+   */
+  .shell__body :deep(.sidebar),
+  .shell__body :deep(.member-panel) {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    z-index: var(--nm-z-overlay);
+    width: min(86vw, 320px);
+    height: 100dvh;
+    /* 抽屉顶部同样要让开刘海：内容从安全区下方开始 */
+    padding-top: max(var(--et-pad-panel), env(safe-area-inset-top, 0px));
+    padding-bottom: max(var(--et-pad-panel), env(safe-area-inset-bottom, 0px));
+    transition: transform 0.26s cubic-bezier(0.32, 0.72, 0, 1);
+    will-change: transform;
+  }
+
+  .shell__body :deep(.sidebar) {
+    left: 0;
+    /* 关着的抽屉移出屏外。visibility 一并收起：否则屏外的可聚焦元素
+       仍会被 Tab 键选中（桌面窄窗口下的键盘用户能"跳进看不见的侧栏"）。 */
+    transform: translateX(-100%);
+    visibility: hidden;
+    box-shadow: 8px 0 24px rgb(0 0 0 / 18%);
+  }
+
+  .shell__body :deep(.member-panel) {
+    right: 0;
+    transform: translateX(100%);
+    visibility: hidden;
+    box-shadow: -8px 0 24px rgb(0 0 0 / 18%);
+  }
+
+  .shell__body :deep(.sidebar.is-open),
+  .shell__body :deep(.member-panel.is-open) {
+    transform: translateX(0);
+    visibility: visible;
+  }
+
+  /* 抽屉打开时，主栏不要再滚（否则手指一划，背景在抽屉后面滚） */
+  .shell__body:has(:deep(.sidebar.is-open)),
+  .shell__body:has(:deep(.member-panel.is-open)) {
+    touch-action: none;
+  }
+}
+
+/* 遮罩：只在移动端、且有抽屉打开时才出现在可见层 */
+@media (max-width: 768px) {
+  .shell__backdrop--show {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: calc(var(--nm-z-overlay) - 1);
+    background-color: rgb(0 0 0 / 32%);
+    backdrop-filter: blur(1px);
+    animation: shell-backdrop-in 0.2s ease;
+  }
+}
+
+@keyframes shell-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell__body :deep(.sidebar),
+  .shell__body :deep(.member-panel) {
+    transition: none;
+  }
+
+  .shell__backdrop--show {
+    animation: none;
+  }
 }
 
 </style>

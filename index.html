@@ -2,7 +2,15 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--
+      viewport-fit=cover 是 env(safe-area-inset-*) 生效的**前提**：不写它，
+      刘海屏上这四个值恒为 0，安全区补偿全部失效（表现为顶栏被刘海压住、
+      输入框被 Home 条盖住）。maximum-scale 不设，保留用户双指缩放的能力。
+    -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
     <title>EchoTeam</title>
   </head>
   <body>

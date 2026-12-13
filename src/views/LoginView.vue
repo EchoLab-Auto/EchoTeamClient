@@ -592,4 +592,39 @@ function backToForm(): void {
     color: var(--nm-text-secondary);
   }
 }
+
+/*
+ * 移动端。
+ *
+ * 桌面用 `place-items: center` 把卡片放在正中是对的——640px 高以上的屏幕
+ * 里，卡片永远比视口矮。手机上则相反：软键盘弹起后可视高度可能只剩 300px，
+ * 居中布局会让卡片**上下同时溢出**，而顶部那部分滚不到（grid 居中时
+ * 溢出的方向是双向的，浏览器只保证"居中"，不保证"可达"）。
+ *
+ * 所以窄屏改成从顶部开始排列 + 允许纵向滚动。键盘弹起时用户能一路滚到
+ * 输入框和登录按钮。
+ */
+@media (max-width: 768px) {
+  .login {
+    height: auto;
+    min-height: 100dvh;
+    place-items: start center;
+    overflow-y: auto;
+    padding-top: max(var(--et-pad-panel), env(safe-area-inset-top, 0px));
+    padding-right: max(var(--et-pad-panel), env(safe-area-inset-right, 0px));
+    padding-bottom: max(var(--et-pad-panel), env(safe-area-inset-bottom, 0px));
+    padding-left: max(var(--et-pad-panel), env(safe-area-inset-left, 0px));
+  }
+
+  /* 卡片的内边距在窄屏再收一档：24 + 24 两层把可用宽度压掉 96px */
+  .login__card {
+    padding: var(--et-pad-panel);
+  }
+
+  /* 登录页的装饰性要点列表在手机上占用过多竖向空间 */
+  .login__points {
+    display: none;
+  }
+}
+
 </style>

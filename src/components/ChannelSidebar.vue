@@ -413,4 +413,18 @@ function channelHint(channel: Channel): string {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/*
+ * 触屏：频道行 32 → 44。
+ *
+ * 桌面用鼠标时 32px 行高是合适的（一屏能看更多频道）；手指点 32px 的行
+ * 命中率明显不够，点击经常落到相邻行上。判据用 pointer: coarse 而不是
+ * 屏宽——窄窗口的桌面浏览器仍然是鼠标。
+ */
+@media (pointer: coarse) {
+  .channel {
+    min-height: 44px;
+  }
+}
+
 </style>

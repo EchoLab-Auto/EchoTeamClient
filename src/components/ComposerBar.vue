@@ -635,6 +635,21 @@ const placeholder = computed(() => {
   flex: none;
 }
 
+/*
+ * 移动端：底部安全区。
+ *
+ * 手势条（iPhone 的 Home indicator / Android 的手势导航条）会盖住卡片下沿
+ * 和发送按钮的命中区域。env(safe-area-inset-bottom) 只有 gesture-nav 机型
+ * 才非 0，桌面上算出来是 0，所以这条不需要再套断点。
+ */
+@media (max-width: 768px) {
+  .composer-card {
+    margin-bottom: calc(var(--et-pad-panel) + env(safe-area-inset-bottom, 0px));
+    margin-right: max(var(--et-pad-panel), env(safe-area-inset-right, 0px));
+    margin-left: max(var(--et-pad-panel), env(safe-area-inset-left, 0px));
+  }
+}
+
 // ---------------------------------------------------------------
 //  窄窗：操作按钮换到输入槽下面一行
 //

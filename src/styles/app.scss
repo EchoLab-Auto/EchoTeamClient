@@ -66,6 +66,17 @@
    * 改这里就是改三处，不会再出现 37 / 35 / 56 各走各的。
    */
   --et-header-height: 56px;
+
+  /*
+   * ── 响应式断点（写在注释里，因为 CSS 变量不能用于 @media）──
+   *
+   *   ≤ 768px   手机竖屏：三栏折叠成单栏，两侧栏变抽屉
+   *   ≤ 420px   小屏手机：进一步收敛（顶栏按钮只留图标）
+   *   ≥ 769px   桌面 / 平板：三栏常驻（原有布局不变）
+   *
+   * 只在「结构必须变」的地方用断点（三栏 → 单栏、按钮换行）。间距、
+   * 字号一律走语义变量，不随断点改——否则"间隔一致"就按设备分裂了。
+   */
 }
 
 html,
@@ -73,6 +84,20 @@ body,
 #app {
   height: 100%;
   margin: 0;
+}
+
+/*
+ * 手机上 `height: 100%` 算的是"布局视口"，包含会被地址栏/工具栏吃掉的那段，
+ * 结果是输入框底部被地址栏盖住。dvh（dynamic viewport height）跟随可视高度
+ * 实时变化。用 @supports 兜底，老 WebView 保持 100% 不变。
+ * Tauri 的 WebView 没有地址栏，两者等价——这条是为移动浏览器里调样式准备的。
+ */
+@supports (height: 100dvh) {
+  html,
+  body,
+  #app {
+    height: 100dvh;
+  }
 }
 
 *,
@@ -88,6 +113,29 @@ body {
   color: var(--nm-text-primary);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+
+  /*
+   * 移动端三件套：
+   *
+   * 1. `overscroll-behavior: none`——WebView 里页面的橡皮筋效果会把整个
+   *    应用跟着拖动，而消息流自己已经是滚动容器（内部有自己的滚动），
+   *    结果就是"滚到底还在动"。禁掉页面级链式滚动，只让内部容器滚。
+   * 2. `-webkit-tap-highlight-color: transparent`——Android WebView 默认给
+   *    可点元素刷一层半透明灰，与本项目的新拟态配色冲突（按下去像掉色）。
+   *    按压反馈由组件自己的 box-shadow / transform 提供。
+   * 3. `touch-action: manipulation`——去掉 300ms 双击缩放等待，点击即时响应。
+   */
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+
+  /*
+   * 关着的抽屉停在 translateX(±100%) 的屏外位置。fixed 元素不受祖先
+   * overflow 裁剪，所以在某些 WebView 上会把文档撑宽、出现横向滚动条
+   * （表现为整页能被手指左右拖动）。这里在文档级掐掉横向滚动。
+   * 纵向保留：登录页在键盘弹起时仍需要滚。
+   */
+  overflow-x: hidden;
 }
 
 ::selection {
@@ -119,3 +167,52 @@ body {
   outline: 2px solid var(--nm-accent-text);
   outline-offset: 2px;
 }
+
+/* ═══════════════════════════════════════════════════════════════
+   移动端：给 ui-frame 的 Drawer 补窄屏约束
+
+   为什么这里会出现"全局覆盖第三方组件"的规则，而且只有这一处：
+
+   `NeumorphismDrawer` 把宽度写成**内联 style**（`sizeStyle` → `{width:'420px'}`），
+   并且通过 `<teleport to="body">` 渲染——根元素不继承本项目的 scopeId，
+   组件内的 `:deep()` 够不到它，`class` 也不会落到 teleport 根上（实测
+   `document.querySelectorAll('.et-settings')` 返回空）。结果是设置抽屉
+   420px、搜索 460px、线程 440px，在 390px 手机上全部超出视口。
+
+   两点必须注意：
+   1. 覆盖宽度只能用 `max-width`——内联的 `width` 无法被外部宽度声明压住，
+      但 `max-width` 可以。这样宽屏下组件给的宽度继续生效。
+   2. 选择器写成三段（`.mask .drawer .part`），特异性 (0,3,0)：
+      ui-frame 的 scoped 规则是 `.nm-drawer__body[data-v-xxx]`，带作用域属性
+      后是 (0,2,0)，单写 `.nm-drawer__body` 的 (0,1,0) 会被它压掉（实测
+      第一版就是这么失效的：padding 仍然是 32px）。
+   ═══════════════════════════════════════════════════════════════ */
+@media (max-width: 768px) {
+  .nm-drawer__mask .nm-drawer {
+    max-width: 100vw;
+  }
+
+  .nm-drawer__mask .nm-drawer .nm-drawer__header,
+  .nm-drawer__mask .nm-drawer .nm-drawer__body,
+  .nm-drawer__mask .nm-drawer .nm-drawer__footer {
+    padding-right: var(--et-gap-section);
+    padding-left: var(--et-gap-section);
+  }
+
+  /* 安全区：横向抽屉贴满整个视口高度，标题栏就在刘海下方、底部就在手势条下 */
+  .nm-drawer__mask .nm-drawer .nm-drawer__header {
+    padding-top: max(var(--et-pad-panel), env(safe-area-inset-top, 0px));
+    padding-bottom: var(--et-pad-panel);
+  }
+
+  .nm-drawer__mask .nm-drawer .nm-drawer__body {
+    padding-top: var(--et-pad-panel);
+    padding-bottom: var(--et-pad-panel);
+  }
+
+  .nm-drawer__mask .nm-drawer .nm-drawer__footer {
+    padding-top: var(--et-pad-panel);
+    padding-bottom: max(var(--et-pad-panel), env(safe-area-inset-bottom, 0px));
+  }
+}
+

@@ -294,6 +294,13 @@ async function submitRecall(): Promise<void> {
 
 <style scoped lang="scss">
 // ── 宿主气泡配方（对照 ui-frame examples/pages/ChatPage.vue）──────────────
+/*
+ * 气泡宽度上限。
+ *
+ * 78% 是按桌面 720px 消息区定的：那时气泡 561px，留白合适。手机上消息区
+ * 只有约 366px，78% 只剩 285px——长句会被压成五六行。窄屏放宽到 88%，
+ * 同时放宽 system-row（它按 92% 居中，也要跟着走）。
+ */
 .chat-row {
   max-width: min(78%, 720px);
   padding: var(--et-gap-inline) var(--et-gap-block);
@@ -543,4 +550,15 @@ async function submitRecall(): Promise<void> {
     outline: 2px solid var(--nm-accent-text);
   }
 }
+
+@media (max-width: 768px) {
+  .chat-row {
+    max-width: 88%;
+  }
+
+  .system-row {
+    max-width: 96%;
+  }
+}
+
 </style>
