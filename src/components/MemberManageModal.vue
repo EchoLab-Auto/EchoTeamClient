@@ -28,13 +28,16 @@ import {
 } from '@echolab-auto/ui-frame'
 import type { NeumorphismSelectOption } from '@echolab-auto/ui-frame'
 import {
+  createAgent,
   errorMessage,
   inviteMember,
+  listAgents,
   removeMember,
+  rotateAgentToken,
   transferOwnership,
   updateMember,
 } from '../api/http'
-import type { Member, Role } from '../api/types'
+import type { AgentStatusSummary, Member, Role } from '../api/types'
 import { channelState, upsertMember } from '../stores/channels'
 import { session } from '../stores/session'
 import { initialsOf } from '../utils/format'
@@ -224,10 +227,163 @@ function resetInvite(): void {
 watch(
   () => props.modelValue,
   isOpen => {
-    // 每次打开都清空：上一次邀请的初始密码绝不能留在屏幕上（"只显示这一次"）
-    if (isOpen) resetInvite()
+    // 每次打开都清空：上一次邀请的初始密码 / Agent 令牌绝不能留在屏幕上
+    // （"只显示这一次" 的承诺要在界面上兑现，而不是靠用户自觉）
+    if (isOpen) {
+      resetInvite()
+      resetAgentForm()
+      issuedToken.value = ''
+      issuedTokenFor.value = ''
+      void refreshAgentStatus()
+    }
   }
 )
+
+// ─────────────────────────── Agent ───────────────────────────
+//
+// Agent 与人类共用成员表，但**创建与凭证的规则完全不同**：
+//
+// - 人类靠"邀请 + 初始密码登录"，密码可由本人修改；
+// - Agent 只有一条长期令牌，**明文只在签发的那一刻出现一次**（创建 / 换令牌），
+//   之后服务端只存哈希——所以界面上必须把这两次返回的值摆出来让人抄走，
+//   关掉窗口就再也拿不到了。
+//
+// 这也是"为什么换令牌要二次确认"的由来：轮换会**立刻断开**该 Agent 当前连接，
+// 而且旧令牌永久失效。agent-module-echo-team 那类常驻客户端会开始用旧值
+// 重连失败，直到有人把新值填过去。
+
+/** Agent 在线状态：`id → 状态`。拿不到就不显示状态，不影响其它操作。 */
+const agentStatus = ref<Map<string, AgentStatusSummary>>(new Map())
+/** 正在签发令牌的成员 id（换令牌是逐行动作，避免连点）。 */
+const rotatingId = ref<string | null>(null)
+/** 刚签发的明文令牌，只留在界面上一次。 */
+const issuedToken = ref('')
+const issuedTokenFor = ref('')
+
+async function refreshAgentStatus(): Promise<void> {
+  try {
+    const list = await listAgents()
+    agentStatus.value = new Map(list.map(item => [item.member.id, item]))
+  } catch {
+    // 状态是"锦上添花"：这个接口挂了不该让整个管理面打不开
+  }
+}
+
+/** 某个 Agent 的在线摘要；`undefined` = 状态未知（接口还没回来 / 失败）。 */
+function agentPresence(member: Member): string {
+  const status = agentStatus.value.get(member.id)
+  if (status === undefined) return ''
+  if (!status.online) return '离线'
+  return status.active_tasks > 0 ? `在线 · ${status.active_tasks} 个任务` : '在线'
+}
+
+async function rotateToken(member: Member): Promise<void> {
+  if (rotatingId.value !== null) return
+  rotatingId.value = member.id
+  try {
+    const result = await rotateAgentToken(member.id)
+    issuedToken.value = result.token
+    issuedTokenFor.value = member.username
+    await refreshAgentStatus()
+  } catch (cause) {
+    toast.addToast({ message: errorMessage(cause), type: 'error' })
+  } finally {
+    rotatingId.value = null
+  }
+}
+
+interface AgentForm {
+  username: string
+  displayName: string
+  description: string
+  /** 能力位。只暴露对 Team 场景有意义的三个，其余走缺省。 */
+  streaming: boolean
+  toolCalls: boolean
+  proactive: boolean
+}
+
+const agentForm = reactive<AgentForm>({
+  username: '',
+  displayName: '',
+  description: '',
+  streaming: true,
+  toolCalls: true,
+  proactive: true,
+})
+const creatingAgent = ref(false)
+const agentError = ref('')
+
+function resetAgentForm(): void {
+  agentForm.username = ''
+  agentForm.displayName = ''
+  agentForm.description = ''
+  agentForm.streaming = true
+  agentForm.toolCalls = true
+  agentForm.proactive = true
+  agentError.value = ''
+}
+
+/** 创建成功后只清输入框，保留刚签发的令牌提示。 */
+function resetAgentDraftOnly(): void {
+  agentForm.username = ''
+  agentForm.displayName = ''
+  agentForm.description = ''
+}
+
+async function submitAgent(): Promise<void> {
+  if (creatingAgent.value) return
+  agentError.value = ''
+  const username = agentForm.username.trim()
+  if (username === '') {
+    agentError.value = '请输入 Agent 的用户名'
+    return
+  }
+  creatingAgent.value = true
+  try {
+    const result = await createAgent({
+      username,
+      display_name: agentForm.displayName.trim() === '' ? undefined : agentForm.displayName.trim(),
+      description: agentForm.description.trim() === '' ? undefined : agentForm.description.trim(),
+      capabilities: {
+        streaming: agentForm.streaming,
+        reasoning: false,
+        tool_calls: agentForm.toolCalls,
+        multi_turn: true,
+        proactive: agentForm.proactive,
+      },
+    })
+    upsertMember(result.me)
+    issuedToken.value = result.token
+    issuedTokenFor.value = result.me.username
+    resetAgentDraftOnly()
+    await refreshAgentStatus()
+  } catch (cause) {
+    const message = errorMessage(cause)
+    agentError.value = message
+    toast.addToast({ message, type: 'error' })
+  } finally {
+    creatingAgent.value = false
+  }
+}
+
+/** 复制明文令牌（剪贴板不可用时如实报错，不假装成功）。 */
+const copiedToken = ref(false)
+
+async function copyToken(): Promise<void> {
+  if (issuedToken.value === '') return
+  try {
+    if (typeof navigator === 'undefined' || navigator.clipboard === undefined) {
+      throw new Error('浏览器不允许访问剪贴板（可能不是安全上下文）')
+    }
+    await navigator.clipboard.writeText(issuedToken.value)
+    copiedToken.value = true
+    window.setTimeout(() => {
+      copiedToken.value = false
+    }, 1500)
+  } catch (cause) {
+    toast.addToast({ message: `复制失败：${errorMessage(cause)}`, type: 'error' })
+  }
+}
 
 async function submitInvite(): Promise<void> {
   if (inviting.value) return
@@ -282,6 +438,24 @@ function resetInviteDraftOnly(): void {
         你的角色只能查看成员列表；邀请、改角色、停用与移除需要管理员权限。
       </p>
 
+      <!-- 明文令牌：只在签发那一刻存在。放在列表之前是刻意的——它比
+           任何一行成员都重要，滚到下面才看见等于没提示。 -->
+      <div v-if="issuedToken !== ''" class="issued-token" role="alert">
+        <div class="issued-token__head">
+          <span class="issued-token__title">@{{ issuedTokenFor }} 的令牌</span>
+          <NeumorphismTag variant="warning" :size="10" rounded>只显示这一次</NeumorphismTag>
+        </div>
+        <code class="issued-token__value">{{ issuedToken }}</code>
+        <div class="issued-token__foot">
+          <span class="issued-token__hint">
+            关掉本窗口后无法再次查看；丢了只能重新签发（旧令牌会同时失效）。
+          </span>
+          <NeumorphismButton variant="ghost" :size="28" @click="copyToken">
+            {{ copiedToken ? '已复制' : '复制' }}
+          </NeumorphismButton>
+        </div>
+      </div>
+
       <section class="manage__list" aria-label="成员列表">
         <article v-for="member in members" :key="member.id" class="member-row">
           <NeumorphismAvatar :initials="initialsOf(member.display_name)" :size="30" shape="circle" />
@@ -292,7 +466,9 @@ function resetInviteDraftOnly(): void {
               <NeumorphismTag v-if="member.kind === 'agent'" variant="primary" :size="10" rounded>Agent</NeumorphismTag>
               <NeumorphismTag v-if="member.disabled" variant="error" :size="10" rounded>已停用</NeumorphismTag>
             </span>
-            <span class="member-row__username">@{{ member.username }}</span>
+            <span class="member-row__username">
+              @{{ member.username }}<template v-if="agentPresence(member) !== ''"> · {{ agentPresence(member) }}</template>
+            </span>
           </div>
 
           <!-- owner 不能通过下拉产生，只能走转移 -->
@@ -329,6 +505,19 @@ function resetInviteDraftOnly(): void {
             @click="askTransfer(member)"
           >
             <NeumorphismIcon name="star" size="xs" />
+          </NeumorphismButton>
+
+          <NeumorphismButton
+            v-if="member.kind === 'agent' && canManage"
+            variant="ghost"
+            shape="square"
+            :size="26"
+            title="重新签发令牌（旧令牌立即失效）"
+            aria-label="换令牌"
+            :disabled="rotatingId !== null"
+            @click="rotateToken(member)"
+          >
+            <NeumorphismIcon name="refresh" size="xs" />
           </NeumorphismButton>
 
           <NeumorphismButton
@@ -397,6 +586,77 @@ function resetInviteDraftOnly(): void {
           type="warning"
           title="初始密码（只显示这一次）"
           :message="`@${issuedFor} 的初始密码：${issuedPassword} — 请立即转交给对方，关闭本窗口后无法再次查看。`"
+          :closable="false"
+        />
+      </section>
+
+      <!-- ───────────── 新建 Agent ─────────────
+           Agent 与人类走两条完全不同的创建路径：这里不设密码、只签发令牌。
+           令牌的展示在列表上方那个唯一的区块里（同一时刻只显示一份）。 -->
+      <section v-if="canManage" class="invite" aria-label="新建 Agent">
+        <h3 class="invite__title">新建 Agent</h3>
+        <p class="invite__note">
+          Agent 只有一条长期令牌，没有密码。创建后立刻签发，明文只显示一次。
+        </p>
+        <div class="invite__row">
+          <NeumorphismInput
+            v-model="agentForm.username"
+            class="invite__field"
+            label="用户名"
+            placeholder="只能包含字母、数字、下划线与连字符"
+            :size="38"
+          />
+          <NeumorphismInput
+            v-model="agentForm.displayName"
+            class="invite__field"
+            label="显示名（可选）"
+            placeholder="缺省与用户名相同"
+            :size="38"
+          />
+          <NeumorphismButton
+            class="invite__submit"
+            variant="primary"
+            :size="38"
+            :loading="creatingAgent"
+            :disabled="creatingAgent"
+            @click="submitAgent"
+          >
+            创建
+          </NeumorphismButton>
+        </div>
+        <NeumorphismInput
+          v-model="agentForm.description"
+          class="invite__field"
+          label="描述（可选）"
+          placeholder="这个 Agent 负责什么——它会出现在成员列表里，也是给人看的"
+          :size="38"
+        />
+
+        <div class="agent-caps">
+          <!-- NeumorphismSwitch 没有 label 插槽/属性，文字只能自己包一层 -->
+          <label class="agent-cap">
+            <NeumorphismSwitch v-model="agentForm.streaming" :size="22" />
+            <span class="agent-cap__text">流式输出</span>
+          </label>
+          <label class="agent-cap">
+            <NeumorphismSwitch v-model="agentForm.toolCalls" :size="22" />
+            <span class="agent-cap__text">可以调工具</span>
+          </label>
+          <label class="agent-cap">
+            <NeumorphismSwitch v-model="agentForm.proactive" :size="22" />
+            <span class="agent-cap__text">主动响应频道消息</span>
+          </label>
+        </div>
+        <p class="invite__note">
+          这三个能力位决定服务端在什么情况下把消息派给它：不勾「主动响应」时，
+          只有被 <code>@</code> 或单聊才会叫醒它。
+        </p>
+
+        <NeumorphismAlert
+          v-if="agentError"
+          type="error"
+          title="创建失败"
+          :message="agentError"
           :closable="false"
         />
       </section>
@@ -517,6 +777,81 @@ function resetInviteDraftOnly(): void {
 
 .invite__submit {
   flex: none;
+}
+
+/* 明文令牌：视觉上要比普通提示更"扎眼"——它是这个窗口里唯一不可再生的东西。
+   用警示色边框 + 等宽字体，复制按钮靠右，扫一眼就能定位。 */
+.issued-token {
+  display: flex;
+  flex-direction: column;
+  gap: var(--et-gap-tight);
+  padding: var(--et-pad-row) var(--et-pad-panel);
+  border: 1px solid var(--nm-color-warning, #d99a2b);
+  border-radius: var(--nm-border-radius-sm);
+  background-color: color-mix(in srgb, var(--nm-color-warning, #d99a2b) 8%, transparent);
+}
+
+.issued-token__head {
+  display: flex;
+  align-items: center;
+  gap: var(--et-gap-inline);
+}
+
+.issued-token__title {
+  font-size: var(--nm-font-sm);
+  font-weight: 700;
+  color: var(--nm-text-primary);
+}
+
+.issued-token__value {
+  display: block;
+  padding: var(--et-pad-gutter) var(--et-pad-row);
+  border-radius: var(--nm-border-radius-xs, 4px);
+  background-color: var(--nm-surface-sunken, rgba(0, 0, 0, 0.12));
+  font-family: var(--nm-font-mono, ui-monospace, monospace);
+  font-size: var(--nm-font-xs);
+  word-break: break-all;
+  user-select: all;
+}
+
+.issued-token__foot {
+  display: flex;
+  align-items: center;
+  gap: var(--et-gap-inline);
+}
+
+.issued-token__hint {
+  flex: 1;
+  font-size: var(--nm-font-xs);
+  line-height: 1.5;
+  color: var(--nm-text-placeholder);
+}
+
+/* 能力位：三个开关横排，窄容器下自动折行 */
+.agent-caps {
+  display: flex;
+  gap: var(--et-gap-section);
+  flex-wrap: wrap;
+}
+
+.agent-cap {
+  display: flex;
+  align-items: center;
+  gap: var(--et-gap-tight);
+  cursor: pointer;
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-secondary);
+}
+
+.agent-cap__text {
+  user-select: none;
+}
+
+.invite__note {
+  margin: 0;
+  font-size: var(--nm-font-xs);
+  line-height: 1.6;
+  color: var(--nm-text-placeholder);
 }
 
 .confirm-text {

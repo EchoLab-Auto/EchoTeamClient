@@ -171,7 +171,7 @@ async function submitPassword(): Promise<void> {
         v-if="canManageMembers"
         variant="ghost"
         :size="26"
-        title="邀请成员、改角色、停用或移除成员"
+        title="邀请成员、创建 Agent、改角色、换令牌、停用或移除成员"
         @click="showManage = true"
       >
         <NeumorphismIcon name="users" size="xs" />
@@ -216,7 +216,18 @@ async function submitPassword(): Promise<void> {
       </section>
 
       <section class="member-group" aria-label="Agent">
-        <h3 class="member-group__title">Agent · {{ agents.length }}</h3>
+        <h3 class="member-group__title">
+          Agent · {{ agents.length }}
+          <button
+            v-if="canManageMembers"
+            type="button"
+            class="member-group__action"
+            title="新建一个 Agent（签发令牌）"
+            @click="showManage = true"
+          >
+            + 新建
+          </button>
+        </h3>
         <article
           v-for="agent in agents"
           :key="agent.id"
@@ -395,12 +406,33 @@ async function submitPassword(): Promise<void> {
 }
 
 .member-group__title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--et-gap-inline);
   margin: 0;
   padding: 0 var(--et-gap-inline) var(--et-pad-gutter);
   font-size: var(--nm-font-xs);
   font-weight: 600;
   color: var(--nm-text-placeholder);
   letter-spacing: 0.06em;
+}
+
+/* 「+ 新建」：贴着分组标题，用极轻的样式——它是个辅助入口，
+   不该和成员行的按钮抢注意力。 */
+.member-group__action {
+  margin-left: auto;
+  padding: 0 2px;
+  border: none;
+  background: none;
+  font-size: inherit;
+  font-weight: 500;
+  letter-spacing: inherit;
+  color: var(--nm-text-placeholder);
+  cursor: pointer;
+
+  &:hover {
+    color: var(--nm-color-primary, #6b8afd);
+  }
 }
 
 .member-group__empty {
