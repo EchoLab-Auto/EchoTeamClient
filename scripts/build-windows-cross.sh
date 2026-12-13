@@ -6,8 +6,8 @@
 #   scripts/build-windows-cross.sh http://192.168.31.151:8788    # 指定后端地址
 #
 # 产物：dist-release/
-#   EchoTeam-0.1.0-windows-x64-setup.exe    NSIS 安装包
-#   EchoTeam-0.1.0-windows-x64.zip          免安装（exe + WebView2Loader.dll）
+#   EchoTeam-<版本>-windows-x64-setup.exe    NSIS 安装包
+#   EchoTeam-<版本>-windows-x64.zip          免安装（exe + WebView2Loader.dll）
 #
 # ## 为什么这条路能成（与 macOS 那条同源，但坑不同）
 #
@@ -36,18 +36,27 @@ set -euo pipefail
 
 API_BASE="${1:-http://192.168.31.151:8788}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+APP_VERSION="${ECHOTEAM_VERSION:-$(grep -m1 '"version"' "$REPO_ROOT/package.json" \
+  | sed -E 's/.*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/')}"
+if [ -z "$APP_VERSION" ]; then
+  echo "无法从 package.json 读出版本号" >&2
+  exit 1
+fi
 OUT_DIR="$REPO_ROOT/dist-release"
 CACHE_ROOT="$HOME/.cache/echoteam-build"
 IMAGE=echoteam-android-builder   # 已含 Rust + Node，只需再装 mingw 与 NSIS
 
 mkdir -p "$OUT_DIR" "$CACHE_ROOT/cargo-registry"
 
+# APP_VERSION 必须显式传进容器：下面的容器脚本由单引号包裹，
+# 宿主变量在里面不会展开，漏传就会产出文件名里版本为空的包。
 docker run --rm \
   -v "$REPO_ROOT:/work/EchoTeamClient" \
   -v "$(dirname "$REPO_ROOT")/ui-frame:/work/ui-frame" \
   -v "$OUT_DIR:/work/out" \
   -v "$CACHE_ROOT/cargo-registry:/root/.cargo/registry" \
   -e API_BASE="$API_BASE" \
+  -e APP_VERSION="$APP_VERSION" \
   -e HOST_UID="$(id -u)" \
   -e HOST_GID="$(id -g)" \
   "$IMAGE" \
@@ -85,13 +94,13 @@ docker run --rm \
     echo "=== 4. 收集产物 ==="
     RELEASE=/work/EchoTeamClient/src-tauri/target/x86_64-pc-windows-gnu/release
     cd /work/out
-    cp "$RELEASE/bundle/nsis/EchoTeam_0.1.0_x64-setup.exe" "EchoTeam-0.1.0-windows-x64-setup.exe"
+    cp "$RELEASE/bundle/nsis/EchoTeam_${APP_VERSION}_x64-setup.exe" "EchoTeam-${APP_VERSION}-windows-x64-setup.exe"
     # 免安装版：exe 与 DLL 必须放一起（见文件头注释第 1 条）
     cp "$RELEASE/echoteam-client.exe" EchoTeam.exe
     cp "$RELEASE/WebView2Loader.dll" WebView2Loader.dll
-    zip -q -9 EchoTeam-0.1.0-windows-x64.zip EchoTeam.exe WebView2Loader.dll
+    zip -q -9 "EchoTeam-${APP_VERSION}-windows-x64.zip" EchoTeam.exe WebView2Loader.dll
     rm -f EchoTeam.exe WebView2Loader.dll
-    ls -lh EchoTeam-0.1.0-windows-x64-setup.exe EchoTeam-0.1.0-windows-x64.zip
+    ls -lh "EchoTeam-${APP_VERSION}-windows-x64-setup.exe" "EchoTeam-${APP_VERSION}-windows-x64.zip"
   '
 
 echo

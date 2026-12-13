@@ -5,7 +5,7 @@
 #   scripts/build-macos-dmg.sh                                  # 默认后端地址
 #   scripts/build-macos-dmg.sh http://192.168.31.151:8788        # 指定后端地址
 #
-# 产物：dist-release/EchoTeam-0.1.0-universal.dmg
+# 产物：dist-release/EchoTeam-<版本>-universal.dmg
 #
 # 分三步，每步各自用对应的镜像（见 scripts/docker/*.Dockerfile）：
 #   1. build-macos-cross.sh    → 交叉编译出 arm64 的 .app（echoteam-android-builder）
@@ -18,6 +18,12 @@ set -euo pipefail
 
 API_BASE="${1:-http://192.168.31.151:8788}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+APP_VERSION="${ECHOTEAM_VERSION:-$(grep -m1 '"version"' "$REPO_ROOT/package.json" \
+  | sed -E 's/.*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/')}"
+if [ -z "$APP_VERSION" ]; then
+  echo "无法从 package.json 读出版本号" >&2
+  exit 1
+fi
 OUT_DIR="$REPO_ROOT/dist-release"
 CACHE_ROOT="$HOME/.cache/echoteam-build"
 BUILDER=echoteam-android-builder
@@ -56,7 +62,7 @@ docker run --rm --privileged \
   -v "$REPO_ROOT/scripts/docker/make-dmg.sh:/make-dmg.sh:ro" \
   -v "$OUT_DIR:/release" \
   "$DMG_BUILDER" \
-  bash /make-dmg.sh /release/EchoTeam-universal.app /release/EchoTeam-0.1.0-universal.dmg
+  bash /make-dmg.sh /release/EchoTeam-universal.app /release/EchoTeam-${APP_VERSION}-universal.dmg
 
 echo
-echo "完成：$OUT_DIR/EchoTeam-0.1.0-universal.dmg"
+echo "完成：$OUT_DIR/EchoTeam-${APP_VERSION}-universal.dmg"

@@ -92,8 +92,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleName</key><string>EchoTeam</string>
   <key>CFBundleDisplayName</key><string>EchoTeam</string>
   <key>CFBundleIdentifier</key><string>com.echolab.echoteam</string>
-  <key>CFBundleVersion</key><string>0.1.0</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleVersion</key><string>__APP_VERSION__</string>
+  <key>CFBundleShortVersionString</key><string>__APP_VERSION__</string>
   <key>CFBundleExecutable</key><string>EchoTeam</string>
   <key>CFBundleIconFile</key><string>icon.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -125,6 +125,15 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
+
+# Info.plist 里的版本必须与二进制里的版本一致：plist 是安装包版本，
+# 二进制里的 package_info().version 来自 Cargo.toml，自更新比的是后者。
+# 两者不一致的典型症状是"更新完重启还提示有新版"。
+APP_VERSION="$(grep -m1 '"version"' "$PROJ/package.json" \
+  | sed -E 's/.*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/')"
+[ -n "$APP_VERSION" ] || { echo "读不出 package.json 的版本号"; exit 1; }
+sed -i "s|__APP_VERSION__|$APP_VERSION|g" "$APP/Contents/Info.plist"
+echo "Info.plist 版本：$APP_VERSION"
 
 echo "结构:"
 find "$APP" -type f | sed "s|$OUT/||"
