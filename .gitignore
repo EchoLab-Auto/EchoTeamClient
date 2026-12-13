@@ -30,3 +30,6 @@ dist-ssr/
 
 # Windows 交叉编译的中间产物（免安装包解压在仓库里跑会生成）
 /dist-win/
+
+# macOS SDK 缓存（80 MB，构建镜像时用 bind mount 挂进来，不入库）
+/scripts/docker/.sdk/

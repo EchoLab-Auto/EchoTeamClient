@@ -8,7 +8,7 @@
 # 产物：dist-release/EchoTeam-<版本>-universal.dmg
 #
 # 分三步，每步各自用对应的镜像（见 scripts/docker/*.Dockerfile）：
-#   1. build-macos-cross.sh    → 交叉编译出 arm64 的 .app（echoteam-android-builder）
+#   1. build-macos-cross.sh    → 交叉编译出 arm64 的 .app（echoteam-macos-builder）
 #   2. build-macos-universal.sh → 再编 x86_64 并 lipo 成通用二进制（同上）
 #   3. make-dmg.sh             → 装进 HFS+ 卷并压成 UDZO（echoteam-dmg-builder）
 #
@@ -26,7 +26,16 @@ if [ -z "$APP_VERSION" ]; then
 fi
 OUT_DIR="$REPO_ROOT/dist-release"
 CACHE_ROOT="$HOME/.cache/echoteam-build"
-BUILDER=echoteam-android-builder
+# 专用镜像已含 clang/lld/llvm、解包好的 macOS SDK 与 rcodesign
+# （见 scripts/docker/macos.Dockerfile）。没有它时退回 android 镜像并现场装，
+# 慢十来分钟但不会卡住。
+MACOS_IMAGE=echoteam-macos-builder
+if ! docker image inspect "$MACOS_IMAGE" > /dev/null 2>&1; then
+  echo "未找到 $MACOS_IMAGE，退回 echoteam-android-builder（容器内现装工具链，约十分钟）" >&2
+  echo "建议先执行：docker build -f scripts/docker/macos.Dockerfile -t echoteam-macos-builder ." >&2
+  MACOS_IMAGE=echoteam-android-builder
+fi
+BUILDER="$MACOS_IMAGE"
 DMG_BUILDER=echoteam-dmg-builder
 
 for img in "$BUILDER" "$DMG_BUILDER"; do

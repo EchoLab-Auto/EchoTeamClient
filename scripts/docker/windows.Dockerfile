@@ -14,8 +14,13 @@ ENV DEBIAN_FRONTEND=noninteractive
 # x86_64-pc-windows-gnu 目标靠它产出 PE32+）。
 # nsis：提供 makensis，Tauri 的 bundler 用它生成安装包。
 # zip：免安装包的打包。
+# 只装 x86_64 那套：`mingw-w64` 是元包，会把 i686 与 x86_64 各两种线程模型
+# 全装上（约 200 MB），而我们只需要 64 位——省一半下载时间。
+# posix 线程模型是 Rust std 需要的（win32 模型缺 std::thread 的部分支持）。
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        mingw-w64 \
+        gcc-mingw-w64-x86-64-posix \
+        g++-mingw-w64-x86-64-posix \
+        binutils-mingw-w64-x86-64 \
         nsis \
         zip \
     && rm -rf /var/lib/apt/lists/*

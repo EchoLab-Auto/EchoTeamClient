@@ -31,7 +31,16 @@ set -euo pipefail
 
 API_BASE="${1:-http://192.168.31.151:8788}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-IMAGE="echoteam-android-builder"
+# 专用镜像已含 clang/lld/llvm、解包好的 macOS SDK 与 rcodesign
+# （见 scripts/docker/macos.Dockerfile）。没有它时退回 android 镜像并现场装，
+# 慢十来分钟但不会卡住。
+MACOS_IMAGE=echoteam-macos-builder
+if ! docker image inspect "$MACOS_IMAGE" > /dev/null 2>&1; then
+  echo "未找到 $MACOS_IMAGE，退回 echoteam-android-builder（容器内现装工具链，约十分钟）" >&2
+  echo "建议先执行：docker build -f scripts/docker/macos.Dockerfile -t echoteam-macos-builder ." >&2
+  MACOS_IMAGE=echoteam-android-builder
+fi
+IMAGE="$MACOS_IMAGE"
 SDK_DIR="$HOME/.cache/echoteam-build/macos-sdk"
 SDK_FILE="MacOSX15.4.sdk.tar.xz"
 SDK_URL="https://github.com/joseluisq/macosx-sdks/releases/download/15.4/$SDK_FILE"

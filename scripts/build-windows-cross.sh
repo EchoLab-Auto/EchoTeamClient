@@ -44,7 +44,14 @@ if [ -z "$APP_VERSION" ]; then
 fi
 OUT_DIR="$REPO_ROOT/dist-release"
 CACHE_ROOT="$HOME/.cache/echoteam-build"
-IMAGE=echoteam-android-builder   # 已含 Rust + Node，只需再装 mingw 与 NSIS
+# 专用镜像已含 mingw + NSIS（见 scripts/docker/windows.Dockerfile）。
+# 没有它时退回 android 镜像并现场装工具链——慢，但至少不会卡住。
+IMAGE=echoteam-windows-builder
+if ! docker image inspect "$IMAGE" > /dev/null 2>&1; then
+  echo "未找到 $IMAGE，退回 echoteam-android-builder（会在容器里现装 mingw/NSIS，约十分钟）" >&2
+  echo "建议先执行：docker build -f scripts/docker/windows.Dockerfile -t echoteam-windows-builder ." >&2
+  IMAGE=echoteam-android-builder
+fi
 
 mkdir -p "$OUT_DIR" "$CACHE_ROOT/cargo-registry"
 
