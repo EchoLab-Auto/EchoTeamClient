@@ -29,6 +29,7 @@ import type {
   SearchHit,
   ServerInfo,
   StorageUsage,
+  TeamView,
   UnreadCount,
   UpdateRelease,
   UploadResponse,
@@ -459,6 +460,71 @@ export function rotateAgentToken(memberId: string): Promise<{ token: string }> {
   return request<{ token: string }>(`/api/agents/${encodeURIComponent(memberId)}/token`, {
     method: 'POST',
   })
+}
+
+// ─────────────────────────── 团队（组织的部门树）───────────────────────────
+
+export function listTeams(): Promise<TeamView[]> {
+  return request<TeamView[]>('/api/teams')
+}
+
+export function createTeam(input: {
+  name: string
+  parent_id?: string | null
+  description?: string
+}): Promise<TeamView> {
+  return request<TeamView>('/api/teams', { method: 'POST', body: input })
+}
+
+/**
+ * 改团队。**区分"不改"与"清空"**：
+ *
+ * - 字段省略（`undefined`）= 不改；
+ * - 字段传 `null` = 清空（`lead_id` 去掉负责人 / `parent_id` 提到顶层）。
+ *
+ * 服务端用 `Option<Option<T>>` 表达同一件事，两边必须一致——否则"清空负责人"
+ * 这个动作在界面上做了却没有效果，而且不报错。
+ */
+export function updateTeam(
+  teamId: string,
+  input: {
+    name?: string
+    description?: string
+    lead_id?: string | null
+    parent_id?: string | null
+  },
+): Promise<TeamView> {
+  return request<TeamView>(`/api/teams/${encodeURIComponent(teamId)}`, {
+    method: 'PATCH',
+    body: input,
+  })
+}
+
+export function deleteTeam(
+  teamId: string,
+): Promise<{ deleted: number; removed_sub_teams: number }> {
+  return request<{ deleted: number; removed_sub_teams: number }>(
+    `/api/teams/${encodeURIComponent(teamId)}`,
+    { method: 'DELETE' },
+  )
+}
+
+export function listTeamMembers(teamId: string): Promise<Member[]> {
+  return request<Member[]>(`/api/teams/${encodeURIComponent(teamId)}/members`)
+}
+
+export function addTeamMember(teamId: string, memberId: string): Promise<Member[]> {
+  return request<Member[]>(`/api/teams/${encodeURIComponent(teamId)}/members`, {
+    method: 'POST',
+    body: { member_id: memberId },
+  })
+}
+
+export function removeTeamMember(teamId: string, memberId: string): Promise<Member[]> {
+  return request<Member[]>(
+    `/api/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(memberId)}`,
+    { method: 'DELETE' },
+  )
 }
 
 export function listApprovals(status?: string): Promise<ApprovalView[]> {

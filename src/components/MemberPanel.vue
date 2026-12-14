@@ -7,6 +7,7 @@
  * 用卡片形态展示能力标签，人类成员保持单行紧凑。
  *
  * M1 起这里还是两个"人员自助"入口的落点：
+ * - 「组织架构」→ TeamManageModal（团队树；所有人可看，写操作要 owner/admin）；
  * - 「管理成员」→ MemberManageModal（仅 owner/admin 可见，服务端仍会再校验）；
  * - 自己那一行的「修改密码」→ 本地弹窗（设置抽屉由 M4 负责，改密不放那边，
  *   避免两个 agent 同时改同一个文件）。
@@ -29,6 +30,7 @@ import { agentActivityOf, membersOfChannel } from '../stores/channels'
 import { session } from '../stores/session'
 import { initialsOf } from '../utils/format'
 import MemberManageModal from './MemberManageModal.vue'
+import TeamManageModal from './TeamManageModal.vue'
 
 const props = defineProps<{ channel: Channel | null }>()
 
@@ -88,6 +90,8 @@ function activeTasksOf(member: Member): number {
 const me = computed(() => session.me)
 const canManageMembers = computed(() => me.value?.role === 'owner' || me.value?.role === 'admin')
 const showManage = ref(false)
+/** 组织架构弹窗（团队树）。 */
+const showTeams = ref(false)
 
 /**
  * 自己是否在当前频道的成员列表里。
@@ -166,6 +170,16 @@ async function submitPassword(): Promise<void> {
         @click="openPasswordModal"
       >
         <NeumorphismIcon name="lock" size="xs" />
+      </NeumorphismButton>
+      <NeumorphismButton
+        variant="ghost"
+        shape="square"
+        :size="26"
+        title="组织架构：团队（部门）树、负责人、团队成员"
+        aria-label="组织架构"
+        @click="showTeams = true"
+      >
+        <NeumorphismIcon name="network" size="xs" />
       </NeumorphismButton>
       <NeumorphismButton
         v-if="canManageMembers"
@@ -277,6 +291,7 @@ async function submitPassword(): Promise<void> {
     </div>
 
     <MemberManageModal v-model="showManage" />
+    <TeamManageModal v-model="showTeams" />
 
     <NeumorphismModal
       v-model="showPassword"

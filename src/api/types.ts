@@ -75,6 +75,26 @@ export interface Member {
   agent?: AgentProfile | null
 }
 
+/**
+ * 组织内的团队（对齐飞书的「部门」）。
+ *
+ * 树形：`parent_id` 为 `null` 表示顶层团队。**扁平返回**（服务端就是这样给的），
+ * 客户端按 `parent_id` 建索引再渲染——拖拽、折叠、按节点过滤都要那张表。
+ */
+export interface TeamView {
+  id: string
+  parent_id: string | null
+  name: string
+  description: string
+  /** 同级排序（小的在前）。 */
+  position: number
+  /** 负责人（已解析成成员档案）；`null` = 没设。 */
+  lead?: Member | null
+  /** **直接**成员数（不含子团队，与飞书的部门人数口径一致）。 */
+  member_count: number
+  created_at: number
+}
+
 export interface Workspace {
   id: string
   name: string
