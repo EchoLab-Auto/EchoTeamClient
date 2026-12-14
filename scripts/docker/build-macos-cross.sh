@@ -47,7 +47,14 @@ export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="\
   -Clink-arg=-Wl,-platform_version,macos,11.0,15.4"
 
 echo "=== 1. 准备工作 ==="
-apt-get update -qq && apt-get install -y -qq --no-install-recommends clang lld llvm zip > /dev/null
+# 工具链已经在镜像里了（echoteam-macos-builder 是 BuildKit 构建时装的）。
+# 每次构建都 apt-get update 是历史遗留：既慢（十秒级）又会在镜像源抖动时
+# 把整个构建卡死（实测：apt 的 http 方法挂了 8 分钟不动，CPU 0.06%）。
+# 只在缺工具时才装 —— 与 build-windows-cross.sh 的写法一致。
+if ! command -v clang >/dev/null || ! command -v lld >/dev/null \
+   || ! command -v llvm-ar >/dev/null || ! command -v zip >/dev/null; then
+  apt-get update -qq && apt-get install -y -qq --no-install-recommends clang lld llvm zip > /dev/null
+fi
 mkdir -p "$SDK"
 [ -f "$SDK/SDKSettings.json" ] || tar -xf /sdk/MacOSX15.4.sdk.tar.xz -C "$SDK" --strip-components=1
 rustup target add "$TARGET" > /dev/null 2>&1
