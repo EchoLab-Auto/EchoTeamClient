@@ -34,21 +34,29 @@ import {
   NeumorphismInput,
   NeumorphismModal,
   NeumorphismSelect,
+  NeumorphismTabs,
   NeumorphismTag,
   useToast,
 } from '@echolab-auto/ui-frame'
 import type { NeumorphismSelectOption } from '@echolab-auto/ui-frame'
 import {
+  addGroupMember,
   addTeamMember,
+  createGroup,
   createTeam,
+  deleteGroup,
   deleteTeam,
   errorMessage,
+  listGroupMembers,
+  listGroups,
   listTeamMembers,
   listTeams,
+  removeGroupMember,
   removeTeamMember,
+  updateGroup,
   updateTeam,
 } from '../api/http'
-import type { Member, TeamView } from '../api/types'
+import type { GroupView, Member, TeamView } from '../api/types'
 import { channelState } from '../stores/channels'
 import { session } from '../stores/session'
 import { initialsOf } from '../utils/format'
@@ -62,6 +70,24 @@ const open = computed({
   get: () => props.modelValue,
   set: (value: boolean) => emit('update:modelValue', value),
 })
+
+/**
+ * 当前标签：团队（部门树）与用户组是两套东西——
+ *
+ * | | 团队 | 用户组 |
+ * |---|---|---|
+ * | 形状 | 树，有负责人 | 扁平，无层级 |
+ * | 语义 | 组织归属 | 批量授权/通知的对象 |
+ *
+ * 放在同一个弹窗的两个标签里，是因为它们是同一件事的两面（"组织怎么分组"），
+ * 而不是因为它们结构相似——后者并不成立。
+ */
+const tab = ref('teams')
+
+const ORG_TABS = [
+  { key: 'teams', label: '团队（部门）' },
+  { key: 'groups', label: '用户组' },
+]
 
 const me = computed(() => session.me)
 const canManage = computed(() => me.value?.role === 'owner' || me.value?.role === 'admin')
@@ -162,6 +188,7 @@ watch(
       newParent.value = ''
       void reload()
       void loadSelectedMembers()
+      void reloadGroups()
     }
   },
 )
@@ -384,6 +411,184 @@ async function removeMember(member: Member): Promise<void> {
   }
 }
 
+// ─────────────────────────── 用户组 ───────────────────────────
+//
+// 与团队那一侧刻意保持结构相似（左上列表 + 右侧详情），但语义完全不同：
+// 没有层级、没有负责人、名称全组织唯一、删除不级联。共用一套 UI 只是省了
+// 一点样式，逻辑上没有任何可复用的判断。
+
+const groups = ref<GroupView[]>([])
+const groupsLoading = ref(false)
+const groupsError = ref('')
+const selectedGroupId = ref<string | null>(null)
+const selectedGroup = computed<GroupView | null>(
+  () => groups.value.find(group => group.id === selectedGroupId.value) ?? null,
+)
+
+async function reloadGroups(): Promise<void> {
+  groupsLoading.value = true
+  groupsError.value = ''
+  try {
+    groups.value = await listGroups()
+    if (selectedGroupId.value !== null && !groups.value.some(g => g.id === selectedGroupId.value)) {
+      selectedGroupId.value = null
+    }
+    if (selectedGroupId.value === null && groups.value.length > 0) {
+      selectedGroupId.value = groups.value[0]!.id
+    }
+  } catch (cause) {
+    groupsError.value = errorMessage(cause)
+  } finally {
+    groupsLoading.value = false
+  }
+}
+
+// 新建
+const newGroupName = ref('')
+const creatingGroup = ref(false)
+const groupDraftError = ref('')
+
+async function submitCreateGroup(): Promise<void> {
+  if (creatingGroup.value) return
+  groupDraftError.value = ''
+  const name = newGroupName.value.trim()
+  if (name === '') {
+    groupDraftError.value = '请输入用户组名'
+    return
+  }
+  creatingGroup.value = true
+  try {
+    const created = await createGroup({ name })
+    newGroupName.value = ''
+    await reloadGroups()
+    selectedGroupId.value = created.id
+    toast.addToast({ message: `已创建「${created.name}」`, type: 'success' })
+  } catch (cause) {
+    groupDraftError.value = errorMessage(cause)
+  } finally {
+    creatingGroup.value = false
+  }
+}
+
+// 编辑选中组
+const groupName = ref('')
+const groupDescription = ref('')
+const savingGroup = ref(false)
+const groupEditError = ref('')
+
+function resetGroupDraft(): void {
+  groupName.value = selectedGroup.value?.name ?? ''
+  groupDescription.value = selectedGroup.value?.description ?? ''
+  groupEditError.value = ''
+}
+
+async function saveGroup(): Promise<void> {
+  const group = selectedGroup.value
+  if (group === null || savingGroup.value) return
+  savingGroup.value = true
+  groupEditError.value = ''
+  try {
+    const name = groupName.value.trim()
+    await updateGroup(group.id, {
+      ...(name !== group.name && name !== '' ? { name } : {}),
+      ...(groupDescription.value !== group.description
+        ? { description: groupDescription.value }
+        : {}),
+    })
+    await reloadGroups()
+    toast.addToast({ message: '已保存', type: 'success' })
+  } catch (cause) {
+    groupEditError.value = errorMessage(cause)
+  } finally {
+    savingGroup.value = false
+  }
+}
+
+// 组成员
+const groupMembers = ref<Member[]>([])
+const groupMembersLoading = ref(false)
+const addGroupMemberPick = ref('')
+
+async function loadGroupMembers(): Promise<void> {
+  const group = selectedGroup.value
+  if (group === null) {
+    groupMembers.value = []
+    return
+  }
+  groupMembersLoading.value = true
+  try {
+    groupMembers.value = await listGroupMembers(group.id)
+  } catch (cause) {
+    toast.addToast({ message: errorMessage(cause), type: 'error' })
+    groupMembers.value = []
+  } finally {
+    groupMembersLoading.value = false
+  }
+}
+
+// 放在 `groupMembers` 等 ref 之后：`immediate: true` 会在 setup 期间同步执行，
+// 提前定义会让它访问到还没初始化的 `const`（TDZ，运行时报
+// "Cannot access '…' before initialization"，且只在打开弹窗时炸）。
+watch(selectedGroup, () => {
+  resetGroupDraft()
+  void loadGroupMembers()
+}, { immediate: true })
+
+const addableGroupMembers = computed<NeumorphismSelectOption[]>(() => {
+  const present = new Set(groupMembers.value.map(member => member.id))
+  return allMembers.value
+    .filter(member => !present.has(member.id))
+    .map(member => ({
+      label: `${member.display_name}（@${member.username}）`,
+      value: member.id,
+    }))
+})
+
+async function addToGroup(): Promise<void> {
+  const group = selectedGroup.value
+  const memberId = addGroupMemberPick.value
+  if (group === null || memberId === '') return
+  try {
+    groupMembers.value = await addGroupMember(group.id, memberId)
+    addGroupMemberPick.value = ''
+    await reloadGroups()
+  } catch (cause) {
+    toast.addToast({ message: errorMessage(cause), type: 'error' })
+  }
+}
+
+async function removeFromGroup(member: Member): Promise<void> {
+  const group = selectedGroup.value
+  if (group === null) return
+  try {
+    groupMembers.value = await removeGroupMember(group.id, member.id)
+    await reloadGroups()
+  } catch (cause) {
+    toast.addToast({ message: errorMessage(cause), type: 'error' })
+  }
+}
+
+// 删除组
+const confirmingGroupDelete = ref(false)
+const deleteGroupBusy = ref(false)
+
+async function runDeleteGroup(): Promise<void> {
+  const group = selectedGroup.value
+  if (group === null || deleteGroupBusy.value) return
+  deleteGroupBusy.value = true
+  try {
+    await deleteGroup(group.id)
+    confirmingGroupDelete.value = false
+    selectedGroupId.value = null
+    await reloadGroups()
+    toast.addToast({ message: `已删除「${group.name}」`, type: 'success' })
+  } catch (cause) {
+    toast.addToast({ message: errorMessage(cause), type: 'error' })
+  } finally {
+    deleteGroupBusy.value = false
+  }
+}
+
 // ─────────────────────────── 删除 ───────────────────────────
 
 const confirmingDelete = ref(false)
@@ -433,7 +638,14 @@ async function runDelete(): Promise<void> {
 
 <template>
   <NeumorphismModal v-model="open" title="组织架构" :size="820" :footer="false">
-    <div class="org">
+    <div class="org-wrap">
+      <NeumorphismTabs v-model="tab" :tabs="ORG_TABS" :size="13">
+        <template #default>
+          <span />
+        </template>
+      </NeumorphismTabs>
+
+      <div v-if="tab === 'teams'" class="org">
       <!-- ─── 左：树 ─── -->
       <aside class="org__tree" aria-label="团队树">
         <div class="org__tree-head">
@@ -452,7 +664,7 @@ async function runDelete(): Promise<void> {
         <p v-else-if="loading && teams.length === 0" class="org__hint">加载中…</p>
 
         <p v-else-if="teams.length === 0" class="org__hint">
-          还没有团队。用右下的输入框建第一个——团队是组织的基本单位，成员可以
+          还没有团队。用左下的输入框建第一个——团队是组织的基本单位，成员可以
           同时属于多个团队。
         </p>
 
@@ -660,7 +872,192 @@ async function runDelete(): Promise<void> {
           </div>
         </template>
       </section>
+      </div>
+
+      <!-- ─── 用户组（扁平，无层级）────────────── -->
+      <div v-else class="org">
+        <aside class="org__tree" aria-label="用户组列表">
+          <div class="org__tree-head">
+            <span class="org__tree-title">用户组</span>
+            <span class="org__tree-count">{{ groups.length }}</span>
+          </div>
+
+          <NeumorphismAlert
+            v-if="groupsError"
+            type="error"
+            title="加载失败"
+            :message="groupsError"
+            :closable="false"
+          />
+          <p v-else-if="groupsLoading && groups.length === 0" class="org__hint">加载中…</p>
+          <p v-else-if="groups.length === 0" class="org__hint">
+            还没有用户组。用户组是<strong>跨部门</strong>的一批人——用于批量授权或通知，
+            与团队（部门）的层级无关。
+          </p>
+
+          <ul v-else class="org__tree-list">
+            <li
+              v-for="group in groups"
+              :key="group.id"
+              class="org__node"
+              :class="{ 'org__node--active': group.id === selectedGroupId }"
+              @click="selectedGroupId = group.id"
+            >
+              <span class="org__node-name">{{ group.name }}</span>
+              <NeumorphismTag v-if="group.member_count > 0" variant="info" :size="10" rounded>
+                {{ group.member_count }}
+              </NeumorphismTag>
+            </li>
+          </ul>
+
+          <div v-if="canManage" class="org__create">
+            <NeumorphismInput
+              v-model="newGroupName"
+              :size="34"
+              placeholder="新用户组名"
+              @keydown.enter="submitCreateGroup"
+            />
+            <NeumorphismButton
+              variant="primary"
+              :size="34"
+              :loading="creatingGroup"
+              :disabled="creatingGroup"
+              @click="submitCreateGroup"
+            >
+              创建
+            </NeumorphismButton>
+          </div>
+          <p v-if="groupDraftError" class="org__error">{{ groupDraftError }}</p>
+        </aside>
+
+        <section class="org__detail" aria-label="用户组详情">
+          <p v-if="selectedGroup === null" class="org__hint">
+            从左边选一个用户组查看详情；或者直接建一个新的。
+          </p>
+
+          <template v-else>
+            <header class="org__detail-head">
+              <h3 class="org__detail-title">{{ selectedGroup.name }}</h3>
+              <NeumorphismButton
+                v-if="canManage"
+                class="org__danger"
+                variant="ghost"
+                :size="26"
+                @click="confirmingGroupDelete = true"
+              >
+                <NeumorphismIcon name="trash" size="xs" />
+                删除
+              </NeumorphismButton>
+            </header>
+
+            <div class="org__section">
+              <div class="org__field">
+                <span class="org__label">名称</span>
+                <NeumorphismInput v-model="groupName" :size="34" :disabled="!canManage" />
+              </div>
+              <div class="org__field">
+                <span class="org__label">描述</span>
+                <NeumorphismInput
+                  v-model="groupDescription"
+                  :size="34"
+                  :disabled="!canManage"
+                  placeholder="这组人是干什么的"
+                />
+              </div>
+              <p class="org__note">
+                用户组名在<strong>整个组织内唯一</strong>——它没有层级，重名就无法指认。
+              </p>
+
+              <NeumorphismAlert
+                v-if="groupEditError"
+                type="error"
+                title="保存失败"
+                :message="groupEditError"
+                :closable="false"
+              />
+              <div v-if="canManage" class="org__actions">
+                <NeumorphismButton
+                  variant="primary"
+                  :size="34"
+                  :loading="savingGroup"
+                  :disabled="savingGroup"
+                  @click="saveGroup"
+                >
+                  保存名称与描述
+                </NeumorphismButton>
+              </div>
+            </div>
+
+            <div class="org__section">
+              <div class="org__section-head">
+                <span class="org__section-title">成员 · {{ groupMembers.length }}</span>
+                <span class="org__note org__note--inline">可以来自任何团队</span>
+              </div>
+
+              <p v-if="groupMembersLoading" class="org__hint">加载中…</p>
+              <p v-else-if="groupMembers.length === 0" class="org__hint">这个组还没有人。</p>
+
+              <ul v-else class="org__members">
+                <li v-for="member in groupMembers" :key="member.id" class="org__member">
+                  <NeumorphismAvatar :initials="initialsOf(member.display_name)" :size="26" shape="circle" />
+                  <span class="org__member-name">{{ member.display_name }}</span>
+                  <span class="org__member-username">@{{ member.username }}</span>
+                  <NeumorphismTag v-if="member.kind === 'agent'" variant="primary" :size="10" rounded>
+                    Agent
+                  </NeumorphismTag>
+                  <NeumorphismButton
+                    v-if="canManage"
+                    variant="ghost"
+                    shape="square"
+                    :size="24"
+                    title="移出用户组"
+                    aria-label="移出用户组"
+                    @click="removeFromGroup(member)"
+                  >
+                    <NeumorphismIcon name="close" size="xs" />
+                  </NeumorphismButton>
+                </li>
+              </ul>
+
+              <div v-if="canManage" class="org__add-member">
+                <NeumorphismSelect
+                  v-model="addGroupMemberPick"
+                  :size="34"
+                  :options="addableGroupMembers"
+                  placeholder="选择成员加入"
+                  aria-label="选择成员加入用户组"
+                />
+                <NeumorphismButton
+                  variant="primary"
+                  :size="34"
+                  :disabled="addGroupMemberPick === ''"
+                  @click="addToGroup"
+                >
+                  加入
+                </NeumorphismButton>
+              </div>
+              <p v-if="canManage && addableGroupMembers.length === 0" class="org__note">
+                组织里所有人都在这个用户组里了。
+              </p>
+            </div>
+          </template>
+        </section>
+      </div>
     </div>
+  </NeumorphismModal>
+
+  <NeumorphismModal
+    v-model="confirmingGroupDelete"
+    title="删除用户组"
+    :size="420"
+    :footer="true"
+    confirm-label="删除"
+    cancel-label="取消"
+    @confirm="runDeleteGroup"
+  >
+    <p class="org__confirm">
+      确定删除「{{ selectedGroup?.name }}」？组里的成员不受影响，但这个组会消失。
+    </p>
   </NeumorphismModal>
 
   <NeumorphismModal
@@ -677,6 +1074,12 @@ async function runDelete(): Promise<void> {
 </template>
 
 <style scoped lang="scss">
+.org-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--et-gap-block);
+}
+
 .org {
   display: flex;
   gap: var(--et-gap-section);

@@ -95,6 +95,20 @@ export interface TeamView {
   created_at: number
 }
 
+/**
+ * 用户组（对齐飞书的「用户组」）：一批成员的**扁平**集合。
+ *
+ * 与 [`TeamView`] 是两套东西：团队是组织归属的树，用户组是批量授权/通知的
+ * 对象，能跨部门。所以这里没有 `parent_id`、没有 `lead`。
+ */
+export interface GroupView {
+  id: string
+  name: string
+  description: string
+  member_count: number
+  created_at: number
+}
+
 export interface Workspace {
   id: string
   name: string

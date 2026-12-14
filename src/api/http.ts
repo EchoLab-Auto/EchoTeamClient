@@ -19,6 +19,7 @@ import type {
   ChannelUnread,
   CreateChannelRequest,
   E2eeIdentity,
+  GroupView,
   HealthResponse,
   LoginResponse,
   Member,
@@ -523,6 +524,56 @@ export function addTeamMember(teamId: string, memberId: string): Promise<Member[
 export function removeTeamMember(teamId: string, memberId: string): Promise<Member[]> {
   return request<Member[]>(
     `/api/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(memberId)}`,
+    { method: 'DELETE' },
+  )
+}
+
+// ─────────────────────────── 用户组（跨部门的扁平集合）───────────────────────────
+//
+// 与 `teams` 那组是平行关系而不是特例：用户组没有层级、没有负责人、删除不
+// 级联。共用端点会让每个 handler 先判"这是哪种"，而返回形状本来就不同。
+
+export function listGroups(): Promise<GroupView[]> {
+  return request<GroupView[]>('/api/groups')
+}
+
+export function createGroup(input: {
+  name: string
+  description?: string
+}): Promise<GroupView> {
+  return request<GroupView>('/api/groups', { method: 'POST', body: input })
+}
+
+export function updateGroup(
+  groupId: string,
+  input: { name?: string; description?: string },
+): Promise<GroupView> {
+  return request<GroupView>(`/api/groups/${encodeURIComponent(groupId)}`, {
+    method: 'PATCH',
+    body: input,
+  })
+}
+
+export function deleteGroup(groupId: string): Promise<{ deleted: boolean }> {
+  return request<{ deleted: boolean }>(`/api/groups/${encodeURIComponent(groupId)}`, {
+    method: 'DELETE',
+  })
+}
+
+export function listGroupMembers(groupId: string): Promise<Member[]> {
+  return request<Member[]>(`/api/groups/${encodeURIComponent(groupId)}/members`)
+}
+
+export function addGroupMember(groupId: string, memberId: string): Promise<Member[]> {
+  return request<Member[]>(`/api/groups/${encodeURIComponent(groupId)}/members`, {
+    method: 'POST',
+    body: { member_id: memberId },
+  })
+}
+
+export function removeGroupMember(groupId: string, memberId: string): Promise<Member[]> {
+  return request<Member[]>(
+    `/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}`,
     { method: 'DELETE' },
   )
 }
