@@ -85,7 +85,7 @@ function channelIcon(channel: Channel): 'message' | 'lock' | 'users' {
 /**
  * 进入聊天。
  *
- * 只在这里 setCurrentChannel，AppShell 那边只负责切页面——导航���态（我在哪一页）
+ * 只在这里 setCurrentChannel，AppShell 那边只负责切页面——导航状态（我在哪一页）
  * 与数据状态（我在哪个频道）分开，是为了让"返回列表"不必清空频道：用户从聊天
  * 返回后，那个频道仍是"上次看的"，再进去时消息与滚动位置都还在。
  */

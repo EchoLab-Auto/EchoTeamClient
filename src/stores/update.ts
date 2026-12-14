@@ -60,6 +60,27 @@ export type UpdatePhase =
   | 'installing'
   | 'error'
 
+/**
+ * 一次「点更新」的结果留痕。
+ *
+ * 为什么单独存一份而不是只看 `error`：**error 会被 receive() 抹掉**。
+ * WS 每次重连 → announceClient → 服务端重推 update_available → receive()，
+ * 而 receive() 原来会把 `error` 清成 null、`phase` 重置成 available。
+ * 于是用户刚看到的错误文本几百毫秒后就没了，诊断面板上什么都看不到——
+ * 用户报告的"诊断似乎没用"就是这条。
+ *
+ * 这份记录不参与状态机，只给诊断面板看。
+ */
+export interface UpdateAttempt {
+  /** Date.now() */
+  at: number
+  ok: boolean
+  /** 成功时是一句结果描述；失败时是错误原文。 */
+  message: string
+  /** 当时的 phase，便于对照。 */
+  phase: UpdatePhase
+}
+
 export interface UpdateState {
   phase: UpdatePhase
   /** 服务端说该升到哪个版本；`null` = 当前没有可用更新。 */
@@ -80,6 +101,8 @@ export interface UpdateState {
    * "安装界面开过了、取消的话可以再点一次"。
    */
   notice: string | null
+  /** 最近一次「点更新」的结果（见 UpdateAttempt 的说明）。 */
+  lastAttempt: UpdateAttempt | null
 }
 
 export const update = reactive<UpdateState>({
@@ -91,6 +114,7 @@ export const update = reactive<UpdateState>({
   error: null,
   dismissedVersion: null,
   notice: null,
+  lastAttempt: null,
 })
 
 // ─────────────────────────── 身份探测 ───────────────────────────
@@ -248,6 +272,18 @@ export function receive(release: UpdateRelease): void {
   if (update.phase === 'downloading' || update.phase === 'installing') return
   if (release.version === update.dismissedVersion) return
   update.release = release
+
+  /*
+   * 已经处于 error：只更新发行信息，**不动 phase / error**。
+   *
+   * WS 每次重连，服务端都会重推 update_available（notify_conn 在收到
+   * client_hello 后调用）——原来的实现会在这里把 error 清成 null、phase
+   * 重置成 available，用户刚看到的失败原因就此消失，诊断里也看不到。
+   *
+   * 停在 error 不会把人困住：横幅上仍有「重试」，`apply()` 会重新走一遍。
+   */
+  if (update.phase === 'error') return
+
   update.error = null
   update.progress = null
   update.downloaded = 0
@@ -278,10 +314,32 @@ export async function apply(): Promise<boolean> {
   if (release === null) return false
   update.error = null
 
+  let ok: boolean
   if (flavor() === 'web') {
-    return reloadShell(release.version)
+    ok = reloadShell(release.version)
+  } else {
+    ok = await installDesktop(release)
   }
-  return installDesktop(release)
+
+  /*
+   * 留痕：这次「点更新」是成是败、错误原文是什么。
+   *
+   * 只在内存里存着（不落盘）：它的价值是"用户点完紧接着去看诊断"这一步
+   * 能对上号；重启之后就作废了——那是另一轮尝试，旧结果没有参考意义。
+   */
+  update.lastAttempt = {
+    at: Date.now(),
+    ok,
+    message: ok
+      ? isAndroid
+        ? '已拉起系统安装器'
+        : flavor() === 'web'
+          ? '已刷新页面'
+          : '已开始安装'
+      : (update.error ?? '未知原因'),
+    phase: update.phase,
+  }
+  return ok
 }
 
 /**
@@ -463,4 +521,6 @@ export function reset(): void {
   update.total = 0
   update.error = null
   update.dismissedVersion = null
+  // 换账号了，上一个身份的更新尝试记录不该跟过来
+  update.lastAttempt = null
 }

@@ -28,7 +28,7 @@ import { computed, ref } from 'vue'
 import { NeumorphismAlert, NeumorphismButton, NeumorphismIcon } from '@echolab-auto/ui-frame'
 import { apiBase } from '../api/base'
 import { getToken } from '../api/http'
-import { appBuild, appVersion, flavor, isAndroid, isDesktop, identity, update } from '../stores/update'
+import { appBuild, appVersion, apply, flavor, isAndroid, isDesktop, identity, update } from '../stores/update'
 
 interface Probe {
   name: string
@@ -39,6 +39,34 @@ interface Probe {
 const running = ref(false)
 const probes = ref<Probe[]>([])
 const copied = ref(false)
+const retrying = ref(false)
+
+/** 上一次「点更新」的结果摘要（没有就返回 null）。诊断里单独一行显示。 */
+const lastAttemptText = computed(() => {
+  const a = update.lastAttempt
+  if (a === null) return null
+  const time = new Date(a.at).toLocaleTimeString()
+  return `${a.ok ? '成功' : '失败'} @ ${time}　${a.message}`
+})
+
+/**
+ * 在诊断面板里再点一次更新。
+ *
+ * 与横幅上的「立即更新」是同一个 `apply()`——这里多一个入口是因为：失败后
+ * 用户多半正开着设置看诊断，不必退出去找横幅（横幅在移动端主页可能被
+ * 页面挡住，在桌面也可能被 dismiss 掉）。
+ */
+async function retry(): Promise<void> {
+  if (retrying.value) return
+  retrying.value = true
+  try {
+    await apply()
+  } finally {
+    retrying.value = false
+    // 重新跑一遍探测，让「更新状态机」那行反映刚才这次尝试
+    await run()
+  }
+}
 
 /** 拼出与被诊断对象一致的地址（与服务端登记项对得上才叫"看得懂"） */
 const base = computed(() => {
@@ -164,6 +192,20 @@ async function run(): Promise<void> {
     }${update.notice === null ? '' : `　提示：${update.notice}`}`,
   })
 
+  // ── 7. 上一次「点更新」的结果 ──
+  /*
+   * 单独一行、不受状态机影响：`phase` 会被服务端的 update_available 帧重置
+   * （WS 每次重连都会推一次），但这一条不会——它记的是"用户实际点了之后
+   * 发生了什么"。用户报"更新失败"时，这一行才是关键证据。
+   */
+  list.push({
+    name: '上一次更新尝试',
+    ok: update.lastAttempt === null ? null : update.lastAttempt.ok,
+    detail:
+      lastAttemptText.value ??
+      '还没有点过「立即更新」。点一次之后这里会记下成功还是失败、以及失败原因。',
+  })
+
   probes.value = list
   running.value = false
 }
@@ -229,6 +271,18 @@ async function copy(): Promise<void> {
 
       <NeumorphismButton variant="raised" :size="40" class="diag__copy" @click="copy">
         {{ copied ? '已复制' : '复制诊断报告' }}
+      </NeumorphismButton>
+
+      <!-- 有可用更新时才给这个按钮：没有 release 时 apply() 直接返回 false -->
+      <NeumorphismButton
+        v-if="update.release !== null"
+        variant="ghost"
+        :size="40"
+        class="diag__copy"
+        :loading="retrying"
+        @click="retry"
+      >
+        再试一次更新（{{ update.release.version }}）
       </NeumorphismButton>
     </div>
 

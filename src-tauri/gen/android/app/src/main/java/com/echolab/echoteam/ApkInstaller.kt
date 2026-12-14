@@ -122,6 +122,17 @@ object ApkInstaller {
 
             context.startActivity(intent)
             ""
+        } catch (e: android.content.ActivityNotFoundException) {
+            /*
+             * 系统里没有能接这个 intent 的 Activity：定制 ROM 把安装器改名
+             * 或禁用了就是这样。单独接住它，给一句说得清的话——不然会被
+             * 下面的泛 catch 变成"拉起安装器失败：…"，用户看不出所以然。
+             *
+             * 不用 `resolveActivity` 预先判断：Android 11+ 的 package
+             * visibility 默认看不到别的包，要另加 <queries> 才准，否则会
+             * 误判成"没有安装器"（比这句 catch 更糟）。
+             */
+            "系统里找不到能安装 APK 的应用（安装器可能被禁用或精简）"
         } catch (e: IllegalArgumentException) {
             // FileProvider 找不到匹配的 root：file_paths.xml 里没覆盖这个路径
             "安装包不在可共享目录内（FileProvider 未覆盖）：${e.message}"

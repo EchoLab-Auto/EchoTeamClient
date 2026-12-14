@@ -1178,7 +1178,7 @@ async function runDelete(): Promise<void> {
   border-top: 1px solid var(--nm-shadow-dark);
 }
 
-/* ─���─ 右：详情 ─── */
+/* ─── 右：详情 ─── */
 
 .org__detail {
   display: flex;
