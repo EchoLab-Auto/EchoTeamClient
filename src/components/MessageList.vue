@@ -162,6 +162,13 @@ onMounted(async () => {
   // 四边同值：原来这里是 16/12/24（上 16、下 24、左右 12，三个值），
   // 看不出理由，只是历史上三次不同理由各自加了一层。现在与卡片内边距同量纲。
   padding: var(--et-pad-panel);
+  /*
+   * 宽屏：左右内边距随宽度增大，把内容列夹在 --et-content-max 并居中。
+   * 用 max() 而不是媒体查询：窄屏时 (100% - max)/2 是负数，max 取回 12 ——
+   * 两种情况一条规则，不需要记断点。
+   */
+  padding-left: max(var(--et-pad-panel), calc((100% - var(--et-content-max)) / 2));
+  padding-right: max(var(--et-pad-panel), calc((100% - var(--et-content-max)) / 2));
   background-color: var(--nm-chat-tray-bg);
   // 凹陷滚动井：与新拟态的凸起卡片形成"内容在井里"的层次
   box-shadow:

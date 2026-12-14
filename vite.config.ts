@@ -42,6 +42,20 @@ export default defineConfig({
       '/api': { target: BACKEND, changeOrigin: true },
       '/ws': { target: BACKEND, ws: true, changeOrigin: true },
     },
+    /*
+     * 不监听构建产物目录。
+     *
+     * Vite 默认监听整个项目根目录，于是 `src-tauri/gen/android/app/build`
+     * 里那些 Gradle 中间产物（几万个小文件）也被塞进 chokidar——实测触发
+     * `ENOSPC: System limit for number of file watchers reached`，dev server
+     * 直接崩掉，而且是在**没有任何源码改动**的情况下（只要跑过一次 Android
+     * 构建就会留下这些文件）。
+     *
+     * 这些目录与前端源码无关，不监听它们不会有任何损失。
+     */
+    watch: {
+      ignored: ['**/src-tauri/**', '**/dist/**', '**/dist-release/**', '**/node_modules/**'],
+    },
   },
   // `npm run preview` 与 dev 使用同一套代理：本地验收生产构建时，
   // /api 与 /ws 仍然打到同一个后端，不需要另起反向代理。

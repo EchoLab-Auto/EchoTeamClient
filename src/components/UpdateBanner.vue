@@ -275,7 +275,7 @@ const state = update as UpdateState
 
 .update-bar__meter {
   flex-shrink: 0;
-  font-size: 11px;
+  font-size: var(--nm-font-xs);
   font-variant-numeric: tabular-nums;
   color: var(--nm-text-secondary);
   white-space: nowrap;

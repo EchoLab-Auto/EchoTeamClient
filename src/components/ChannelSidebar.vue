@@ -411,7 +411,7 @@ function channelHint(channel: Channel): string {
 
 .channel__badge {
   flex: none;
-  font-size: 9px;
+  font-size: var(--nm-font-xs);
   line-height: 1;
   padding: var(--et-gap-tight) var(--et-pad-gutter);
   border-radius: var(--nm-border-radius-full);
@@ -430,7 +430,7 @@ function channelHint(channel: Channel): string {
   align-items: center;
   justify-content: center;
   border-radius: var(--nm-border-radius-full);
-  font-size: 10px;
+  font-size: var(--nm-font-xs);
   font-weight: 700;
   line-height: 1;
   font-variant-numeric: tabular-nums;

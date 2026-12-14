@@ -525,6 +525,27 @@ const placeholder = computed(() => {
   overflow: visible;
 }
 
+/*
+ * 宽屏：输入卡片跟随消息列同宽居中（阈值与 AppShell 的宽屏块一致）。
+ * 宽度上限取 --et-content-max，正好等于消息列的内容宽——两者的左右边
+ * 会落在同一条竖线上。
+ *
+ * 必须写在 .composer-card 之后：同特异性下 `margin-inline: auto` 要压过
+ * 上面简写里的左右 12px（写在前面会被覆盖，等于没写）。
+ */
+@media (min-width: 1584px) {
+  .composer-card {
+    /*
+     * 必须同时给 width：`.shell__main` 是 flex 列容器（align-items: stretch），
+     * 而 **任一侧 margin 为 auto 时 stretch 就不生效了**——只写 max-width 的话
+     * 卡片会缩到内容宽（实测 348px），不是 1000。
+     */
+    width: var(--et-content-max);
+    max-width: 100%;
+    margin-inline: auto;
+  }
+}
+
 // 卡片内侧的唯一一层内边距：四周同值，任何元素到卡片边缘的距离都相等。
 // 之前这里是 8/12/16 三个不同的值，加上 ChatComposer 自带的 10/16/16，
 // 一共 6 个不同的留白数字叠在一起。

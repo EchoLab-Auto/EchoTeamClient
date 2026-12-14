@@ -450,6 +450,17 @@ async function submitPassword(): Promise<void> {
   }
 }
 
+/*
+ * 触屏：这个按钮实测只有 38×16 —— 手指点不中，而且它是"新建 Agent"的唯一
+ * 入口（在成员抽屉里）。把命中区抬到 44 高、左右多给一点内边距。
+ */
+@media (pointer: coarse) {
+  .member-group__action {
+    min-height: 44px;
+    padding: 0 var(--et-gap-inline);
+  }
+}
+
 .member-group__empty {
   margin: 0;
   padding: 0 var(--et-gap-inline);

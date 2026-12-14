@@ -586,6 +586,30 @@ async function submitRecall(): Promise<void> {
   }
 }
 
+/*
+ * 触屏上的操作条有两处必须单独处理——浮层化之后它们才暴露出来。
+ *
+ * ① 复制按钮只有 24×24。
+ *    NeumorphismButton 自带 `nm-touch-min`（pointer: coarse 下 44×44），但
+ *    ChatCopyButton 是 ui-frame 里一个普通 <button>，没有这条规则。结果
+ *    5 个操作里 4 个是 44、只有复制是 24——既点不中，也对不齐。
+ *
+ * ② 左对齐（对方 / Agent）的气泡上，浮层会伸出屏幕左侧。
+ *    浮层贴 `right: 0`（气泡右缘）向左展开。气泡只有 141px 宽时，166px 的
+ *    操作条左边会是 -13px——实测被屏幕边缘切掉。改成从气泡左缘向右展开。
+ */
+@media (pointer: coarse) {
+  .chat-row__actions :deep(.nm-chat-copy) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .chat-row--agent .chat-row__actions {
+    right: auto;
+    left: 0;
+  }
+}
+
 .recall-confirm {
   margin: 0;
   font-size: var(--nm-font-sm);

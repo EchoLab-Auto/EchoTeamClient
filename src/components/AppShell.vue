@@ -1079,7 +1079,19 @@ onBeforeUnmount(() => {
   grid-template-columns: 264px minmax(0, 1fr) 296px;
 }
 
+/*
+ * `--et-content-max`：宽屏下消息列的最大宽度。
+ *
+ * 1920 的窗口里消息区有 1360px（2560 时 2000px）——一行排到 90+ 个汉字，读起来
+ * 眼睛要来回扫，气泡也在左右两端各自贴边、中间空出一大片。定一个上限并居中，
+ * 是 IM 界面（Slack / Discord 同款做法）的常规处理。
+ *
+ * 放在 .shell__main 上而不是 app.scss：它只约束"消息列"这一个语义，是主栏的
+ * 局部规则；设成全局变量会让别的组件也以为自己该限宽。
+ */
 .shell__main {
+  --et-content-max: 1000px;
+
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -1127,6 +1139,22 @@ onBeforeUnmount(() => {
   font-size: var(--nm-font-xs);
   font-weight: 600;
   color: var(--nm-color-warning);
+}
+
+/*
+ * 宽屏：把系统消息区也收进同一条内容列。
+ *
+ * 阈值 1584 = 264(左栏) + 296(右栏) + 1000(内容上限) + 2×12(内边距)。到这个宽度
+ * 消息列才真正开始被 `--et-content-max` 截住——上面那三条若还铺满 1360px，就会
+ * 和已经收窄的消息列错开一条边。
+ */
+@media (min-width: 1584px) {
+  .shell__banner,
+  .shell__update,
+  .shell__approvals {
+    max-width: var(--et-content-max);
+    margin-inline: auto;
+  }
 }
 
 

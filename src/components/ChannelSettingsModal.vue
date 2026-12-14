@@ -663,7 +663,7 @@ async function syncMembers(): Promise<void> {
 }
 
 .ch-set__grant-missing {
-  font-size: 11px;
+  font-size: var(--nm-font-xs);
   color: var(--nm-color-error, #d1534b);
 }
 

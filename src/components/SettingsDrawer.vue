@@ -1251,7 +1251,7 @@ async function copyText(text: string, field: string): Promise<void> {
 }
 
 .list-item__badge {
-  font-size: 10px;
+  font-size: var(--nm-font-xs);
   padding: var(--et-gap-tight) var(--et-gap-inline);
   border-radius: var(--nm-border-radius-full);
   color: var(--nm-accent-text);
@@ -1299,7 +1299,7 @@ async function copyText(text: string, field: string): Promise<void> {
 }
 
 .audit-row__time {
-  font-size: 10px;
+  font-size: var(--nm-font-xs);
   color: var(--nm-text-disabled);
   font-variant-numeric: tabular-nums;
 }
@@ -1310,7 +1310,7 @@ async function copyText(text: string, field: string): Promise<void> {
 }
 
 .audit-row__detail {
-  font-size: 10px;
+  font-size: var(--nm-font-xs);
   color: var(--nm-text-placeholder);
   font-family: var(--nm-font-mono);
   overflow: hidden;
@@ -1330,7 +1330,7 @@ async function copyText(text: string, field: string): Promise<void> {
   padding: var(--et-pad-panel);
   border-radius: var(--nm-border-radius-sm);
   font-family: var(--nm-font-mono);
-  font-size: 11px;
+  font-size: var(--nm-font-xs);
   line-height: 1.5;
   overflow-wrap: anywhere;
   color: var(--nm-text-secondary);

@@ -1299,7 +1299,7 @@ async function runDelete(): Promise<void> {
 }
 
 .org__note--inline {
-  font-size: 11px;
+  font-size: var(--nm-font-xs);
 }
 
 .org__error {

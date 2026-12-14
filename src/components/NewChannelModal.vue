@@ -303,7 +303,7 @@ async function submit(): Promise<void> {
 
 .member-option__agent {
   margin-left: auto;
-  font-size: 9px;
+  font-size: var(--nm-font-xs);
   padding: 1px var(--et-pad-row);
   border-radius: var(--nm-border-radius-full);
   color: var(--nm-accent-text);
