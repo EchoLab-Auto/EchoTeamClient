@@ -138,6 +138,13 @@ export interface Channel {
   last_message_at: number
   /** 频道内消息序号水位 */
   last_seq: number
+  /**
+   * 归属团队（`null` = 没有归属）。
+   *
+   * 只是**标签**，不改可见性：私有频道仍然是"谁在 `member_ids` 里谁能看"。
+   * 理由见服务端 `model::Channel::team_id`。
+   */
+  team_id?: string | null
 }
 
 export type MessageState = 'streaming' | 'final' | 'cancelled' | 'failed' | 'deleted'

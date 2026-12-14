@@ -10,7 +10,7 @@
  * 侧栏不自己发请求，红点永远只有一个数据来源，切频道时不会出现
  * "侧栏还显示 3、点进去已经 0"的两份真相。
  */
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import {
   NeumorphismAvatar,
   NeumorphismButton,
@@ -19,6 +19,7 @@ import {
 } from '@echolab-auto/ui-frame'
 import { useTheme } from '@echolab-auto/ui-frame/composables/useTheme'
 import type { Channel } from '../api/types'
+import ChannelSettingsModal from './ChannelSettingsModal.vue'
 import {
   channelTitle,
   dmChannels,
@@ -29,6 +30,14 @@ import {
 import { logout, session } from '../stores/session'
 import { countOf } from '../stores/unread'
 import { formatRelativeTime, initialsOf } from '../utils/format'
+
+/**
+ * 频道设置弹窗的目标频道。
+ *
+ * 放在侧栏而不是 AppShell：只有这里知道"用户点的是哪一行"，而弹窗本身不依赖
+ * 侧栏的任何状态——传进去的只是一个 `Channel`。
+ */
+const settingsTarget = ref<Channel | null>(null)
 
 const emit = defineEmits<{
   (e: 'new-channel'): void
@@ -136,6 +145,20 @@ function channelHint(channel: Channel): string {
             {{ unreadLabel(channel) }}
           </span>
           <span v-else class="channel__time">{{ formatRelativeTime(channel.last_message_at) }}</span>
+          <!-- 设置按钮：hover / 聚焦时出现。放在行内而不是右键菜单——
+               右键在这个应用里没有先例，hover 按钮与已有交互一致。单聊不显示
+               （名字由双方决定，也没有归属团队可言）。 -->
+          <span
+            class="channel__gear"
+            role="button"
+            tabindex="0"
+            title="频道设置"
+            aria-label="频道设置"
+            @click.stop="settingsTarget = channel"
+            @keydown.enter.stop="settingsTarget = channel"
+          >
+            <NeumorphismIcon name="gear" size="xs" />
+          </span>
         </button>
         <p v-if="roomChannels.length === 0" class="sidebar__empty">还没有频道</p>
       </div>
@@ -194,6 +217,11 @@ function channelHint(channel: Channel): string {
         <NeumorphismIcon name="arrow-right" size="sm" />
       </NeumorphismButton>
     </footer>
+    <ChannelSettingsModal
+      :model-value="settingsTarget !== null"
+      :channel="settingsTarget"
+      @update:model-value="value => { if (!value) settingsTarget = null }"
+    />
   </aside>
 </template>
 
@@ -300,6 +328,8 @@ function channelHint(channel: Channel): string {
   appearance: none;
   border: 0;
   background: transparent;
+  /* 齿轮按钮绝对定位的基准 */
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--et-gap-inline);
@@ -341,6 +371,35 @@ function channelHint(channel: Channel): string {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 频道行的设置按钮：默认隐藏，hover / 聚焦时淡入。
+   不占额外宽度——它覆盖在时间/未读那一格上（`position: absolute` 由 .channel
+   的 position: relative 提供定位基准）。 */
+.channel__gear {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--nm-border-radius-xs, 4px);
+  opacity: 0;
+  color: var(--nm-text-placeholder);
+  background: var(--nm-surface-sunken, rgba(0, 0, 0, 0.12));
+  cursor: pointer;
+
+  &:hover {
+    color: var(--nm-color-primary, #6b8afd);
+  }
+}
+
+.channel:hover .channel__gear,
+.channel__gear:focus-visible {
+  opacity: 1;
 }
 
 .channel__time {

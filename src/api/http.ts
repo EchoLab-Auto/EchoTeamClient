@@ -220,6 +220,40 @@ export function listAgents(): Promise<AgentStatusSummary[]> {
   return request<AgentStatusSummary[]>('/api/agents')
 }
 
+/**
+ * 改频道。`team_id` 的三态与团队那边一致：省略 = 不改，`null` = 取消归属。
+ */
+export function updateChannel(
+  channelId: string,
+  input: {
+    name?: string
+    topic?: string
+    pinned?: boolean
+    archived?: boolean
+    team_id?: string | null
+  },
+): Promise<Channel> {
+  return request<Channel>(`/api/channels/${encodeURIComponent(channelId)}`, {
+    method: 'PATCH',
+    body: input,
+  })
+}
+
+/**
+ * 把频道归属团队的成员**一次性**加进来（只加不删）。
+ *
+ * 不是同步机制：之后两边各自演化。服务端在三种情况下会明确拒绝（公开频道 /
+ * 没归属团队 / 加密频道），都会给出人能读的原因。
+ */
+export function syncChannelTeam(
+  channelId: string,
+): Promise<{ added: number; member_ids: string[] }> {
+  return request<{ added: number; member_ids: string[] }>(
+    `/api/channels/${encodeURIComponent(channelId)}/sync-team`,
+    { method: 'POST' },
+  )
+}
+
 export function listChannels(): Promise<Channel[]> {
   return request<Channel[]>('/api/channels')
 }
