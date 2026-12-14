@@ -69,6 +69,7 @@ import {
 import { initialsOf } from '../utils/format'
 import AuditPanel from './AuditPanel.vue'
 import NewWorkspaceModal from './NewWorkspaceModal.vue'
+import UpdateDiagnostics from './UpdateDiagnostics.vue'
 
 const props = defineProps<{ modelValue: boolean }>()
 
@@ -770,6 +771,11 @@ async function copyText(text: string, field: string): Promise<void> {
           </NeumorphismButton>
         </div>
 
+        <!--
+          「当前版本」分两行显示：**构建期版本**不一定是安装包版本。
+          两者不一致时会出现"更新完还提示有新版"的死循环，所以把两个都给出来，
+          不一致时直接标红提示（见 UpdateDiagnostics 里同名的检查项）。
+        -->
         <div class="panel__card">
           <div class="panel__meta panel__meta--column">
             <span>当前版本：{{ appVersion }}</span>
@@ -777,6 +783,9 @@ async function copyText(text: string, field: string): Promise<void> {
             <span>更新状态：{{ updatePhaseLabel() }}</span>
           </div>
         </div>
+
+        <!-- 更新链路的逐层自检：手机上排障没有 adb，只能靠界面把每层摊开 -->
+        <UpdateDiagnostics />
 
         <div class="panel__actions">
           <NeumorphismButton
