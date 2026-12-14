@@ -55,6 +55,16 @@ interface MessageUiState {
   highlightId: string | null
   /** 线程根消息 id → 已知回复数（"查看线程 (N)" 用） */
   replyCount: Record<string, number>
+  /**
+   * 哪条消息的操作条（复制/回复/线程/编辑/撤回）是展开的；null = 都收起。
+   *
+   * 为什么放在 store 而不是 MessageRow 的 `<script setup>` 里：那是**每个实例
+   * 一份**的局部状态。写在那边的话"全局只允许一条展开"根本不成立——点开 A
+   * 再点 B，A 的浮层不会收起（两条消息各有各的 ref）。
+   *
+   * 手机上这个状态是操作条的唯一入口（没有 hover）；桌面同时支持 hover。
+   */
+  actionsOpenId: string | null
 }
 
 /**
@@ -70,6 +80,7 @@ export const messageUi = reactive<MessageUiState>({
   threadRootId: null,
   highlightId: null,
   replyCount: {},
+  actionsOpenId: null,
 })
 
 /** 稳定的空数组：避免每次渲染都创建新引用导致子组件无谓更新。 */
@@ -80,6 +91,11 @@ export function messagesOf(channelId: string): Message[] {
 }
 
 // ─────────────────────────── 消息交互状态的操作入口 ───────────────────────────
+
+/** 收起消息操作条。切频道、打开弹窗时顺手调一次，避免它挂在屏幕外。 */
+export function closeMessageActions(): void {
+  messageUi.actionsOpenId = null
+}
 
 export function setReplyTo(target: ReplyTarget | null): void {
   messageUi.replyTo = target

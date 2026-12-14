@@ -11,7 +11,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { NeumorphismButton, NeumorphismEmpty } from '@echolab-auto/ui-frame'
 import { useChatScroll } from '@echolab-auto/ui-frame/composables/useChatScroll'
 import type { Member } from '../api/types'
-import { messageState, messagesOf } from '../stores/messages'
+import { closeMessageActions, messageState, messageUi, messagesOf } from '../stores/messages'
 import { typingMembers } from '../stores/channels'
 import { session } from '../stores/session'
 import MessageRow from './MessageRow.vue'
@@ -41,8 +41,33 @@ onMounted(() => {
   }, 1500)
 })
 
+/*
+ * 点消息以外的地方收起操作条。
+ *
+ * 监听挂在**列表**上而不是每条 MessageRow 上：几十条消息各注册一个 document
+ * 监听既浪费，也会让"该谁关"变得难以推理。列表只有一个，正适合做这件事。
+ *
+ * 用捕获阶段（`true`）：消息行自己的 click 会先 toggle，如果这里用冒泡就会
+ * 在 toggle 之后立刻把它关掉。捕获阶段先跑，判断"点在哪个 row 里"，只关
+ * 不是那个 row 的展开态。
+ */
+function onDocumentClick(event: MouseEvent): void {
+  if (messageUi.actionsOpenId === null) return
+  const target = event.target
+  if (!(target instanceof Element)) return
+  const row = target.closest('.chat-row')
+  // 点在行内（含操作条）→ 交给行自己的 toggleActions 处理
+  if (row !== null) return
+  closeMessageActions()
+}
+
+onMounted(() => {
+  document.addEventListener('click', onDocumentClick, true)
+})
+
 onBeforeUnmount(() => {
   if (ticker !== null) clearInterval(ticker)
+  document.removeEventListener('click', onDocumentClick, true)
 })
 
 const typing = computed<Member[]>(() => {

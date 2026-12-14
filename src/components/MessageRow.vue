@@ -36,6 +36,7 @@ import {
   messagePlainText,
   openEditor,
   openThread,
+  messageUi,
   replyCountOf,
   setReplyTo,
   upsertMessage,
@@ -45,6 +46,33 @@ import { formatClock, formatFullTime, initialsOf } from '../utils/format'
 import BlockView from './BlockView.vue'
 
 const props = defineProps<{ message: Message; meId: string }>()
+
+/**
+ * 操作条是否展开。状态在 `messageUi`（store），不是本组件的 ref。
+ *
+ * 为什么必须共享：触屏上没有 hover，操作条要靠"点一下消息"展开。如果把
+ * `actionsOpenId` 写成 `<script setup>` 顶层的 ref，那是**每个实例一份**的
+ * 局部状态——点开 A 再点 B，A 的浮层不会收起，屏幕上会同时挂着两个操作条。
+ *
+ * 背景：原实现在 `hover: none` 下让操作条常显，代价是 5 个触屏按钮
+ * （ui-frame 强制 ≥44×44）把消息头从 22px 撑到 44px——每条消息顶部凭空多一
+ * 行空白，短消息气泡被撑到 311px（手机满宽）。改成浮层 + 点按展开后，
+ * 头部回到 22px、气泡收缩到内容宽。
+ */
+const actionsOpen = computed(() => messageUi.actionsOpenId === props.message.id)
+
+function toggleActions(event: MouseEvent): void {
+  /*
+   * 鼠标设备不参与点击展开：桌面已经有 hover，再让点击"钉住"浮层只会让人
+   * 困惑（选一段文字就弹出按钮条，而且不会自己消失）。行为只在触屏上生效。
+   */
+  if (window.matchMedia('(hover: hover)').matches) return
+
+  // 点操作条自身（按钮）不该触发"切换"：否则点完按钮浮层立刻收起，看不到结果反馈
+  const target = event.target
+  if (target instanceof Element && target.closest('.chat-row__actions') !== null) return
+  messageUi.actionsOpenId = actionsOpen.value ? null : props.message.id
+}
 
 const toast = useToast({ maxCount: 4 })
 
@@ -173,8 +201,9 @@ async function submitRecall(): Promise<void> {
   <div
     v-else
     class="chat-row"
-    :class="isMine ? 'chat-row--user' : 'chat-row--agent'"
+    :class="[isMine ? 'chat-row--user' : 'chat-row--agent', { 'chat-row--actions-open': actionsOpen }]"
     :data-message-id="message.id"
+    @click="toggleActions"
   >
     <div class="chat-row__head">
       <NeumorphismAvatar
@@ -301,7 +330,11 @@ async function submitRecall(): Promise<void> {
  * 只有约 366px，78% 只剩 285px——长句会被压成五六行。窄屏放宽到 88%，
  * 同时放宽 system-row（它按 92% 居中，也要跟着走）。
  */
+/*
+ * 气泡容器。`position: relative` 是操作条浮层化的前提（见 .chat-row__actions）。
+ */
 .chat-row {
+  position: relative;
   max-width: min(78%, 720px);
   padding: var(--et-gap-inline) var(--et-gap-block);
   border-radius: var(--nm-border-radius-md);
@@ -501,22 +534,55 @@ async function submitRecall(): Promise<void> {
   }
 }
 
-// 整个操作组统一按 hover 显隐：逐个控制会出现"复制显示了、编辑还没显示"的割裂感
+/*
+ * 操作条：**浮层，不参与布局**。
+ *
+ * 原实现只用 `opacity: 0` 隐藏，按钮仍占位。两处实测后果：
+ * - 桌面：5 个 22px 按钮 ≈ 96px，把一条只有一个字的消息撑到 245px 宽；
+ * - 手机：触屏按钮被 ui-frame 强制到 44×44，操作条 162px 宽 + 44px 高，
+ *   于是消息头从 22px 变成 44px（每条消息顶部多一行空白），短消息气泡被
+ *   撑到 311px（几乎满屏）。
+ *
+ * 改成 `position: absolute` 后不参与宽度/高度计算，气泡收缩到内容宽，
+ * 头部回到 22px。浮层贴在气泡右上角内侧。
+ *
+ * 触发方式按输入设备分两种（因为"怎么让它出现"本质不同）：
+ * - 鼠标：hover / 键盘聚焦（`focus-within` 让 Tab 用户也能看到）
+ * - 触屏：点一下消息（`.chat-row--actions-open`，由 MessageRow 的 toggleActions 切）
+ *
+ * `pointer-events: none` 在不可见时是必须的：透明按钮仍可点击，鼠标划过
+ * 气泡附近就会误触「撤回」这种不可撤销的动作。
+ */
 .chat-row__actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   gap: var(--et-gap-tight);
+  padding: 2px var(--et-gap-tight);
+  border-radius: var(--nm-border-radius-sm);
+  background-color: var(--nm-surface-raised);
+  box-shadow:
+    2px 2px 6px var(--nm-shadow-dark),
+    -2px -2px 6px var(--nm-shadow-light);
   opacity: 0;
+  pointer-events: none;
   transition: opacity var(--nm-transition-fast);
 
   @media (hover: hover) {
-    .chat-row:hover & {
+    .chat-row:hover &,
+    .chat-row:focus-within & {
       opacity: 1;
+      pointer-events: auto;
     }
   }
 
-  @media (hover: none) {
+  /* 触屏：点开即常显（写在外面而不是 media 里：桌面点一下也能固定住浮层） */
+  .chat-row--actions-open & {
     opacity: 1;
+    pointer-events: auto;
   }
 }
 
