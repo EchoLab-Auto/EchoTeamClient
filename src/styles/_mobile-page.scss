@@ -1,0 +1,259 @@
+/*
+ * 移动端「页面」的公共骨架：页头 / 滚动区 / 分组 / 列表行 / 卡片。
+ *
+ * ## 为什么抽成 partial 而不是各组件各写一份
+ *
+ * 会话列表（MobileShell）与组织看板（OrgBoard）是同一种东西——手机上的
+ * 顶层页面。它们的外观必须一致：同一个页头高度、同一个行高、同一套间距。
+ * 各写一份的话，改了一边忘了另一边就会开始漂移，而这正是本项目上一轮
+ * （"元素排布间隔一致"）花了很多工夫才消除的问题。
+ *
+ * ## 为什么可以 `@use` 进 scoped 块
+ *
+ * Vue 的 scoped 是**后处理**：Sass 先把 `@use` 的文件内联成普通 CSS，然后
+ * postcss 给每条选择器加 `[data-v-xxx]`。所以同一份 partial 被两个组件
+ * `@use` 时，各自得到一份**只作用于自己**的副本——样式不会跨组件泄漏，
+ * 而类名与几何量保持唯一来源。
+ *
+ * ## 命名
+ *
+ * 类名不带前缀（`.page` / `.row` / `.card`）：scoped 保证不冲突，加前缀
+ * 反而让模板读起来更吵。代价是这个文件**只能**被"移动端顶层页面"使用——
+ * 往别处引入会把整套页面骨架带过去。
+ */
+
+/* 页面容器：撑满剩余高度，内部纵向排布 */
+.page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/*
+ * 页头：40px 图标 + 两行文字。
+ *
+ * `padding-top` 让开刘海——注意这里用 `max()` 而不是"再加一段"：安全区本来就是
+ * padding 的一部分，叠上去会让有刘海的机器比没刘海的机器多一倍留白。
+ */
+.page__head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--et-gap-block);
+  padding: var(--et-pad-panel);
+  padding-top: max(var(--et-pad-panel), env(safe-area-inset-top, 0px));
+  border-bottom: 1px solid var(--nm-shadow-dark);
+}
+
+.page__head-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--et-gap-tight);
+}
+
+.page__head-name {
+  font-size: var(--nm-font-lg);
+  font-weight: 700;
+  color: var(--nm-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.page__head-desc {
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-placeholder);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * 滚动区。
+ *
+ * `overscroll-behavior: contain` 阻止"滚到底继续拖"把事件传给外层——手机上
+ * 那会让整页跟着弹一下，而这一页本身不该动。
+ */
+.page__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: var(--et-gap-section);
+  padding: var(--et-pad-panel);
+  scrollbar-width: thin;
+}
+
+/* 底部固定动作区（"新建频道"这类主操作） */
+.page__foot {
+  flex: none;
+  padding: var(--et-pad-panel);
+  padding-bottom: max(var(--et-pad-panel), env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--nm-shadow-dark);
+}
+
+.page__new {
+  width: 100%;
+  justify-content: center;
+}
+
+/* 分组：一个标题 + 若干行 */
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--et-gap-stack);
+}
+
+.group__title {
+  margin: 0;
+  padding: 0 var(--et-gap-inline);
+  display: flex;
+  align-items: baseline;
+  gap: var(--et-gap-inline);
+  font-size: var(--nm-font-xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--nm-text-placeholder);
+}
+
+.group__count {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+.group__empty {
+  margin: 0;
+  padding: var(--et-pad-row);
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-disabled);
+}
+
+/*
+ * 列表行：64px 高。
+ *
+ * 侧栏的 32px 是按鼠标定的（一屏能看更多条目），手指点 32px 命中率明显不够。
+ * 64 = 40 图标 + 上下 12。
+ */
+.row {
+  appearance: none;
+  border: 0;
+  width: 100%;
+  min-height: 64px;
+  display: flex;
+  align-items: center;
+  gap: var(--et-gap-block);
+  padding: var(--et-pad-row) var(--et-pad-panel);
+  border-radius: var(--nm-border-radius-md);
+  background-color: var(--nm-surface-raised);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--nm-transition-fast);
+
+  &:active {
+    background-color: var(--nm-surface-color);
+  }
+}
+
+/* 行首的方形图标位：凹陷小方块，与频道图标的"内容在井里"一致 */
+.row__icon {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--nm-border-radius-sm);
+  background-color: var(--nm-surface-color);
+  box-shadow:
+    inset 1px 1px 4px var(--nm-shadow-dark),
+    inset -1px -1px 3px var(--nm-shadow-light);
+}
+
+.row__body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--et-gap-tight);
+}
+
+.row__title {
+  font-size: var(--nm-font-base);
+  font-weight: 600;
+  color: var(--nm-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row__sub {
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-placeholder);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row__time {
+  flex: none;
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-placeholder);
+  font-variant-numeric: tabular-nums;
+}
+
+.row__badge {
+  flex: none;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 var(--et-gap-inline);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--nm-border-radius-full);
+  background-color: var(--nm-color-error);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 卡片：凸起，装"一组只读信息" */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--et-gap-stack);
+  padding: var(--et-pad-panel);
+  border-radius: var(--nm-border-radius-md);
+  background-color: var(--nm-surface-raised);
+  box-shadow:
+    2px 2px 6px var(--nm-shadow-dark),
+    -2px -2px 6px var(--nm-shadow-light);
+}
+
+.card--row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.card__title {
+  font-size: var(--nm-font-base);
+  font-weight: 600;
+  color: var(--nm-text-primary);
+}
+
+.card__label {
+  font-size: var(--nm-font-base);
+  color: var(--nm-text-primary);
+}
+
+.card__sub {
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-secondary);
+}

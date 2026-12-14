@@ -40,11 +40,18 @@ import { changePassword, errorMessage } from '../api/http'
 import type { Channel } from '../api/types'
 import { channelTitle, dmChannels, roomChannels, setCurrentChannel } from '../stores/channels'
 import { logout, session } from '../stores/session'
+import OrgBoard from './OrgBoard.vue'
 import { countOf } from '../stores/unread'
 import { formatRelativeTime, initialsOf } from '../utils/format'
 
-/** 底部导航的两个页面。设置不在此列（它打开抽屉），见文件头说明。 */
-export type MobileTab = 'chats' | 'account'
+/**
+ * 底部导航的页面。
+ *
+ * 四个位置：会话 / 组织 / 账号 是**页面**（切换时互斥显示，底栏常驻），
+ * 设置不占一格——它打开的是全屏设置抽屉（6 个分区那套），关闭后回到原页面。
+ * 见文件头对"设置为什么不复用成页面"的说明。
+ */
+export type MobileTab = 'chats' | 'org' | 'account'
 
 const props = defineProps<{ tab: MobileTab }>()
 const emit = defineEmits<{
@@ -149,8 +156,16 @@ async function submitPassword(): Promise<void> {
   }
 }
 
+/*
+ * 图标选的语义：
+ * - 会话 → message（对话气泡）
+ * - 组织 → grid（看板/仪表盘）
+ * - 账号 → user
+ * 设置单独渲染（它不参与"当前页"高亮，见模板末尾的注释）。
+ */
 const TAB_ITEMS = [
   { key: 'chats' as const, label: '会话', icon: 'message' as const },
+  { key: 'org' as const, label: '组织', icon: 'grid' as const },
   { key: 'account' as const, label: '账号', icon: 'user' as const },
 ]
 
@@ -249,8 +264,16 @@ function switchTab(tab: MobileTab): void {
       </div>
     </section>
 
+    <!-- ═══════════════ 组织看板 ═══════════════ -->
+    <!--
+      用 v-else-if 显式判断而不是让账号页吃兜底 v-else：新增标签时忘了加分支，
+      症状会是"点组织结果显示了账号页"，很难一眼看出是漏了分支。
+      显式列举之后漏掉的分支表现为**空白**，一眼可见。
+    -->
+    <OrgBoard v-else-if="tab === 'org'" />
+
     <!-- ═══════════════ 账号页 ═══════════════ -->
-    <section v-else class="page" aria-label="账号">
+    <section v-else-if="tab === 'account'" class="page" aria-label="账号">
       <header class="page__head">
         <NeumorphismAvatar :initials="initialsOf(me?.display_name ?? '我')" :size="40" shape="circle" />
         <div class="page__head-text">
@@ -382,6 +405,12 @@ function switchTab(tab: MobileTab): void {
 
 <style scoped lang="scss">
 /*
+ * 页面骨架（页头 / 滚动区 / 分组 / 行 / 卡片）来自公共 partial：
+ * 组织看板用的是同一套，两边必须长得一样。见该文件顶部说明。
+ */
+@use '../styles/mobile-page';
+
+/*
  * 这一整套只在 ≤768px 下被渲染（AppShell 的 v-if 判断），
  * 所以样式里不再写媒体查询——宽度条件由挂载与否表达，避免"两条判据"。
  * 唯一按设备变化的是安全区，用 @supports 式的 env() 兜底（桌面下取 0）。
@@ -394,224 +423,6 @@ function switchTab(tab: MobileTab): void {
   grid-column: 1 / -1;
 }
 
-.page {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.page__head {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: var(--et-gap-block);
-  padding: var(--et-pad-panel);
-  padding-top: max(var(--et-pad-panel), env(safe-area-inset-top, 0px));
-  border-bottom: 1px solid var(--nm-shadow-dark);
-}
-
-.page__head-text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--et-gap-tight);
-}
-
-.page__head-name {
-  font-size: var(--nm-font-lg);
-  font-weight: 700;
-  color: var(--nm-text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.page__head-desc {
-  font-size: var(--nm-font-xs);
-  color: var(--nm-text-placeholder);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.page__scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
-  display: flex;
-  flex-direction: column;
-  gap: var(--et-gap-section);
-  padding: var(--et-pad-panel);
-  scrollbar-width: thin;
-}
-
-.page__foot {
-  flex: none;
-  padding: var(--et-pad-panel);
-  padding-bottom: max(var(--et-pad-panel), env(safe-area-inset-bottom, 0px));
-  border-top: 1px solid var(--nm-shadow-dark);
-}
-
-.page__new {
-  width: 100%;
-  justify-content: center;
-}
-
-.group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--et-gap-stack);
-}
-
-.group__title {
-  margin: 0;
-  padding: 0 var(--et-gap-inline);
-  display: flex;
-  align-items: baseline;
-  gap: var(--et-gap-inline);
-  font-size: var(--nm-font-xs);
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  color: var(--nm-text-placeholder);
-}
-
-.group__count {
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0;
-}
-
-.group__empty {
-  margin: 0;
-  padding: var(--et-pad-row);
-  font-size: var(--nm-font-xs);
-  color: var(--nm-text-disabled);
-}
-
-/*
- * 列表行：64px 高。
- *
- * 侧栏的 32px 是按鼠标定的（一屏能看更多频道），手指点 32px 命中率明显不够，
- * 而且这一页的每一行是"进入对话"的唯一入口，值得给足高度。64 = 40 头像 + 上下 12。
- */
-.row {
-  appearance: none;
-  border: 0;
-  width: 100%;
-  min-height: 64px;
-  display: flex;
-  align-items: center;
-  gap: var(--et-gap-block);
-  padding: var(--et-pad-row) var(--et-pad-panel);
-  border-radius: var(--nm-border-radius-md);
-  background-color: var(--nm-surface-raised);
-  text-align: left;
-  cursor: pointer;
-  transition: background-color var(--nm-transition-fast);
-
-  &:active {
-    background-color: var(--nm-surface-color);
-  }
-}
-
-.row__icon {
-  flex: none;
-  width: 40px;
-  height: 40px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--nm-border-radius-sm);
-  background-color: var(--nm-surface-color);
-  box-shadow:
-    inset 1px 1px 4px var(--nm-shadow-dark),
-    inset -1px -1px 3px var(--nm-shadow-light);
-}
-
-.row__body {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--et-gap-tight);
-}
-
-.row__title {
-  font-size: var(--nm-font-base);
-  font-weight: 600;
-  color: var(--nm-text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.row__sub {
-  font-size: var(--nm-font-xs);
-  color: var(--nm-text-placeholder);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.row__time {
-  flex: none;
-  font-size: var(--nm-font-xs);
-  color: var(--nm-text-placeholder);
-  font-variant-numeric: tabular-nums;
-}
-
-.row__badge {
-  flex: none;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 var(--et-gap-inline);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--nm-border-radius-full);
-  background-color: var(--nm-color-error);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--et-gap-stack);
-  padding: var(--et-pad-panel);
-  border-radius: var(--nm-border-radius-md);
-  background-color: var(--nm-surface-raised);
-  box-shadow:
-    2px 2px 6px var(--nm-shadow-dark),
-    -2px -2px 6px var(--nm-shadow-light);
-}
-
-.card--row {
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.card__title {
-  font-size: var(--nm-font-base);
-  font-weight: 600;
-  color: var(--nm-text-primary);
-}
-
-.card__label {
-  font-size: var(--nm-font-base);
-  color: var(--nm-text-primary);
-}
-
-.card__sub {
-  font-size: var(--nm-font-xs);
-  color: var(--nm-text-secondary);
-}
 
 /* ── 底部导航 ────────────────────────────────────────────────── */
 .tabbar {

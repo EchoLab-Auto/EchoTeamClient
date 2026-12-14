@@ -139,8 +139,13 @@ function syncMobile(event: MediaQueryListEvent): void {
   }
 }
 
-/** 移动端底部导航当前页：会话列表 / 账号。设置走抽屉，不占页面位。 */
-const mobileTab = ref<'chats' | 'account'>('chats')
+/**
+ * 移动端底部导航当前页：会话 / 组织 / 账号。设置走抽屉，不占页面位。
+ *
+ * 类型与 MobileShell 的 `MobileTab` 必须同步——两边不一致时 TS 会在
+ * `:tab` 绑定处报错（这次就是靠它发现的）。
+ */
+const mobileTab = ref<'chats' | 'org' | 'account'>('chats')
 /**
  * 是否停在聊天页。与 `currentChannel` 分开：返回列表时**不清空**当前频道，
  * 用户再进去时消息、滚动位置、未读游标都还在原地。
