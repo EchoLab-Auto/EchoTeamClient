@@ -25,12 +25,23 @@ import {
   NeumorphismInput,
   NeumorphismModal,
   NeumorphismSelect,
+  NeumorphismSwitch,
   NeumorphismTag,
   useToast,
 } from '@echolab-auto/ui-frame'
 import type { NeumorphismSelectOption } from '@echolab-auto/ui-frame'
-import { errorMessage, listTeams, syncChannelTeam, updateChannel } from '../api/http'
-import type { Channel, TeamView } from '../api/types'
+import {
+  addChannelGrant,
+  errorMessage,
+  listChannelGrants,
+  listGroups,
+  listTeams,
+  removeChannelGrant,
+  syncChannelTeam,
+  updateChannel,
+} from '../api/http'
+import type { Channel, ChannelGrantView, GroupView, TeamView } from '../api/types'
+import { channelState } from '../stores/channels'
 import { upsertChannel } from '../stores/channels'
 import { session } from '../stores/session'
 
@@ -87,6 +98,7 @@ watch(
     if (!isOpen) return
     resetDraft()
     void reloadTeams()
+    void reloadGrants()
   },
 )
 
@@ -156,6 +168,141 @@ async function changeTeam(value: string | number | (string | number)[] | undefin
   } finally {
     tagging.value = false
   }
+}
+
+// ─────────────────────────── 只读开关 ───────────────────────────
+
+const togglingReadonly = ref(false)
+
+async function toggleReadonly(value: boolean): Promise<void> {
+  const channel = current.value
+  if (channel === null || togglingReadonly.value) return
+  togglingReadonly.value = true
+  try {
+    const updated = await updateChannel(channel.id, { readonly: value })
+    upsertChannel(updated)
+    current.value = updated
+  } catch (cause) {
+    toast.addToast({ message: errorMessage(cause), type: 'error' })
+  } finally {
+    togglingReadonly.value = false
+  }
+}
+
+// ─────────────────────────── 授权 ───────────────────────────
+//
+// 三种主体共用一套 UI：成员 / 团队 / 用户组。判定逻辑完全一样（"这个人是否
+// 属于该主体"），所以界面上也没有必要做成三块。
+//
+// 授权是**并集**：加了授权只是额外放行，"频道成员"那条老路一点没变。
+
+const grants = ref<ChannelGrantView[]>([])
+const grantsError = ref('')
+
+async function reloadGrants(): Promise<void> {
+  const channel = current.value
+  grantsError.value = ''
+  if (channel === null) {
+    grants.value = []
+    return
+  }
+  try {
+    grants.value = await listChannelGrants(channel.id)
+  } catch (cause) {
+    // 普通成员看不到授权名单（服务端 403）——这不是错误，是设计
+    grantsError.value = errorMessage(cause)
+    grants.value = []
+  }
+}
+
+const groups = ref<GroupView[]>([])
+
+async function reloadGroups(): Promise<void> {
+  try {
+    groups.value = await listGroups()
+  } catch {
+    groups.value = []
+  }
+}
+
+watch(
+  () => props.modelValue,
+  isOpen => {
+    if (isOpen) void reloadGroups()
+  },
+)
+
+/** 主体候选：`成员 / 团队 / 用户组` 三组拼成一个扁平列表。 */
+const subjectOptions = computed<NeumorphismSelectOption[]>(() => [
+  ...channelState.members.map(member => ({
+    label: `成员 · ${member.display_name}（@${member.username}）`,
+    value: `member:${member.id}`,
+  })),
+  ...teams.value.map(team => ({
+    label: `团队 · ${team.name}`,
+    value: `team:${team.id}`,
+  })),
+  ...groups.value.map(group => ({
+    label: `用户组 · ${group.name}`,
+    value: `group:${group.id}`,
+  })),
+])
+
+const PERMISSION_OPTIONS: NeumorphismSelectOption[] = [
+  { label: '可查看（只读）', value: 'read' },
+  { label: '可发言', value: 'write' },
+  { label: '可管理（改设置 + 管授权）', value: 'manage' },
+]
+
+const grantSubjectPick = ref('')
+const grantPermissionPick = ref('read')
+const granting = ref(false)
+
+async function submitGrant(): Promise<void> {
+  const channel = current.value
+  const pick = grantSubjectPick.value
+  if (channel === null || pick === '' || granting.value) return
+  const [subject, subjectId] = pick.split(':')
+  if (!subject || !subjectId) return
+  granting.value = true
+  try {
+    grants.value = await addChannelGrant(channel.id, {
+      subject,
+      subject_id: subjectId,
+      permission: grantPermissionPick.value,
+    })
+    grantSubjectPick.value = ''
+  } catch (cause) {
+    toast.addToast({ message: errorMessage(cause), type: 'error' })
+  } finally {
+    granting.value = false
+  }
+}
+
+async function revoke(grant: ChannelGrantView): Promise<void> {
+  const channel = current.value
+  if (channel === null) return
+  try {
+    grants.value = await removeChannelGrant(channel.id, {
+      subject: grant.subject,
+      subject_id: grant.subject_id,
+      permission: grant.permission,
+    })
+  } catch (cause) {
+    toast.addToast({ message: errorMessage(cause), type: 'error' })
+  }
+}
+
+const SUBJECT_LABEL: Record<string, string> = {
+  member: '成员',
+  team: '团队',
+  group: '用户组',
+}
+
+const PERMISSION_LABEL: Record<string, string> = {
+  read: '只读',
+  write: '可发言',
+  manage: '可管理',
 }
 
 // ─────────────────────────── 同步成员 ───────────────────────────
@@ -303,6 +450,100 @@ async function syncMembers(): Promise<void> {
         </p>
         <p v-if="syncMessage" class="ch-set__result">{{ syncMessage }}</p>
       </section>
+
+      <!-- 只读 -->
+      <section class="ch-set__section">
+        <div class="ch-set__section-head">
+          <span class="ch-set__section-title">只读频道</span>
+        </div>
+        <label class="ch-set__toggle">
+          <NeumorphismSwitch
+            :model-value="current.readonly === true"
+            :size="22"
+            :disabled="!canManage || togglingReadonly || isDm"
+            @update:model-value="toggleReadonly"
+          />
+          <span class="ch-set__toggle-text">成员能读、不能发言</span>
+        </label>
+        <p class="ch-set__note">
+          适合公告 / 发布说明这类频道。<strong>管理员不受它约束</strong>——否则
+          公告发错一条就再也改不掉，只能删消息重发。
+        </p>
+        <p v-if="isDm" class="ch-set__note">单聊没有只读概念。</p>
+      </section>
+
+      <!-- 授权：谁还能看 -->
+      <section class="ch-set__section">
+        <div class="ch-set__section-head">
+          <span class="ch-set__section-title">谁还能看</span>
+          <NeumorphismTag v-if="grants.length > 0" variant="info" :size="10" rounded>
+            {{ grants.length }}
+          </NeumorphismTag>
+        </div>
+
+        <p class="ch-set__note">
+          除了频道成员，这些主体也被允许访问。授权是<strong>并集</strong>——
+          不会减少任何人的权限；撤销时立即生效。
+        </p>
+
+        <NeumorphismAlert
+          v-if="grantsError"
+          type="warning"
+          title="看不到授权名单"
+          :message="grantsError"
+          :closable="false"
+        />
+
+        <ul v-else-if="grants.length > 0" class="ch-set__grants">
+          <li v-for="grant in grants" :key="`${grant.subject}:${grant.subject_id}:${grant.permission}`" class="ch-set__grant">
+            <NeumorphismTag :variant="grant.missing ? 'error' : 'primary'" :size="10" rounded>
+              {{ SUBJECT_LABEL[grant.subject] ?? grant.subject }}
+            </NeumorphismTag>
+            <span class="ch-set__grant-name">{{ grant.subject_name }}</span>
+            <NeumorphismTag variant="info" :size="10" rounded>
+              {{ PERMISSION_LABEL[grant.permission] ?? grant.permission }}
+            </NeumorphismTag>
+            <span v-if="grant.missing" class="ch-set__grant-missing">主体已不存在，建议撤销</span>
+            <NeumorphismButton
+              v-if="canManage"
+              variant="ghost"
+              shape="square"
+              :size="22"
+              title="撤销这条授权"
+              aria-label="撤销授权"
+              @click="revoke(grant)"
+            >
+              <NeumorphismIcon name="close" size="xs" />
+            </NeumorphismButton>
+          </li>
+        </ul>
+        <p v-else-if="!grantsError" class="ch-set__hint">还没有额外授权。</p>
+
+        <div v-if="canManage" class="ch-set__grant-add">
+          <NeumorphismSelect
+            v-model="grantSubjectPick"
+            :size="34"
+            :options="subjectOptions"
+            placeholder="选择成员 / 团队 / 用户组"
+            aria-label="授权对象"
+          />
+          <NeumorphismSelect
+            v-model="grantPermissionPick"
+            :size="34"
+            :options="PERMISSION_OPTIONS"
+            aria-label="权限档位"
+          />
+          <NeumorphismButton
+            variant="primary"
+            :size="34"
+            :loading="granting"
+            :disabled="grantSubjectPick === '' || granting"
+            @click="submitGrant"
+          >
+            授权
+          </NeumorphismButton>
+        </div>
+      </section>
     </div>
   </NeumorphismModal>
 </template>
@@ -376,6 +617,60 @@ async function syncMembers(): Promise<void> {
   font-size: var(--nm-font-xs);
   line-height: 1.6;
   color: var(--nm-color-primary, #6b8afd);
+}
+
+.ch-set__toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--et-gap-inline);
+  cursor: pointer;
+}
+
+.ch-set__toggle-text {
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-secondary);
+  user-select: none;
+}
+
+.ch-set__grants {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ch-set__grant {
+  display: flex;
+  align-items: center;
+  gap: var(--et-gap-tight);
+  padding: 4px 6px;
+  border-radius: var(--nm-border-radius-sm);
+
+  &:hover {
+    background-color: color-mix(in srgb, var(--nm-shadow-ambient-md) 60%, transparent);
+  }
+}
+
+.ch-set__grant-name {
+  flex: 1;
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ch-set__grant-missing {
+  font-size: 11px;
+  color: var(--nm-color-error, #d1534b);
+}
+
+.ch-set__grant-add {
+  display: flex;
+  gap: var(--et-gap-tight);
+  margin-top: var(--et-gap-tight);
 }
 
 .ch-set__hint {

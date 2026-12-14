@@ -109,6 +109,23 @@ export interface GroupView {
   created_at: number
 }
 
+/** 授权主体：成员 / 团队 / 用户组。 */
+export type GrantSubject = 'member' | 'team' | 'group'
+
+/** 频道权限档位（包含关系：manage ⊇ write ⊇ read）。 */
+export type ChannelPermission = 'read' | 'write' | 'manage'
+
+/** 一条频道授权（主体已解析成名字）。 */
+export interface ChannelGrantView {
+  subject: GrantSubject
+  subject_id: string
+  subject_name: string
+  permission: ChannelPermission
+  granted_at: number
+  /** 主体已不存在（团队/用户组被删、成员被移除）——该撤掉这条。 */
+  missing?: boolean
+}
+
 export interface Workspace {
   id: string
   name: string
@@ -145,6 +162,13 @@ export interface Channel {
    * 理由见服务端 `model::Channel::team_id`。
    */
   team_id?: string | null
+  /**
+   * 只读频道：成员能读不能发。
+   *
+   * 与角色无关的频道级开关（公告、发布说明）。**管理员不受它约束**——否则
+   * 公告发错一条就再也改不掉，只能删消息重发。
+   */
+  readonly?: boolean
 }
 
 export type MessageState = 'streaming' | 'final' | 'cancelled' | 'failed' | 'deleted'

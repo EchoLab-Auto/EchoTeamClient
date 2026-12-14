@@ -15,6 +15,7 @@ import type {
   BootstrapResponse,
   CallView,
   Channel,
+  ChannelGrantView,
   ChannelKeysResponse,
   ChannelUnread,
   CreateChannelRequest,
@@ -230,6 +231,8 @@ export function updateChannel(
     topic?: string
     pinned?: boolean
     archived?: boolean
+    /** 只读频道：成员能读不能发。管理员不受约束。 */
+    readonly?: boolean
     team_id?: string | null
   },
 ): Promise<Channel> {
@@ -245,6 +248,35 @@ export function updateChannel(
  * 不是同步机制：之后两边各自演化。服务端在三种情况下会明确拒绝（公开频道 /
  * 没归属团队 / 加密频道），都会给出人能读的原因。
  */
+// ─────────────────────────── 频道授权 ───────────────────────────
+//
+// 与服务端的 `channel_grants` 表一一对应。三种主体（成员/团队/用户组）共用
+// 同一组端点：判定逻辑完全一样，拆成三组只会让前端写三个 `if`。
+
+export function listChannelGrants(channelId: string): Promise<ChannelGrantView[]> {
+  return request<ChannelGrantView[]>(`/api/channels/${encodeURIComponent(channelId)}/grants`)
+}
+
+export function addChannelGrant(
+  channelId: string,
+  input: { subject: string; subject_id: string; permission: string },
+): Promise<ChannelGrantView[]> {
+  return request<ChannelGrantView[]>(`/api/channels/${encodeURIComponent(channelId)}/grants`, {
+    method: 'POST',
+    body: input,
+  })
+}
+
+export function removeChannelGrant(
+  channelId: string,
+  input: { subject: string; subject_id: string; permission: string },
+): Promise<ChannelGrantView[]> {
+  return request<ChannelGrantView[]>(`/api/channels/${encodeURIComponent(channelId)}/grants`, {
+    method: 'DELETE',
+    body: input,
+  })
+}
+
 export function syncChannelTeam(
   channelId: string,
 ): Promise<{ added: number; member_ids: string[] }> {
