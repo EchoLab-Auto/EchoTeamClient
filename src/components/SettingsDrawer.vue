@@ -21,6 +21,7 @@ import {
   NeumorphismButton,
   NeumorphismCheckbox,
   NeumorphismDrawer,
+  NeumorphismIcon,
   NeumorphismInput,
   NeumorphismSwitch,
   NeumorphismTabs,
@@ -71,16 +72,54 @@ import AuditPanel from './AuditPanel.vue'
 import NewWorkspaceModal from './NewWorkspaceModal.vue'
 import UpdateDiagnostics from './UpdateDiagnostics.vue'
 
-const props = defineProps<{ modelValue: boolean }>()
+/**
+ * 两种形态共用这一个组件：
+ *
+ * - **抽屉**（桌面）：`modelValue` 控制开合，外壳是 `NeumorphismDrawer`
+ * - **页面**（移动端）：`inline` 为真，外壳换成一张 `.page` —— 手机上
+ *   「设置」是底部一级菜单的第 4 项，点它应该换页（底下那条底栏也还在），
+ *   而不是弹一个盖住全屏、要靠遮罩关掉的抽屉。
+ *
+ * 内容原封不动（6 个标签页、懒加载、所有接口调用）——两者只是外壳不同。
+ */
+const props = defineProps<{ modelValue?: boolean; inline?: boolean }>()
 
 const emit = defineEmits<{ (e: 'update:modelValue', value: boolean): void }>()
 
 const toast = useToast({ maxCount: 4 })
 
 const open = computed({
-  get: () => props.modelValue,
+  get: () => props.modelValue === true,
   set: value => emit('update:modelValue', value),
 })
+
+/**
+ * 是否处于「已激活」状态：抽屉看 modelValue，页面模式恒定激活。
+ * 懒加载的三个 watch 都挂在它上面（见下）。
+ */
+const active = computed(() => props.inline === true || props.modelValue === true)
+
+/**
+ * 动态外壳的 props。
+ *
+ * 用 `:is` 在 `div` 与 `NeumorphismDrawer` 之间切换、v-bind 一个对象：
+ * 同内容两种外壳，最省事的写法。不能把内容抽成子组件——它会连带把
+ * 400 多行状态一起搬走（工作区/审计/Webhook/通知/身份/关于全在这一份
+ * script 里）。
+ */
+const shellBind = computed<Record<string, unknown>>(() =>
+  props.inline === true
+    ? { class: 'page settings-page' }
+    : {
+        modelValue: open.value,
+        'onUpdate:modelValue': (value: boolean) => {
+          open.value = value
+        },
+        title: '设置',
+        position: 'right',
+        width: 420,
+      }
+)
 
 // ─────────────────────────── Tab 定义 ───────────────────────────
 
@@ -120,15 +159,23 @@ function loadTab(key: string): void {
   }
 }
 
+/*
+ * 懒加载的触发点。
+ *
+ * 挂 `active` 而不是 `props.modelValue`：页面模式没有 modelValue（恒为
+ * undefined），挂原来的 watch 就永远不加载——页面会是一片空白。
+ * `immediate: true` 让页面模式在挂载时立刻取第一个标签的 data。
+ */
 watch(
-  () => props.modelValue,
-  isOpen => {
-    if (isOpen) loadTab(tab.value)
-  }
+  active,
+  isActive => {
+    if (isActive) loadTab(tab.value)
+  },
+  { immediate: true }
 )
 
 watch(tab, next => {
-  if (!props.modelValue) return
+  if (!active.value) return
   loadTab(next)
 })
 
@@ -451,7 +498,29 @@ async function copyText(text: string, field: string): Promise<void> {
 </script>
 
 <template>
-  <NeumorphismDrawer v-model="open" title="设置" position="right" :width="420">
+  <!--
+    外壳二选一：
+    - `inline`   → `<div class="page settings-page">`（移动端一级页面）
+    - 否则       → `NeumorphismDrawer`（桌面右侧抽屉，420px）
+
+    内容完全相同，只有外壳与头部不同。见 shellBind 的说明。
+  -->
+  <component :is="inline === true ? 'div' : NeumorphismDrawer" v-bind="shellBind">
+    <!--
+      页面模式的页头：与其它一级页面（会话 / 组织 / 账号）同构——
+      左边一个 40px 图标位、右边两行（标题 + 副标题）。
+      抽屉模式没有它（抽屉自己有 title 栏）。
+    -->
+    <header v-if="inline === true" class="page__head settings-page__head">
+      <span class="settings-page__badge">
+        <NeumorphismIcon name="gear" size="sm" tone="accent" />
+      </span>
+      <div class="page__head-text">
+        <span class="page__head-name">设置</span>
+        <span class="page__head-desc">EchoTeam v{{ appVersion }}</span>
+      </div>
+    </header>
+
     <NeumorphismTabs v-model="tab" :tabs="TABS" :size="13">
       <!-- ───────────── 工作区 ───────────── -->
       <section v-if="tab === 'workspace'" class="panel">
@@ -960,12 +1029,14 @@ async function copyText(text: string, field: string): Promise<void> {
         </NeumorphismButton>
       </div>
     </template>
-  </NeumorphismDrawer>
+  </component>
 
   <NewWorkspaceModal v-model="newWorkspaceOpen" @created="onWorkspaceCreated" />
 </template>
 
 <style scoped lang="scss">
+@use '../styles/mobile-page';
+
 /*
  * 留白只能有一层。
  *
@@ -1339,4 +1410,67 @@ async function copyText(text: string, field: string): Promise<void> {
     inset 1px 1px 4px var(--nm-shadow-dark),
     inset -1px -1px 3px var(--nm-shadow-light);
 }
+
+/* ═══════════════════════════════════════════════════════════════
+   页面模式（移动端一级页面）
+
+   手机上「设置」是底栏的第 4 项 —— 和其它三项一样：换页、底栏还在、
+   当前项有高亮。抽屉那套（全屏盖住 + 遮罩关闭）是"临时遮一下"的语义，
+   跟一级菜单不是一回事。
+
+   布局沿用其它页面的骨架（`_mobile-page.scss` 的 .page / .page__head），
+   区别只在内容区：这页的内容是 NeumorphismTabs，它自己带一条横向标签
+   条 + 一块面板。让**面板自己滚**，标签条钉在上面 —— 而不是整个页面
+   一起滚（滚下去之后标签条会被卷走，想换标签得先滚回顶部）。
+   ═══════════════════════════════════════════════════════════════ */
+
+.settings-page {
+  /* .page 已提供 flex:1 / min-height:0 / flex-direction:column（见 partial） */
+}
+
+.settings-page__badge {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--nm-border-radius-sm);
+  background-color: var(--nm-surface-color);
+  box-shadow:
+    inset 1px 1px 4px var(--nm-shadow-dark),
+    inset -1px -1px 3px var(--nm-shadow-light);
+}
+
+/*
+ * Tabs 撑满剩余高度：.nm-tabs 自身是 display:flex（top 档是纵向），
+ * 但没写 flex:1/min-height:0 —— 那两样是"嵌进别的高度受限容器"时
+ * 才需要的外部条件，组件里不能假设。
+ */
+.settings-page :deep(.nm-tabs) {
+  flex: 1;
+  min-height: 0;
+}
+
+/* 标签条：贴左右 12 的页面边距，和页头左线对齐 */
+.settings-page :deep(.nm-tabs__nav) {
+  flex: none;
+  padding: 0 var(--et-pad-panel);
+}
+
+/*
+ * 面板：自己滚。
+ *
+ * padding 回到 12（抽屉模式是 0 —— 那边由 Drawer body 的 32 提供）：
+ * 页面模式的滚动容器不再是 Drawer body，得自己给边距。
+ */
+.settings-page :deep(.nm-tabs__panel) {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: var(--et-pad-panel);
+}
+
 </style>

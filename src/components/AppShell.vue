@@ -140,12 +140,23 @@ function syncMobile(event: MediaQueryListEvent): void {
 }
 
 /**
- * 移动端底部导航当前页：会话 / 组织 / 账号。设置走抽屉，不占页面位。
+ * 移动端底部导航当前页：会话 / 组织 / 账号 / 设置。
  *
  * 类型与 MobileShell 的 `MobileTab` 必须同步——两边不一致时 TS 会在
  * `:tab` 绑定处报错（这次就是靠它发现的）。
  */
-const mobileTab = ref<'chats' | 'org' | 'account'>('chats')
+const mobileTab = ref<'chats' | 'org' | 'account' | 'settings'>('chats')
+
+/**
+ * 上一个「主」标签（非设置）。
+ *
+ * 从设置按返回时回到它，而不是一律回会话页：用户从组织页进的设置，
+ * 退回来却落在会话页，会觉得"我的位置丢了"。
+ */
+const lastMainTab = ref<'chats' | 'org' | 'account'>('chats')
+watch(mobileTab, next => {
+  if (next !== 'settings') lastMainTab.value = next
+})
 /**
  * 是否停在聊天页。与 `currentChannel` 分开：返回列表时**不清空**当前频道，
  * 用户再进去时消息、滚动位置、未读游标都还在原地。
@@ -684,6 +695,17 @@ useBackLayer(accountPageOpen, () => {
   mobileTab.value = 'chats'
 })
 
+/*
+ * 设置页 → 回上一个主标签。
+ *
+ * 「设置」现在是底栏的一项（页面，不再是抽屉），所以它同样要有返回手势：
+ * 划一下退回进它之前的那一页。
+ */
+const settingsPageOpen = computed(() => isMobile.value && mobileTab.value === 'settings')
+useBackLayer(settingsPageOpen, () => {
+  mobileTab.value = lastMainTab.value
+})
+
 onMounted(() => {
   mobileQuery.addEventListener('change', syncMobile)
   const token = getToken()
@@ -867,7 +889,6 @@ onBeforeUnmount(() => {
         :tab="mobileTab"
         @update:tab="mobileTab = $event"
         @open-channel="openMobileChannel"
-        @open-settings="showSettings = true"
         @search="openSearch"
         @new-channel="showNewChannel = true"
       />

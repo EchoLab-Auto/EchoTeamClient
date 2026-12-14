@@ -41,24 +41,25 @@ import type { Channel } from '../api/types'
 import { channelTitle, dmChannels, roomChannels, setCurrentChannel } from '../stores/channels'
 import { logout, session } from '../stores/session'
 import OrgBoard from './OrgBoard.vue'
+import SettingsDrawer from './SettingsDrawer.vue'
 import { countOf } from '../stores/unread'
 import { formatRelativeTime, initialsOf } from '../utils/format'
 
 /**
- * 底部导航的页面。
+ * 底部导航的页面：会话 / 组织 / 账号 / 设置。
  *
- * 四个位置：会话 / 组织 / 账号 是**页面**（切换时互斥显示，底栏常驻），
- * 设置不占一格——它打开的是全屏设置抽屉（6 个分区那套），关闭后回到原页面。
- * 见文件头对"设置为什么不复用成页面"的说明。
+ * 四个都是**页面**——点哪个就换到哪一页，底栏常驻、当前项有高亮。
+ * 「设置」曾经是打开全屏抽屉（6 个分区那套），但它是一级菜单的一项，
+ * 与其它三项的语义相同（换页），抽屉那套"临时盖住、关掉回原处"的语义
+ * 放在一级菜单上是错位的。现在它也走页面。
  */
-export type MobileTab = 'chats' | 'org' | 'account'
+export type MobileTab = 'chats' | 'org' | 'account' | 'settings'
 
 const props = defineProps<{ tab: MobileTab }>()
 const emit = defineEmits<{
   (e: 'update:tab', value: MobileTab): void
   /** 进入聊天页：由 AppShell 渲染（它掌握 banner / 审批 / 输入区） */
   (e: 'open-channel', channelId: string): void
-  (e: 'open-settings'): void
   (e: 'search'): void
   (e: 'new-channel'): void
 }>()
@@ -161,12 +162,15 @@ async function submitPassword(): Promise<void> {
  * - 会话 → message（对话气泡）
  * - 组织 → grid（看板/仪表盘）
  * - 账号 → user
- * 设置单独渲染（它不参与"当前页"高亮，见模板末尾的注释）。
+ * - 设置 → gear
+ *
+ * 四项同一套渲染：都参与"当前页"高亮、都是 switchTab。
  */
 const TAB_ITEMS = [
   { key: 'chats' as const, label: '会话', icon: 'message' as const },
   { key: 'org' as const, label: '组织', icon: 'grid' as const },
   { key: 'account' as const, label: '账号', icon: 'user' as const },
+  { key: 'settings' as const, label: '设置', icon: 'gear' as const },
 ]
 
 function switchTab(tab: MobileTab): void {
@@ -272,6 +276,13 @@ function switchTab(tab: MobileTab): void {
     -->
     <OrgBoard v-else-if="tab === 'org'" />
 
+    <!-- ═══════════════ 设置页 ═══════════════ -->
+    <!--
+      复用 SettingsDrawer 的内容，`inline` 让它换成页面外壳（`<div class=page>` +
+      页头），而不是弹一个 420px 的抽屉。6 个标签页 / 懒加载 / 所有请求原封不动。
+    -->
+    <SettingsDrawer v-else-if="tab === 'settings'" inline />
+
     <!-- ═══════════════ 账号页 ═══════════════ -->
     <section v-else-if="tab === 'account'" class="page" aria-label="账号">
       <header class="page__head">
@@ -323,11 +334,7 @@ function switchTab(tab: MobileTab): void {
     </section>
 
     <!-- ═══════════════ 底部导航 ═══════════════ -->
-    <!--
-      四个位置：会话 / 组织 / 账号 是页面切换（有高亮态），设置是打开全屏
-      抽屉（没有高亮态——它关掉之后你还在原来那一页，把"设置"标成当前页
-      会让用户以为关掉后该回到别处）。
-    -->
+    <!-- 四项都是页面切换：同一套渲染、同一个 switchTab、同一个高亮态 -->
     <nav class="tabbar" aria-label="主导航">
       <button
         v-for="item in TAB_ITEMS"
@@ -340,10 +347,6 @@ function switchTab(tab: MobileTab): void {
       >
         <NeumorphismIcon :name="item.icon" size="sm" :tone="tab === item.key ? 'accent' : 'muted'" />
         <span class="tabbar__label">{{ item.label }}</span>
-      </button>
-      <button type="button" class="tabbar__item" @click="emit('open-settings')">
-        <NeumorphismIcon name="gear" size="sm" tone="muted" />
-        <span class="tabbar__label">设置</span>
       </button>
     </nav>
 
