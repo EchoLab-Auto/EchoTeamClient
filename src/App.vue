@@ -20,7 +20,39 @@ const { isDark } = provideTheme()
 
 const status = computed(() => session.status)
 
+/**
+ * 兜底禁止缩放。
+ *
+ * `<meta name="viewport">` 里的 `user-scalable=no` 已经覆盖了绝大多数情况，
+ * 但 **iOS 10+ 的 Safari/WKWebView 会主动忽略它**（无障碍考虑，官方立场是
+ * "页面不该剥夺用户的缩放能力"）。桌面浏览器的 Ctrl+滚轮同理。
+ *
+ * 所以再补两条：
+ * - `gesturestart/gesturechange/gestureend`：Safari 的双指捏合专用事件，
+ *   只有它会触发整页缩放（普通 touchmove 不会）。preventDefault 掉即可。
+ * - `wheel` + `ctrlKey`：桌面浏览器/触控板捏合走的是这条路径。
+ *
+ * 为什么值得这么做：这是个**类 App 界面**，底栏、抽屉、补全列表全都按视口
+ * 尺寸算位置。一旦用户捏合放大，固定定位的元素会停在原地而内容放大，看起来
+ * 像布局坏了；而且没有"缩回去"的自然手势（用户往往只能杀掉重开）。
+ */
+function preventZoom(): void {
+  const stop = (event: Event): void => event.preventDefault()
+  // `passive: false` 是必须的：默认的被动监听器里 preventDefault 无效
+  window.addEventListener('gesturestart', stop, { passive: false })
+  window.addEventListener('gesturechange', stop, { passive: false })
+  window.addEventListener('gestureend', stop, { passive: false })
+  window.addEventListener(
+    'wheel',
+    event => {
+      if (event.ctrlKey) event.preventDefault()
+    },
+    { passive: false }
+  )
+}
+
 onMounted(() => {
+  preventZoom()
   // 刷新后带着 localStorage 里的 token 自动恢复；失败会回到登录页
   void restore()
 })

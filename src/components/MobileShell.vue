@@ -324,9 +324,9 @@ function switchTab(tab: MobileTab): void {
 
     <!-- ═══════════════ 底部导航 ═══════════════ -->
     <!--
-      三个位置：会话 / 账号 是页面切换（有高亮态），设置是打开全屏抽屉
-      （没有高亮态——它关掉之后你还在原来那一页，把"设置"标成当前页会
-      让用户以为返回按钮该回到别处）。
+      四个位置：会话 / 组织 / 账号 是页面切换（有高亮态），设置是打开全屏
+      抽屉（没有高亮态——它关掉之后你还在原来那一页，把"设置"标成当前页
+      会让用户以为关掉后该回到别处）。
     -->
     <nav class="tabbar" aria-label="主导航">
       <button
@@ -415,58 +415,139 @@ function switchTab(tab: MobileTab): void {
  * 所以样式里不再写媒体查询——宽度条件由挂载与否表达，避免"两条判据"。
  * 唯一按设备变化的是安全区，用 @supports 式的 env() 兜底（桌面下取 0）。
  */
+/*
+ * 底栏是**悬浮**的（position: fixed），已经脱离文档流。所以页面自己必须
+ * 让出那块空间，否则最后一屏内容会被它盖住——而且滚到底也滚不出来，
+ * 因为滚动容器根本不知道自己被遮了。
+ *
+ * 三个量在这里定义、由 .tabbar 与 .mobile 共同消费：改一处就同时改了
+ * "底栏多高"与"内容留多宽"，不会出现两边对不上。
+ */
 .mobile {
+  --tabbar-height: 56px;
+  /* 左右缩进：与屏幕边缘的等距留白（有刘海的横屏会自动让开，见 .tabbar） */
+  --tabbar-inset: var(--et-pad-panel);
+  /* 与屏幕底部的距离（手势条区域在 .tabbar 里另算） */
+  --tabbar-gap: var(--et-pad-panel);
+
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
   grid-column: 1 / -1;
+
+  /*
+   * padding 而不是给 .page 加 margin-bottom：padding 让 flex 子项的可用
+   * 高度直接缩短，滚动区自己就会在底栏上方结束。用 margin 的话滚动区
+   * 仍然满高，只是被顶上去一截——滚到底还是会被遮。
+   */
+  padding-bottom: calc(
+    var(--tabbar-height) + var(--tabbar-gap) + env(safe-area-inset-bottom, 0px)
+  );
 }
 
 
 /* ── 底部导航 ────────────────────────────────────────────────── */
+/*
+ * 悬浮胶囊底栏。
+ *
+ * ## 为什么是 fixed 而不是贴在页面底部
+ *
+ * 贴底（原来那样）会把底栏算进文档流：页面高度 = 视口 - 底栏，滚动区到
+ * 底栏就结束。悬浮之后底栏浮在内容之上，滚动内容能一直延伸到屏幕边缘，
+ * 视觉上是"App 的操作层"，而不是"页面的一部分"——这也是 iOS/Android 原生
+ * 应用里 tab bar 的常规形态。
+ *
+ * 代价是内容会被盖住，所以 `.mobile` 用 padding-bottom 让出了同等的空间。
+ * 两个量都来自 `.mobile` 上的 CSS 变量，只可能同进同出。
+ *
+ * ## 等距
+ *
+ * `left`/`right` 用同一个 `--tabbar-inset`，所以左右到屏幕边缘的距离相等。
+ * 外面再套一层 `max(…, env(safe-area-inset-*))`：横屏刘海机上，视觉边界是
+ * **物理边缘**，只按 12px 算会让底栏压进刘海里。max() 在有刘海时取安全区、
+ * 没有刘海时取 12px，两种情况下"到可见边缘等距"都成立。
+ *
+ * ## 一字排开
+ *
+ * `flex-direction: row`（图标与文字并排），而不是原来的一上一下。4 个位置
+ * 在 390px 屏上每个 91px，图标 20 + 间距 6 + 两个汉字 24 = 50px，还有余量。
+ *
+ * ## 不用 NeumorphismButton
+ *
+ * 导航项需要"无背景、仅当前项变色 + 凹陷"的表现，而按钮组件在触屏下限
+ * （44×44）下会被规则二次改写尺寸。直接写一个受控的命中区更准。
+ */
 .tabbar {
-  flex: none;
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  position: fixed;
+  left: max(var(--tabbar-inset), env(safe-area-inset-left, 0px));
+  right: max(var(--tabbar-inset), env(safe-area-inset-right, 0px));
+  bottom: calc(var(--tabbar-gap) + env(safe-area-inset-bottom, 0px));
+  /*
+   * 层级：在页面内容之上，在抽屉/弹窗之下。
+   * `--nm-z-dropdown`(100) 正好在这个位置——抽屉是 `--nm-z-overlay`(400)，
+   * 所以设置抽屉盖上来时底栏会被正确遮住。
+   */
+  z-index: var(--nm-z-dropdown);
+
+  height: var(--tabbar-height);
+  display: flex;
+  align-items: center;
   gap: var(--et-gap-stack);
-  padding: var(--et-pad-row) var(--et-pad-panel);
-  /* 手势条区域：底部再多让出安全区，否则 Home 条会压在图标上 */
-  padding-bottom: max(var(--et-pad-row), env(safe-area-inset-bottom, 0px));
-  border-top: 1px solid var(--nm-shadow-dark);
-  box-shadow: 0 -1px 0 var(--nm-shadow-light);
+  padding: var(--et-gap-stack);
+  border-radius: var(--nm-border-radius-full);
+
   background-color: var(--nm-surface-color);
+  /*
+   * 凸起阴影比页面里的卡片更"厚"一点（8/14 而不是 6/6）：它是浮在内容
+   * 之上的操作层，需要更强的距离感才不会被下面的消息气泡糊成一片。
+   */
+  box-shadow:
+    3px 3px 10px var(--nm-shadow-dark),
+    -2px -2px 8px var(--nm-shadow-light);
 }
 
-/*
- * tab 按钮 56px 高：图标 20 + 标签 12 + 间距 4 + 上下内边距。
- * 不用 NeumorphismButton 是因为导航项需要"无背景、仅当前项变色"的表现，
- * 而那正是 ghost 变体在 44px 触屏下限下的形状——不如直接写一个 56px 的
- * 命中区，避免点击区域被组件的最小高度规则二次改写。
- */
 .tabbar__item {
   appearance: none;
   border: 0;
   background: transparent;
-  min-height: 56px;
+  /* 等分剩余宽度（不写 flex-basis，靠 flex: 1 自己摊平） */
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  /* 一字排开：图标在左、文字在右 */
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
   justify-content: center;
   gap: var(--et-gap-stack);
-  border-radius: var(--nm-border-radius-sm);
+  padding: 0 var(--et-gap-tight);
+  border-radius: var(--nm-border-radius-full);
   color: var(--nm-text-placeholder);
-  font-size: var(--nm-font-xs);
+  /* 字号提到 sm：比原来的 xs 大一号，因为文字现在与图标并排，横向空间宽裕 */
+  font-size: var(--nm-font-sm);
   cursor: pointer;
-  transition: color var(--nm-transition-fast);
+  transition:
+    color var(--nm-transition-fast),
+    box-shadow var(--nm-transition-fast),
+    background-color var(--nm-transition-fast);
 
-  /* 当前项：凹陷底 + 主色文字，与侧栏"按下去=选中"的语汇一致 */
+  /* 当前项：凹陷 + 主色文字，与侧栏"按下去=选中"是同一套语汇 */
   &--active {
     color: var(--nm-accent-text);
     background-color: var(--nm-surface-raised);
     box-shadow:
       inset 2px 2px 5px var(--nm-shadow-dark),
       inset -1px -1px 3px var(--nm-shadow-light);
+  }
+
+  /*
+   * 按下反馈：悬浮层没有"贴边"的视觉锚点，不给即时反馈会显得点空了。
+   * 这里用轻微下沉（transform）而不是改阴影——改阴影与 `--active` 的
+   * 凹陷态会打架，下沉不会。
+   */
+  &:active {
+    transform: scale(0.96);
   }
 }
 

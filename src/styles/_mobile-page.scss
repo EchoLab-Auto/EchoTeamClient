@@ -90,11 +90,16 @@
   scrollbar-width: thin;
 }
 
-/* 底部固定动作区（"新建频道"这类主操作） */
+/*
+ * 底部固定动作区（"新建频道"这类主操作）。
+ *
+ * 这里**不再**让 `env(safe-area-inset-bottom)`：底栏是悬浮的，那块安全区
+ * 已经由 `.mobile` 的 padding-bottom 让过一遍，再让一次会看到两段留白叠加
+ * （按钮与底栏之间空出 30+ px，看起来像没对齐）。
+ */
 .page__foot {
   flex: none;
   padding: var(--et-pad-panel);
-  padding-bottom: max(var(--et-pad-panel), env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--nm-shadow-dark);
 }
 

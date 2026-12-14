@@ -3,13 +3,25 @@
   <head>
     <meta charset="UTF-8" />
     <!--
-      viewport-fit=cover 是 env(safe-area-inset-*) 生效的**前提**：不写它，
-      刘海屏上这四个值恒为 0，安全区补偿全部失效（表现为顶栏被刘海压住、
-      输入框被 Home 条盖住）。maximum-scale 不设，保留用户双指缩放的能力。
+      三个设定，各有原因：
+
+      1. `viewport-fit=cover` 是 env(safe-area-inset-*) 生效的**前提**：不写它，
+         刘海屏上这四个值恒为 0，安全区补偿全部失效（顶栏被刘海压住、
+         输入框被 Home 条盖住）。
+
+      2. `user-scalable=no` + `maximum-scale=1`：**禁止页面缩放**。这是一个
+         类 App 的界面，双指缩放会把布局放大到错位（固定定位的底栏、抽屉、
+         下拉补全都是按视口尺寸算的），而且没有"缩回去"的自然手势。
+         注意 iOS 10+ 的 Safari 会**忽略**这两个值，所以还有 JS 兜底
+         （见 App.vue 的 preventZoom）。
+
+      3. `interactive-widget=resizes-content`：软键盘弹起时收缩内容区而不是
+         平移整个视口。不写的话，Android WebView 会把焦点所在的输入框推到
+         键盘上方、把页面其他部分顶出屏幕。
     -->
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content"
     />
     <title>EchoTeam</title>
   </head>
