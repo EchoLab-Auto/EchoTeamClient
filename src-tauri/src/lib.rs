@@ -30,6 +30,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
             updater::update_identity,
+            updater::update_progress,
             updater::install_update,
             notify::notify
         ])

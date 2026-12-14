@@ -43,6 +43,8 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -72,6 +74,41 @@ pub fn update_identity(app: AppHandle) -> UpdateIdentity {
     }
 }
 
+// ─────────────────────────── 下载进度 ───────────────────────────
+
+/// 进度只有一个读者（前端轮询）和一个写者（下载循环），两个原子量足够。
+///
+/// 为什么是「全局原子量 + 轮询命令」而不是 Tauri 事件：`install_update` 是
+/// 「一次调用、结束时才返回」的命令，下载过程中前端拿不到任何中间状态。事件
+/// 系统要走 `plugin:event|listen`，而前端刻意不引 `@tauri-apps/api`
+/// （见 src/stores/update.ts 顶部）——一个只读轮询命令的 API 面比事件订阅
+/// 小得多，也不依赖任何 capability 权限项。
+///
+/// 为什么不用 Mutex<Progress>：这只是两个单调递增的计数，`Relaxed` 足够；
+/// 加锁反而会在每个 64KB 分块上引入竞争。
+static PROGRESS_DOWNLOADED: AtomicU64 = AtomicU64::new(0);
+static PROGRESS_TOTAL: AtomicU64 = AtomicU64::new(0);
+
+/// 前端一次轮询拿到的进度快照。
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateProgress {
+    /// 已落盘的字节数。
+    pub downloaded: u64,
+    /// 服务端 `Content-Length` 给的字节数；`0` 表示未知（chunked 响应）。
+    pub total: u64,
+}
+
+/// 当前下载进度。
+///
+/// 没有进行中的更新时返回 (0, 0)——前端据此只显示"正在下载…"而不显示百分比。
+#[tauri::command]
+pub fn update_progress() -> UpdateProgress {
+    UpdateProgress {
+        downloaded: PROGRESS_DOWNLOADED.load(Ordering::Relaxed),
+        total: PROGRESS_TOTAL.load(Ordering::Relaxed),
+    }
+}
+
 /// 下载 → 校验 → 安装 → 退出。
 ///
 /// 正常情况下**不会返回**：进程会在安装器接管后退出。返回值只用于「还没开始
@@ -93,6 +130,10 @@ pub async fn install_update(
     if url.trim().is_empty() {
         return Err("服务端没有提供下载地址".to_string());
     }
+
+    // 上一次失败的进度不能残留：前端轮询到的第一帧必须是这一次的
+    PROGRESS_DOWNLOADED.store(0, Ordering::Relaxed);
+    PROGRESS_TOTAL.store(0, Ordering::Relaxed);
 
     let work = staging_dir(&app, &version)?;
     let package = work.join(package_name(&url, &kind));
@@ -161,6 +202,11 @@ async fn download(url: &str, token: &str, target: &Path) -> Result<(), String> {
 
     let client = reqwest::Client::builder()
         .user_agent(concat!("EchoTeam-Updater/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(15))
+        // 整个请求（含读完 body）的上限。原来一点超时都没有：手机切网、服务端
+        // 中途不响应时，「正在下载」会永远停在那里——用户分不清是慢还是死。
+        // 600 秒对 8~100 MB 的包在很差的网络上也够。
+        .timeout(Duration::from_secs(600))
         .build()
         .map_err(|e| format!("初始化下载器失败: {e}"))?;
 
@@ -173,14 +219,28 @@ async fn download(url: &str, token: &str, target: &Path) -> Result<(), String> {
         return Err(format!("下载失败：服务端返回 {}", response.status()));
     }
 
+    PROGRESS_TOTAL.store(response.content_length().unwrap_or(0), Ordering::Relaxed);
+    PROGRESS_DOWNLOADED.store(0, Ordering::Relaxed);
+
     // 流式写盘而不是 `bytes()`：安装包几十到上百 MB，一次性读进内存会在
     // 低配机器上直接触发交换。边收边写，内存只在缓冲区这一级。
     let mut file = std::fs::File::create(target).map_err(|e| format!("创建文件失败: {e}"))?;
     let mut stream = response.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("下载中断: {e}"))?;
+    loop {
+        /*
+         * 每个分块单独套 30 秒的计时：整体 600 秒超时只兜"总共太慢"，兜不住
+         * "连接还在但永远不来了"这种卡死——那正是手机切网/软路由掉线时最常见
+         * 的形态。超时报错后用户可以立刻重试，而不是等到十分钟后。
+         */
+        let next = tokio::time::timeout(Duration::from_secs(30), stream.next()).await;
+        let chunk = match next {
+            Err(_) => return Err("下载超时：30 秒没有收到新数据".to_string()),
+            Ok(None) => break,
+            Ok(Some(chunk)) => chunk.map_err(|e| format!("下载中断: {e}"))?,
+        };
         file.write_all(&chunk)
             .map_err(|e| format!("写入安装包失败: {e}"))?;
+        PROGRESS_DOWNLOADED.fetch_add(chunk.len() as u64, Ordering::Relaxed);
     }
     file.flush().map_err(|e| format!("写入安装包失败: {e}"))?;
     Ok(())
@@ -218,6 +278,74 @@ fn install(app: &AppHandle, work: &Path, package: &Path, kind: &str) -> Result<(
 /// `FileProvider.getUriForFile` 需要构造 `java.io.File`、查 authority、算
 /// 签名比对——全用 JNI 反射写要上百行且**编译期无法校验方法签名**，写错只
 /// 会在运行时抛 `NoSuchMethodException`。把它放在 Kotlin 里，编译器帮忙查。
+/// 找到 `com.echolab.echoteam.ApkInstaller` 这个类（缓存成 GlobalRef）。
+///
+/// ## 为什么不能只写 `call_static_method("com/echolab/echoteam/ApkInstaller", …)`
+///
+/// 字符串重载走的是 JNI 的 `FindClass`。而 `install_update` 是个 async 命令，
+/// 跑在 tokio 的 worker 线程上——那是 Rust 创建的原生线程，靠
+/// `AttachCurrentThread` 挂到 JVM。JNI 规范写明：这种线程上的 `FindClass`
+/// 用的是**系统类加载器**，在部分 Android 版本/ROM 上找不到应用自己的类
+/// （抛 `ClassNotFoundException`，用户看到的是「调用系统安装器失败」）。
+/// Tauri/Wry 自己也绕开了 `FindClass`：`wry::android::find_class` 是调
+/// `activity.getAppClass(name)`，原因一样。
+///
+/// ## 两步走
+///
+/// 1. 先试 `find_class`（多数设备能成，最省事）；
+/// 2. 失败就清掉挂起的异常，改用 Application context 的
+///    `getClassLoader().loadClass(name)` —— 那是应用自己的 PathClassLoader，
+///    打包进 APK 的类它一定加载得到。
+///
+/// 返回 `GlobalRef` 而不是 `JClass`：`JClass<'_>` 带生命周期，跨不了后续调用；
+/// 全局引用没有生命周期，也正好让 `call_static_method` 的 `Desc` 实现可用
+/// （jni 只为 `&GlobalRef` 实现了 `Desc<JClass>`）。
+#[cfg(target_os = "android")]
+fn android_installer_class(
+    env: &mut jni::JNIEnv<'_>,
+    context: &jni::objects::JObject<'_>,
+) -> Result<jni::objects::GlobalRef, String> {
+    use jni::objects::JValue;
+
+    const CLASS: &str = "com.echolab.echoteam.ApkInstaller";
+
+    if let Ok(class) = env.find_class(CLASS) {
+        return env
+            .new_global_ref(&class)
+            .map_err(|e| format!("缓存安装器类失败: {e}"));
+    }
+    // 必须把挂起的异常清掉，否则后面每一个 JNI 调用都会直接失败
+    let _ = env.exception_clear();
+
+    let loader = env
+        .call_method(context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
+        .and_then(|value| value.l())
+        .map_err(|e| {
+            let _ = env.exception_clear();
+            format!("取应用 ClassLoader 失败: {e}")
+        })?;
+
+    let class_name = env
+        .new_string(CLASS)
+        .map_err(|e| format!("构造类名字符串失败: {e}"))?;
+
+    let class = env
+        .call_method(
+            &loader,
+            "loadClass",
+            "(Ljava/lang/String;)Ljava/lang/Class;",
+            &[JValue::Object(&class_name)],
+        )
+        .and_then(|value| value.l())
+        .map_err(|e| {
+            let _ = env.exception_clear();
+            format!("加载安装器类失败: {e}")
+        })?;
+
+    env.new_global_ref(&class)
+        .map_err(|e| format!("缓存安装器类失败: {e}"))
+}
+
 #[cfg(target_os = "android")]
 fn install_android(_app: &AppHandle, package: &Path) -> Result<(), String> {
     use jni::objects::{JObject, JString, JValue};
@@ -247,6 +375,8 @@ fn install_android(_app: &AppHandle, package: &Path) -> Result<(), String> {
         .new_string(&path)
         .map_err(|e| format!("构造路径字符串失败: {e}"))?;
 
+    let installer_class = android_installer_class(&mut env, &context)?;
+
     /*
      * 调 `ApkInstaller.install(Context, String): String`——返回空串表示已成功
      * 拉起安装器，非空是给人看的错误原因（比如"用户未允许安装未知应用"）。
@@ -257,7 +387,7 @@ fn install_android(_app: &AppHandle, package: &Path) -> Result<(), String> {
      */
     let result = env
         .call_static_method(
-            "com/echolab/echoteam/ApkInstaller",
+            &installer_class,
             "install",
             "(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;",
             &[JValue::Object(&context), JValue::Object(&path_jstring)],

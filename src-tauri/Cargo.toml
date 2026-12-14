@@ -32,6 +32,9 @@ serde_json = "1"
 # macOS 的系统库版本又老，rustls 一次解决两个平台。
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
 futures-util = "0.3"
+# 下载分块的 30 秒超时（`tokio::time::timeout`）——reqwest 的整体 timeout 兜不住
+# "连接还在但永远不来数据"这种卡死。本来就在依赖树里，加为直接依赖不增下载。
+tokio = { version = "1", features = ["time"] }
 # 校验安装包：不验哈希就等于"服务器给什么就装什么"。
 sha2 = "0.10"
 hex = "0.4"

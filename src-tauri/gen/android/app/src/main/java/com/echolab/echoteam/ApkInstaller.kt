@@ -1,5 +1,6 @@
 package com.echolab.echoteam
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -106,6 +107,17 @@ object ApkInstaller {
                  * 一闪而过，或解析失败）。这两个 flag 缺一不可。
                  */
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+
+                /*
+                 * `clipData` 不是多余的：`FLAG_GRANT_READ_URI_PERMISSION` 的授权
+                 * 是跟着 Intent 里的 URI 走的，而部分 ROM 的安装器（以及 Android 14+
+                 * 的传递授权逻辑）是从 `ClipData` 里再取一次 URI。只设 `data` 时
+                 * 它们拿不到授权，表现是安装器打开后报「解析包时出现问题」——
+                 * 但我们的 APK 是校验过 sha256 的，不可能真坏。
+                 *
+                 * 两个都带上没有任何副作用：同一 URI 在 data 与 clipData 里各一份。
+                 */
+                clipData = ClipData.newRawUri("apk", uri)
             }
 
             context.startActivity(intent)

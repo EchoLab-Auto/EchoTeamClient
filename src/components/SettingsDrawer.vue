@@ -29,7 +29,7 @@ import {
 import type { TabItem } from '@echolab-auto/ui-frame'
 import * as http from '../api/http'
 import { errorMessage } from '../api/http'
-import { appVersion, checkNow as checkUpdateNow, update as updateStore } from '../stores/update'
+import { appVersion, apply as applyUpdate, checkNow as checkUpdateNow, update as updateStore } from '../stores/update'
 import {
   isShell as desktopNotifyAvailable,
   notifyState,
@@ -282,8 +282,10 @@ function updatePhaseLabel(): string {
       return '已是最新（未发现可用更新）'
     case 'available':
       return `有新版本 ${updateStore.release?.version ?? ''}`
-    case 'downloading':
-      return '正在下载…'
+    case 'downloading': {
+      const p = updateStore.progress
+      return p === null ? '正在下载…' : `正在下载 ${Math.round(p * 100)}%`
+    }
     case 'installing':
       return '正在安装…'
     case 'error':
@@ -293,8 +295,45 @@ function updatePhaseLabel(): string {
   }
 }
 
+/**
+ * 底部那颗按钮：**「检查更新」和「更新」是同一个按钮的两个状态**。
+ *
+ * `phase === 'available'` 时按钮上写的是「更新」——用户点它就是要更新，不是
+ * 再查一遍。之前这里无条件调 `checkUpdateNow()`：于是点了「更新」只是又查
+ * 一次，回一句"发现新版本"，什么都没发生。这正是「更新没能完成」最容易被
+ * 撞上的形态——尤其在手机上：顶部提示条被设置抽屉盖住，用户只看得见这颗按钮。
+ */
+/**
+ * 底部按钮的文案。
+ *
+ * `available` 时是「更新」（点它 = 真的装）；下载中/安装中禁用并写明状态——
+ * 原来是无条件写「检查更新」，正在下载时那颗按钮还能点，点了又被 checkNow
+ * 弹回「正在更新中…」，看起来像"点了没反应"。
+ */
+const footerActionLabel = computed<string>(() => {
+  switch (updateStore.phase) {
+    case 'available':
+      return '更新'
+    case 'downloading':
+      return '下载中…'
+    case 'installing':
+      return '安装中…'
+    default:
+      return '检查更新'
+  }
+})
+
 async function onCheckUpdate(): Promise<void> {
   if (checking.value) return
+  if (updateStore.phase === 'available') {
+    checking.value = true
+    try {
+      await applyUpdate()
+    } finally {
+      checking.value = false
+    }
+    return
+  }
   checking.value = true
   checkResult.value = ''
   try {
@@ -913,11 +952,11 @@ async function copyText(text: string, field: string): Promise<void> {
         <NeumorphismButton
           :size="30"
           :variant="updateStore.phase === 'available' ? 'primary' : 'raised'"
-          :loading="checking"
-          :disabled="checking"
+          :loading="checking || updateStore.phase === 'downloading'"
+          :disabled="checking || updateStore.phase === 'downloading' || updateStore.phase === 'installing'"
           @click="onCheckUpdate"
         >
-          {{ updateStore.phase === 'available' ? '更新' : '检查更新' }}
+          {{ footerActionLabel }}
         </NeumorphismButton>
       </div>
     </template>

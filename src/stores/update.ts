@@ -23,7 +23,7 @@
  *
  * 服务端给的 `url` + `sha256` 一起构成一次发行。下载后必须自己算一遍哈希：
  * TLS 保护传输链路，保护不了「服务器上的文件被人换掉」和「下了一半」。
- * 校验放在 Rust 侧（下载和写盘都在那儿），前端只传期望值���
+ * 校验放在 Rust 侧（下载和写盘都在那儿），前端只传期望值。
  */
 
 import { reactive } from 'vue'
@@ -64,8 +64,12 @@ export interface UpdateState {
   phase: UpdatePhase
   /** 服务端说该升到哪个版本；`null` = 当前没有可用更新。 */
   release: UpdateRelease | null
-  /** 进度 0..1；`null` 表示不可知（桌面壳下载时不报进度）。 */
+  /** 进度 0..1；`null` 表示不可知（还没拿到第一帧 / 浏览器形态没有下载）。 */
   progress: number | null
+  /** 已下载字节（桌面壳自更新下载时从上往下涨；0 = 还没开始）。 */
+  downloaded: number
+  /** 安装包总字节（服务端 Content-Length；0 = 未知，此时不显示百分比）。 */
+  total: number
   error: string | null
   /** 用户点了「以后再说」的版本号；同一个版本不再打扰，直到重连。 */
   dismissedVersion: string | null
@@ -82,6 +86,8 @@ export const update = reactive<UpdateState>({
   phase: 'idle',
   release: null,
   progress: null,
+  downloaded: 0,
+  total: 0,
   error: null,
   dismissedVersion: null,
   notice: null,
@@ -244,6 +250,8 @@ export function receive(release: UpdateRelease): void {
   update.release = release
   update.error = null
   update.progress = null
+  update.downloaded = 0
+  update.total = 0
   update.notice = null
   update.phase = 'available'
 }
@@ -254,6 +262,8 @@ export function dismiss(): void {
   update.release = null
   update.phase = 'idle'
   update.progress = null
+  update.downloaded = 0
+  update.total = 0
   update.notice = null
 }
 
@@ -308,6 +318,53 @@ function reloadShell(version: string): boolean {
  * 点完「安装」才会真的结束。界面文案必须跟着变（见 UpdateBanner），否则会
  * 承诺"程序会自动重启"，而 Android 永远不会——它只会把旧进程杀掉。
  */
+let progressTimer: number | null = null
+
+/** 停掉进度轮询（成功、失败、退出都要调——不然定时器会一直空转）。 */
+function stopProgressPoll(): void {
+  if (progressTimer !== null) {
+    window.clearTimeout(progressTimer)
+    progressTimer = null
+  }
+}
+
+/**
+ * 每 200ms 向壳要一次下载进度。
+ *
+ * 为什么是轮询而不是事件：壳里 `install_update` 是「一次调用直到结束才返回」
+ * 的命令；事件要订阅 `plugin:event`，而本项目刻意不引 `@tauri-apps/api`。
+ * 一个只读命令的 API 面比事件系统小得多，也不需要任何 capability 权限项。
+ *
+ * 旧壳没有 `update_progress` 命令：invoke 会 reject，这里静默忽略——进度条
+ * 缺省不显示，行为与加功能前一致（不能因为拿不到进度就让更新失败）。
+ */
+function startProgressPoll(internals: TauriInternals): void {
+  stopProgressPoll()
+  const tick = async (): Promise<void> => {
+    if (update.phase !== 'downloading') return
+    try {
+      const snapshot = (await internals.invoke('update_progress')) as
+        | { downloaded?: unknown; total?: unknown }
+        | null
+      const downloaded = typeof snapshot?.downloaded === 'number' ? snapshot.downloaded : 0
+      const total = typeof snapshot?.total === 'number' ? snapshot.total : 0
+      if (update.phase !== 'downloading') return
+      update.downloaded = downloaded
+      // total 以服务端 Content-Length 为准；拿不到时退回清单里登记的 size
+      if (total > 0) update.total = total
+      if (update.total > 0) {
+        update.progress = Math.max(0, Math.min(1, downloaded / update.total))
+      }
+    } catch {
+      // 旧壳 / 命令不可用：保持 progress 为 null，界面显示"正在下载…"
+    }
+    if (update.phase === 'downloading') {
+      progressTimer = window.setTimeout(() => void tick(), 200)
+    }
+  }
+  void tick()
+}
+
 async function installDesktop(release: UpdateRelease): Promise<boolean> {
   const internals = tauriInternals()
   if (internals === null) {
@@ -322,6 +379,10 @@ async function installDesktop(release: UpdateRelease): Promise<boolean> {
   }
   update.phase = 'downloading'
   update.progress = null
+  update.downloaded = 0
+  // 先用清单里登记的 size 兜底：Content-Length 拿到之前也能算百分比
+  update.total = release.size > 0 ? release.size : 0
+  startProgressPoll(internals)
   try {
     // 下载地址在服务端是鉴权的：把令牌和期望的校验值一起交给壳。
     // 壳负责下载 → 算 sha256 → 校验 → 替换 → 退出；前端拿不到结果（进程
@@ -359,6 +420,8 @@ async function installDesktop(release: UpdateRelease): Promise<boolean> {
     update.error = `更新失败：${errorText(e)}`
     update.notice = null
     return false
+  } finally {
+    stopProgressPoll()
   }
 }
 
@@ -396,6 +459,8 @@ export function reset(): void {
   update.phase = 'idle'
   update.release = null
   update.progress = null
+  update.downloaded = 0
+  update.total = 0
   update.error = null
   update.dismissedVersion = null
 }

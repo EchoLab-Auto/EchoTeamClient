@@ -19,6 +19,38 @@ import { apply, dismiss, flavor, isAndroid, update, type UpdateState } from '../
 const busy = computed(() => update.phase === 'downloading' || update.phase === 'installing')
 const isWeb = computed(() => flavor() === 'web')
 
+/** 0..100 的整数百分比；拿不到进度时是 0。 */
+const percent = computed<number>(() => {
+  const p = update.progress
+  if (p === null) return 0
+  return Math.max(0, Math.min(100, Math.round(p * 100)))
+})
+
+/** 进度条宽度（内联 style 只改这一个属性，避免每帧重建类名）。 */
+const fillStyle = computed<Record<string, string>>(() => ({ width: `${percent.value}%` }))
+
+/** 字节数 → 人类可读（与上面 sizeText 同一套口径，保证数字对得上）。 */
+function bytesText(bytes: number): string {
+  if (bytes <= 0) return '0 B'
+  const mb = bytes / (1024 * 1024)
+  if (mb >= 1) return `${mb.toFixed(1)} MB`
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`
+}
+
+/**
+ * 进度条右侧的字。
+ *
+ * 三种情形都是可能的：有总量（正常）、只有已下载量（服务端没给 Content-Length）、
+ * 什么都没有（刚点下去、第一帧还没回来）。三种都要有话说——空白会让人以为卡死。
+ */
+const meterText = computed<string>(() => {
+  if (update.total > 0) {
+    return `${percent.value}% · ${bytesText(update.downloaded)} / ${bytesText(update.total)}`
+  }
+  if (update.downloaded > 0) return `已下载 ${bytesText(update.downloaded)}`
+  return '正在连接…'
+})
+
 /** 人类可读的体积。安装包 50~120 MB 常见，MB 起步就够。 */
 const sizeText = computed<string>(() => {
   const release = update.release
@@ -56,9 +88,11 @@ const detail = computed<string>(() => {
   const release = update.release
   switch (update.phase) {
     case 'downloading':
-      return sizeText.value === ''
-        ? '下载完成后会自动安装并重启。'
-        : `${sizeText.value} · 下载完成后会自动安装并重启。`
+      // 进度条自己会显示大小；这里只说"下一步会发生什么"，两边别重复同一句话。
+      // Android 不会自动重启（它把 APK 交给系统安装器），不能说"自动重启"。
+      return isAndroid
+        ? '下载完成后会打开系统安装界面。'
+        : '下载完成后会自动安装并重启。'
     case 'installing':
       if (isWeb.value) return '页面马上重新加载。'
       if (isAndroid) {
@@ -121,6 +155,20 @@ const state = update as UpdateState
     <div class="update-bar__body">
       <p class="update-bar__title">{{ title }}</p>
       <p class="update-bar__detail">{{ detail }}</p>
+
+      <div v-if="state.phase === 'downloading'" class="update-bar__progress">
+        <div
+          class="update-bar__track"
+          role="progressbar"
+          aria-label="下载进度"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          :aria-valuenow="percent"
+        >
+          <div class="update-bar__fill" :style="fillStyle" />
+        </div>
+        <span class="update-bar__meter">{{ meterText }}</span>
+      </div>
     </div>
 
     <div class="update-bar__actions">
@@ -197,6 +245,40 @@ const state = update as UpdateState
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+.update-bar__progress {
+  display: flex;
+  align-items: center;
+  gap: var(--et-gap-inline);
+  margin-top: var(--et-gap-tight);
+}
+
+.update-bar__track {
+  flex: 1;
+  min-width: 0;
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  // 凹槽：进度条的"轨道"应该是凹的，填充才是凸出来的那条
+  background-color: var(--nm-surface-color);
+  box-shadow: inset 1px 1px 3px var(--nm-shadow-dark);
+}
+
+.update-bar__fill {
+  height: 100%;
+  border-radius: 999px;
+  background-color: var(--nm-color-primary);
+  // 每 200ms 拿到一个新值：linear 让它看起来是连续的，不是一格一格跳
+  transition: width 0.2s linear;
+}
+
+.update-bar__meter {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--nm-text-secondary);
+  white-space: nowrap;
 }
 
 .update-bar__actions {
