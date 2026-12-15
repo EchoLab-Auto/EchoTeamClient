@@ -14,7 +14,7 @@
  * 它只管画和 emit，取数与游标留在 audit store，这样一个抽屉和一个全局面板
  * 可以共用同一份缓存与分页状态。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   NeumorphismAlert,
   NeumorphismAvatar,
@@ -134,6 +134,79 @@ const TABS: TabItem[] = [
 
 const tab = ref('workspace')
 
+// ─────────────────────────── 标签条的两端淡出 ───────────────────────────
+
+/*
+ * 标签条是一排可以横向滑动的普通文字（见模板里的 `#tab` 插槽）。
+ * 「左右边界淡出」用 `mask-image` 做：滚动条到边缘时，那一侧的内容渐隐。
+ *
+ * 为什么要在 JS 里算、而不是一律遮：
+ * - 只有**那一侧真的有内容被裁掉**才该淡出。否则第一个 / 最后一个标签会被
+ *   mask 切掉半边——比不做还难看。
+ * - 判定 = scrollLeft > 0（左边还有）与 scrollLeft + clientWidth < scrollWidth
+ *   （右边还有）。滚动时实时更新（@scroll.capture 挂在本组件的根上）。
+ *
+ * 淡出宽度（24px）比标签的水平内边距（16px）宽一点：滑到一半的标签会被
+ * 完整地淡掉，而不是切在字中间。
+ */
+const tabsRef = ref<{ $el?: unknown } | null>(null)
+const fadeLeft = ref(false)
+const fadeRight = ref(false)
+
+/** 标签条的滚动容器：NeumorphismTabs 根元素里的 .nm-tabs__nav */
+function tabsNav(): HTMLElement | null {
+  const root = tabsRef.value?.$el
+  if (!(root instanceof HTMLElement)) return null
+  return root.querySelector<HTMLElement>('.nm-tabs__nav')
+}
+
+function updateFade(): void {
+  const nav = tabsNav()
+  if (nav === null) return
+  fadeLeft.value = nav.scrollLeft > 1
+  fadeRight.value = nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 1
+}
+
+function onTabsScroll(event: Event): void {
+  // 捕获阶段会收到页面内所有滚动（比如面板的纵向滚动）——只认标签条那一条
+  const target = event.target
+  if (target instanceof HTMLElement && target.classList.contains('nm-tabs__nav')) {
+    updateFade()
+  }
+}
+
+/**
+ * 把当前激活的标签滚进可视区。
+ *
+ * 什么时候会不在可视区：`tab` 是组件级状态（关抽屉再开还在），若上次停在
+ * 靠右的「关于」，重新打开时滚动位置归零 —— 激活的那个标签就被右边界切掉
+ * 了。只在「确实看不到」时动 scrollLeft，不抬手把用户自己滑到的位置推回去。
+ */
+function revealActive(): void {
+  const nav = tabsNav()
+  if (nav === null) return
+  const el = nav.querySelector<HTMLElement>('.settings-tab--active')
+  if (el === null) return
+  const left = el.offsetLeft
+  const right = left + el.offsetWidth
+  if (left < nav.scrollLeft) {
+    nav.scrollLeft = left
+  } else if (right > nav.scrollLeft + nav.clientWidth) {
+    nav.scrollLeft = right - nav.clientWidth
+  }
+  updateFade()
+}
+
+onMounted(() => {
+  // 打开抽屉 / 进设置页时，内容才刚渲染出来
+  void nextTick(updateFade)
+  window.addEventListener('resize', updateFade)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', updateFade)
+})
+
 // ─────────────────────────── 懒加载 ───────────────────────────
 
 function loadTab(key: string): void {
@@ -169,7 +242,12 @@ function loadTab(key: string): void {
 watch(
   active,
   isActive => {
-    if (isActive) loadTab(tab.value)
+    if (isActive) {
+      loadTab(tab.value)
+      // 抽屉是关闭即销毁（v-if）的：重新打开时标签条要重新算一次
+      // "能往哪边滚"，并把当前激活的标签滚进可视区
+      void nextTick(revealActive)
+    }
   },
   { immediate: true }
 )
@@ -521,7 +599,41 @@ async function copyText(text: string, field: string): Promise<void> {
       </div>
     </header>
 
-    <NeumorphismTabs v-model="tab" :tabs="TABS" :size="13">
+    <!--
+      标签条用**普通文字**（不是 NeumorphismTabs 默认的「下凹胶囊」激活态）。
+
+      默认激活态是 `nm-inset` 的内阴影胶囊——6 个中文标签全变成"按下去的按钮块"，
+      在顶部横向滑动条里显得很重。这里改成普通标签：激活只换文字颜色 + 一条细
+      下划线；滚动条两端用 mask 做淡出，暗示「还能往那边滑」。
+
+      `#tab` 插槽把按钮的渲染接管过来（NeumorphismTabs 提供 `activate`），
+      面板 / 键盘 / aria 那套仍然由组件负责。
+    -->
+    <NeumorphismTabs
+      ref="tabsRef"
+      v-model="tab"
+      :tabs="TABS"
+      :size="13"
+      class="settings-tabs"
+      :class="{
+        'settings-tabs--fade-left': fadeLeft,
+        'settings-tabs--fade-right': fadeRight,
+      }"
+      @scroll.capture="onTabsScroll"
+    >
+      <template #tab="{ tab: item, active, activate }">
+        <button
+          type="button"
+          role="tab"
+          class="settings-tab"
+          :class="{ 'settings-tab--active': active }"
+          :aria-selected="active"
+          @click="activate(item.key)"
+        >
+          {{ item.label }}
+        </button>
+      </template>
+
       <!-- ───────────── 工作区 ───────────── -->
       <section v-if="tab === 'workspace'" class="panel">
         <div class="panel__card">
@@ -1452,10 +1564,14 @@ async function copyText(text: string, field: string): Promise<void> {
   min-height: 0;
 }
 
-/* 标签条：贴左右 12 的页面边距，和页头左线对齐 */
+/*
+ * 标签条：nav 自己不留内边距，由每个标签的 padding 提供呼吸感。
+ * 这样第一个标签的文字左缘正好在 12px（与页头 / 内容同一条骨架线）——
+ * nav 若也留 12，第一个标签的文字就会缩进到 24。
+ */
 .settings-page :deep(.nm-tabs__nav) {
   flex: none;
-  padding: 0 var(--et-pad-panel);
+  padding: 0;
 }
 
 /*
@@ -1471,6 +1587,126 @@ async function copyText(text: string, field: string): Promise<void> {
   overscroll-behavior: contain;
   scrollbar-width: thin;
   padding: var(--et-pad-panel);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   标签条：普通文字标签（不用 NeumorphismTabs 默认的下凹胶囊）
+
+   默认激活态是 `nm-inset(2px, 4px)` —— 一块按下去的内阴影胶囊。6 个中文标签
+   全变成"按钮块"压在上面，和"顶部滑动条"这个语境不搭。这里改成：
+     · 普通文字，激活态只换颜色（主色）+ 一条细下划线
+     · 横向可滑，滚动条隐掉
+     · 两端用 mask 淡出（只在**那一侧确实还有内容**时 —— 见 updateFade）
+   ═══════════════════════════════════════════════════════════════ */
+
+/*
+ * 淡出：用 CSS mask 做「渐隐到透明」而不是叠两块渐变色块——
+ * 后者要求底色是不透明的，而这里是卡片 / 凹槽混穿的背景。
+ *
+ * 宽度取 --settings-tab-fade-*：0 时渐变在 0 处即满色（等于没遮），
+ * 由 JS 在滚动到边时加类改它。
+ */
+.settings-tabs :deep(.nm-tabs__nav) {
+  --settings-tab-fade-l: 0px;
+  --settings-tab-fade-r: 0px;
+  gap: 0;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--settings-tab-fade-l),
+    #000 calc(100% - var(--settings-tab-fade-r)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--settings-tab-fade-l),
+    #000 calc(100% - var(--settings-tab-fade-r)),
+    transparent 100%
+  );
+}
+
+.settings-tabs :deep(.nm-tabs__nav::-webkit-scrollbar) {
+  display: none;
+}
+
+.settings-tabs--fade-left :deep(.nm-tabs__nav) {
+  --settings-tab-fade-l: 24px;
+}
+
+.settings-tabs--fade-right :deep(.nm-tabs__nav) {
+  --settings-tab-fade-r: 24px;
+}
+
+/*
+ * 标签本体：普通文字。
+ *
+ * min-height 44 是触屏命中区（与 ui-frame 给默认标签的 nm-touch-min 一致）。
+ * 下划线用伪元素、左右各让出与 padding 同宽 —— 下划线只跟文字，不跟整块点击区。
+ */
+/*
+ * `--settings-tab-pad` = 标签左右内边距，同时是下划线的两侧缩进。
+ * 抽屉模式用 8（6 个标签在 356px 的抽屉里放得下，不出现横向滚动）；
+ * 页面模式把它放宽到 16 —— 手机上 6 个标签刚好超出视口一点，于是「滑动 +
+ * 两端淡出」这件事才真的成立（否则 390 宽时全都看得见，滑动无从谈起）。
+ */
+.settings-tab {
+  --settings-tab-pad: var(--et-gap-inline);
+
+  appearance: none;
+  border: 0;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--settings-tab-pad);
+  background: transparent;
+  font-size: var(--nm-font-md);
+  font-weight: 500;
+  line-height: 1;
+  color: var(--nm-text-secondary);
+  white-space: nowrap;
+  cursor: pointer;
+  position: relative;
+  transition: color var(--nm-transition-fast);
+
+  @media (hover: hover) {
+    &:hover:not(.settings-tab--active) {
+      color: var(--nm-text-primary);
+    }
+  }
+
+  &:active:not(.settings-tab--active) {
+    color: var(--nm-text-primary);
+  }
+
+  &--active {
+    color: var(--nm-accent-text);
+    font-weight: 600;
+  }
+
+  &--active::after {
+    content: '';
+    position: absolute;
+    left: var(--settings-tab-pad);
+    right: var(--settings-tab-pad);
+    bottom: 3px;
+    height: 2px;
+    border-radius: 1px;
+    background-color: currentColor;
+  }
+}
+
+/* 页面模式：标签更松，6 个在 390 宽下微微超出 → 可滑动、两端淡出才看得见 */
+.settings-page .settings-tab {
+  --settings-tab-pad: 16px;
+}
+
+/* 第一个标签的 padding 收回到 12：文字左缘与页头 / 内容对齐（骨架线 x=12） */
+.settings-page .settings-tab:first-child {
+  --settings-tab-pad: var(--et-pad-panel);
 }
 
 </style>
