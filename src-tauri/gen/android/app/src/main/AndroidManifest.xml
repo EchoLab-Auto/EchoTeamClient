@@ -18,12 +18,20 @@
         android:label="@string/app_name"
         android:theme="@style/Theme.echoteam_client"
         android:usesCleartextTraffic="${usesCleartextTraffic}">
+        <!--
+          锁定竖屏。整个界面是按 390 宽手机竖屏设计的（底栏、卡片、抽屉都是
+          单列），横屏没有专门布局。configChanges 里声明了 orientation 只管
+          "转屏时不重建 Activity"，并不禁止转屏 —— 要锁住方向得靠这一行。
+          注：Android 16（targetSdk 36）起，sw≥600dp 的大屏上系统会忽略
+          screenOrientation（平板/折叠屏仍可转），手机上照常生效。
+        -->
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"
             android:label="@string/main_activity_title"
             android:name=".MainActivity"
+            android:screenOrientation="portrait"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
