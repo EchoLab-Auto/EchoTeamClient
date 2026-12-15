@@ -148,16 +148,6 @@ function syncMobile(event: MediaQueryListEvent): void {
 const mobileTab = ref<'chats' | 'org' | 'account' | 'settings'>('chats')
 
 /**
- * 上一个「主」标签（非设置）。
- *
- * 从设置按返回时回到它，而不是一律回会话页：用户从组织页进的设置，
- * 退回来却落在会话页，会觉得"我的位置丢了"。
- */
-const lastMainTab = ref<'chats' | 'org' | 'account'>('chats')
-watch(mobileTab, next => {
-  if (next !== 'settings') lastMainTab.value = next
-})
-/**
  * 是否停在聊天页。与 `currentChannel` 分开：返回列表时**不清空**当前频道，
  * 用户再进去时消息、滚动位置、未读游标都还在原地。
  */
@@ -684,26 +674,25 @@ useBackLayer(mobileChatOpen, () => {
 })
 
 /*
- * 账号页 → 会话页。
+ * 底栏的「非会话」标签 → 返回手势回会话页。
  *
- * 它不是一个布尔开关而是底部 tab 的取值，所以单独包一个 computed。
+ * ## 为什么是**一个** back layer，而不是每个标签各一个
+ *
+ * 曾经给账号页、设置页各挂了一个 `useBackLayer`。结果是：从 A 切到 B 时，
+ * A 的开关 true→false 触发 `history.back()`（**异步**），B 的 false→true
+ * 紧接着 `history.pushState`（**同步**）。等 back 的 popstate 回来，栈顶已经
+ * 变成了刚压进去的 B —— 于是它把 B 也关掉，界面落在会话页。
+ * 实测：设置 → 账号 会落到「会话」；账号 → 设置 会原地不动。
+ *
+ * 把"是否在非会话标签"当成**一个**层：在组织 / 账号 / 设置之间切换时层保持
+ * 打开，不会触发 back+push 的竞态。返回手势从任一非会话标签回到会话页。
+ *
  * 包里带上 `isMobile`：桌面端 tab 没有意义，不能因为留着 `mobileTab='account'`
  * 就往历史里压条目（桌面端按 Alt+← 会莫名其妙退一步）。
  */
-const accountPageOpen = computed(() => isMobile.value && mobileTab.value === 'account')
-useBackLayer(accountPageOpen, () => {
+const nonChatTabOpen = computed(() => isMobile.value && mobileTab.value !== 'chats')
+useBackLayer(nonChatTabOpen, () => {
   mobileTab.value = 'chats'
-})
-
-/*
- * 设置页 → 回上一个主标签。
- *
- * 「设置」现在是底栏的一项（页面，不再是抽屉），所以它同样要有返回手势：
- * 划一下退回进它之前的那一页。
- */
-const settingsPageOpen = computed(() => isMobile.value && mobileTab.value === 'settings')
-useBackLayer(settingsPageOpen, () => {
-  mobileTab.value = lastMainTab.value
 })
 
 onMounted(() => {
