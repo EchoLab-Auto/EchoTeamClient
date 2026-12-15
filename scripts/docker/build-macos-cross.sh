@@ -26,18 +26,20 @@ export SDKROOT="$SDK"
 # 解决方式是给一个包装脚本：强制 clang 以 darwin 为目标、指向 SDK，
 # 再把原有参数原样传下去。osxcross 的 o64-clang 本质上是同一件事。
 mkdir -p /usr/local/bin
-cat > /usr/local/bin/cc-macos <<'WRAP'
+# 包装脚本的名字带架构后缀：arm64 与 x86_64 各一份，互不覆盖
+# （以前两个架构共用 cc-macos 这个名字，先跑的会被后跑的覆盖掉）。
+cat > /usr/local/bin/cc-macos-arm64 <<'WRAP'
 #!/bin/sh
 exec clang --target=aarch64-apple-darwin -isysroot "$SDKROOT" "$@"
 WRAP
-cat > /usr/local/bin/cxx-macos <<'WRAP'
+cat > /usr/local/bin/cxx-macos-arm64 <<'WRAP'
 #!/bin/sh
 exec clang++ --target=aarch64-apple-darwin -isysroot "$SDKROOT" "$@"
 WRAP
-chmod +x /usr/local/bin/cc-macos /usr/local/bin/cxx-macos
+chmod +x /usr/local/bin/cc-macos-arm64 /usr/local/bin/cxx-macos-arm64
 
-export CC_aarch64_apple_darwin=cc-macos
-export CXX_aarch64_apple_darwin=cxx-macos
+export CC_aarch64_apple_darwin=cc-macos-arm64
+export CXX_aarch64_apple_darwin=cxx-macos-arm64
 export AR_aarch64_apple_darwin=llvm-ar
 export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=clang
 export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="\
@@ -60,13 +62,18 @@ mkdir -p "$SDK"
 rustup target add "$TARGET" > /dev/null 2>&1
 echo "clang: $(clang --version | head -1)"
 echo "SDK:   $(grep -o '"Version":"[^"]*"' "$SDK/SDKSettings.json" | head -1)"
-
 echo
 echo "=== 2. 编译前端（注入后端地址）==="
 cd "$PROJ"
-npm install --no-audit --no-fund > /dev/null 2>&1
+# node_modules 只在缺失、或依赖清单比它新时才装（npm install 即使命中缓存
+# 也要 13s 左右，而依赖几乎从不变）。判据是 npm 自己写的
+# node_modules/.package-lock.json 的 mtime。
+if [ ! -d node_modules ] \
+   || [ package.json -nt node_modules/.package-lock.json ] \
+   || [ package-lock.json -nt node_modules/.package-lock.json ]; then
+  npm install --no-audit --no-fund > /dev/null 2>&1
+fi
 VITE_ECHOTEAM_API="${API_BASE}" npm run build 2>&1 | tail -3
-
 echo
 echo "=== 3. 交叉编译 Rust 二进制 ==="
 cd "$PROJ/src-tauri"
@@ -74,8 +81,37 @@ cd "$PROJ/src-tauri"
 # cargo 认为 crate 没变、直接复用旧 rlib，改了前端也打不进新的包。
 # touch 一下强制重编这个 crate（约 30 秒），换来的确定性更重要。
 touch src/lib.rs
-# custom-protocol: 把 frontendDist 的产物编进二进制（GUI 模式下必须）
-cargo build --release --target "$TARGET" --features tauri/custom-protocol 2>&1 | tail -20
+
+# MACOS_UNIVERSAL=1 时顺带把 x86_64 也编了（build-macos-dmg.sh 会设）。
+# 用一次 cargo 调用传两个 --target：cargo 共用一把构建锁与一个 jobserver，
+# 两个目标的编译单元由它并行调度。若改成两次 cargo 调用（先 arm64 再
+# x86_64），同一个 target 目录是独占锁 —— 只能串行（实测 76s vs 45s）。
+if [ "${MACOS_UNIVERSAL:-0}" = 1 ]; then
+  cat > /usr/local/bin/cc-macos-x86_64 <<'WRAP'
+#!/bin/sh
+exec clang --target=x86_64-apple-darwin -isysroot "$SDKROOT" "$@"
+WRAP
+  cat > /usr/local/bin/cxx-macos-x86_64 <<'WRAP'
+#!/bin/sh
+exec clang++ --target=x86_64-apple-darwin -isysroot "$SDKROOT" "$@"
+WRAP
+  chmod +x /usr/local/bin/cc-macos-x86_64 /usr/local/bin/cxx-macos-x86_64
+  export CC_x86_64_apple_darwin=cc-macos-x86_64
+  export CXX_x86_64_apple_darwin=cxx-macos-x86_64
+  export AR_x86_64_apple_darwin=llvm-ar
+  export CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER=clang
+  export CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS="\
+    -Clink-arg=--target=x86_64-apple-darwin \
+    -Clink-arg=-fuse-ld=lld \
+    -Clink-arg=-Wl,-syslibroot,$SDK \
+    -Clink-arg=-Wl,-platform_version,macos,11.0,15.4"
+  rustup target add x86_64-apple-darwin > /dev/null 2>&1
+  cargo build --release --target "$TARGET" --target x86_64-apple-darwin \
+    --features tauri/custom-protocol 2>&1 | tail -20
+else
+  # custom-protocol: 把 frontendDist 的产物编进二进制（GUI 模式下必须）
+  cargo build --release --target "$TARGET" --features tauri/custom-protocol 2>&1 | tail -20
+fi
 
 BIN="$PROJ/src-tauri/target/$TARGET/release/echoteam-client"
 [ -f "$BIN" ] || { echo "没有产出二进制"; exit 1; }

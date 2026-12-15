@@ -69,6 +69,7 @@ docker run --rm \
   -v "$CACHE_ROOT/cargo-registry:/root/.cargo/registry" \
   -v "$CACHE_ROOT/tauri:/root/.cache/tauri" \
   -e API_BASE="$API_BASE" \
+  -e VITE_ECHOTEAM_API="$API_BASE" \
   -e APP_VERSION="$APP_VERSION" \
   -e HOST_UID="$(id -u)" \
   -e HOST_GID="$(id -g)" \
@@ -93,9 +94,24 @@ docker run --rm \
     if [ ! -f /work/ui-frame/dist/index.d.ts ]; then
       ( cd /work/ui-frame && npm install --no-audit --no-fund && npm run build )
     fi
-    npm install --no-audit --no-fund > /dev/null 2>&1
-    VITE_ECHOTEAM_API="$API_BASE" npm run build 2>&1 | tail -3
+    # node_modules 只在缺失、或依赖清单比它新时才装。
+    # 无条件 `npm install` 在这台机器上也要 13s（容器里 npm reify 就是慢），
+    # 而依赖几乎从不变。判据用 npm 自己写的 node_modules/.package-lock.json
+    # 的 mtime：npm install 成功后会更新它，所以「package.json 比它新」=
+    # 依赖变了 = 需要重装。
+    if [ ! -d node_modules ] \
+       || [ package.json -nt node_modules/.package-lock.json ] \
+       || [ package-lock.json -nt node_modules/.package-lock.json ]; then
+      npm install --no-audit --no-fund > /dev/null 2>&1
+    fi
 
+    # 前端不由这里显式构建：交给下面 tauri build 的 beforeBuildCommand
+    # （npm run build）。这里原来先跑过一遍 `VITE_ECHOTEAM_API=... npm run
+    # build`，但 beforeBuildCommand 会**再跑一遍并把 dist 覆盖掉** —— 那一次
+    # 没有 VITE_ECHOTEAM_API（行内赋值只对当时那条命令生效），于是注入被抹
+    # 干净，Windows 包里 API 基点成了空串（只能靠登录页手填地址）。
+    # 现在改成用 docker -e 把 VITE_ECHOTEAM_API 传进容器环境，两遍构建
+    # 都能看到它；同时前端也只构建一遍（省 ~4.6s）。
     echo
     echo "=== 3. 交叉编译 + 打 NSIS 安装包 ==="
     export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc

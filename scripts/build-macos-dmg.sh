@@ -58,10 +58,12 @@ docker run --rm --privileged \
   "$BUILDER" \
   bash -lc '
     set -euo pipefail
-    # arm64 那份如果还不存在，先交叉编译出来（它同时负责构建前端）
-    if [ ! -d /work/out/cross/EchoTeam.app ]; then
-      bash /work/EchoTeamClient/scripts/docker/build-macos-cross.sh
-    fi
+    # MACOS_UNIVERSAL=1：让 build-macos-cross.sh 用一次 cargo 调用把 arm64 与
+    # x86_64 一起编出来（cargo 共用一把构建锁 + jobserver，两个目标是并行调度
+    # 的）；随后 build-macos-universal.sh 只做 lipo/签名，不再第二次 cargo。
+    # 两次 cargo（先 arm64 再 x86_64）在同一个 target 目录上只能串行 —— 实测 76s → 45s。
+    export MACOS_UNIVERSAL=1
+    bash /work/EchoTeamClient/scripts/docker/build-macos-cross.sh
     bash /work/EchoTeamClient/scripts/docker/build-macos-universal.sh
   '
 

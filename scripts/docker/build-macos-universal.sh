@@ -27,18 +27,18 @@ if ! command -v clang > /dev/null; then
 fi
 
 mkdir -p /usr/local/bin
-cat > /usr/local/bin/cc-macos <<'WRAP'
+cat > /usr/local/bin/cc-macos-x86_64 <<'WRAP'
 #!/bin/sh
 exec clang --target=x86_64-apple-darwin -isysroot "$SDKROOT" "$@"
 WRAP
-cat > /usr/local/bin/cxx-macos <<'WRAP'
+cat > /usr/local/bin/cxx-macos-x86_64 <<'WRAP'
 #!/bin/sh
 exec clang++ --target=x86_64-apple-darwin -isysroot "$SDKROOT" "$@"
 WRAP
-chmod +x /usr/local/bin/cc-macos /usr/local/bin/cxx-macos
+chmod +x /usr/local/bin/cc-macos-x86_64 /usr/local/bin/cxx-macos-x86_64
 
-export CC_x86_64_apple_darwin=cc-macos
-export CXX_x86_64_apple_darwin=cxx-macos
+export CC_x86_64_apple_darwin=cc-macos-x86_64
+export CXX_x86_64_apple_darwin=cxx-macos-x86_64
 export AR_x86_64_apple_darwin=llvm-ar
 export CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER=clang
 export CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS="\
@@ -49,8 +49,14 @@ export CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS="\
 
 echo "=== 1. 编译 x86_64 ==="
 cd "$PROJ/src-tauri"
-rustup target add x86_64-apple-darwin > /dev/null 2>&1
-cargo build --release --target x86_64-apple-darwin --features tauri/custom-protocol 2>&1 | tail -6
+if [ "${MACOS_UNIVERSAL:-0}" = 1 ]; then
+  # build-macos-dmg.sh 走的就是这条路：build-macos-cross.sh 已经在同一次
+  # cargo 调用里把两个 target 都编了（cargo 会并行调度），这里不重编。
+  echo "跳过：build-macos-cross.sh 已顺带编出 x86_64（MACOS_UNIVERSAL=1）"
+else
+  rustup target add x86_64-apple-darwin > /dev/null 2>&1
+  cargo build --release --target x86_64-apple-darwin --features tauri/custom-protocol 2>&1 | tail -6
+fi
 
 ARM="$PROJ/src-tauri/target/aarch64-apple-darwin/release/echoteam-client"
 X86="$PROJ/src-tauri/target/x86_64-apple-darwin/release/echoteam-client"
