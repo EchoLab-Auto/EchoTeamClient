@@ -38,27 +38,7 @@ import {
   NeumorphismTag,
   useToast,
 } from '@echolab-auto/ui-frame'
-import type { NeumorphismSelectOption } from '@echolab-auto/ui-frame'
-import {
-  addGroupMember,
-  addTeamMember,
-  createGroup,
-  createTeam,
-  deleteGroup,
-  deleteTeam,
-  errorMessage,
-  listGroupMembers,
-  listGroups,
-  listTeamMembers,
-  listTeams,
-  removeGroupMember,
-  removeTeamMember,
-  updateGroup,
-  updateTeam,
-} from '../api/http'
-import type { GroupView, Member, TeamView } from '../api/types'
-import { channelState } from '../stores/channels'
-import { session } from '../stores/session'
+import { useOrgAdmin } from '../composables/useOrgAdmin'
 import { initialsOf } from '../utils/format'
 
 const props = defineProps<{ modelValue: boolean }>()
@@ -89,95 +69,72 @@ const ORG_TABS = [
   { key: 'groups', label: '用户组' },
 ]
 
-const me = computed(() => session.me)
-const canManage = computed(() => me.value?.role === 'owner' || me.value?.role === 'admin')
-/** 组织里全部成员（团队成员的候选池）。 */
-const allMembers = computed<Member[]>(() => channelState.members)
-
-// ─────────────────────────── 数据 ───────────────────────────
-
-const teams = ref<TeamView[]>([])
-const loading = ref(false)
-const loadError = ref('')
-
-/** `id → 子团队`（已按 position 排好）。 */
-const childrenOf = computed<Map<string | null, TeamView[]>>(() => {
-  const map = new Map<string | null, TeamView[]>()
-  for (const team of teams.value) {
-    const key = team.parent_id
-    const bucket = map.get(key)
-    if (bucket === undefined) map.set(key, [team])
-    else bucket.push(team)
-  }
-  for (const bucket of map.values()) {
-    bucket.sort((a, b) => a.position - b.position || a.created_at - b.created_at)
-  }
-  return map
-})
-
-/** 折叠的团队 id。默认全展开——组织树通常不大，藏着反而要点开。 */
-const collapsed = ref<Set<string>>(new Set())
-
-function toggleCollapsed(id: string): void {
-  const next = new Set(collapsed.value)
-  if (next.has(id)) next.delete(id)
-  else next.add(id)
-  collapsed.value = next
-}
-
-/** 拍平成 `{ team, depth }[]`（折叠的子树整体跳过）。 */
-const flatTree = computed<Array<{ team: TeamView; depth: number }>>(() => {
-  const out: Array<{ team: TeamView; depth: number }> = []
-  const walk = (parentId: string | null, depth: number): void => {
-    for (const team of childrenOf.value.get(parentId) ?? []) {
-      out.push({ team, depth })
-      if (!collapsed.value.has(team.id)) walk(team.id, depth + 1)
-    }
-  }
-  walk(null, 0)
-  return out
-})
-
-const selectedId = ref<string | null>(null)
-const selected = computed<TeamView | null>(
-  () => teams.value.find(team => team.id === selectedId.value) ?? null,
-)
-
-/** 某团队的**全部**后代 id（含间接）。用于"移动"候选的排除与删除确认的计数。 */
-function descendantsOf(id: string): string[] {
-  const out: string[] = []
-  const stack = [id]
-  const seen = new Set<string>([id])
-  while (stack.length > 0) {
-    const current = stack.pop() as string
-    for (const child of childrenOf.value.get(current) ?? []) {
-      if (seen.has(child.id)) continue
-      seen.add(child.id)
-      out.push(child.id)
-      stack.push(child.id)
-    }
-  }
-  return out
-}
-
-async function reload(): Promise<void> {
-  loading.value = true
-  loadError.value = ''
-  try {
-    teams.value = await listTeams()
-    // 选中的团队可能已被别处删掉
-    if (selectedId.value !== null && !teams.value.some(t => t.id === selectedId.value)) {
-      selectedId.value = teams.value[0]?.id ?? null
-    }
-    if (selectedId.value === null && teams.value.length > 0) {
-      selectedId.value = teams.value[0]!.id
-    }
-  } catch (cause) {
-    loadError.value = errorMessage(cause)
-  } finally {
-    loading.value = false
-  }
-}
+/*
+ * 数据与动作全部来自 `useOrgAdmin()`：手机端的组织管理页（OrgManagePage.vue）
+ * 用的是同一个 composable。这个文件只剩"桌面两栏布局怎么摆"。
+ */
+const {
+  canManage,
+  teams,
+  loading,
+  loadError,
+  childrenOf,
+  collapsed,
+  toggleCollapsed,
+  flatTree,
+  selectedId,
+  selected,
+  reload,
+  teamMembers,
+  membersLoading,
+  loadSelectedMembers,
+  newName,
+  newParent,
+  creating,
+  draftError,
+  parentOptions,
+  submitCreate,
+  editName,
+  editDescription,
+  saving,
+  editError,
+  saveBasic,
+  leadOptions,
+  changeLead,
+  moveOptions,
+  moveTo,
+  addableMembers,
+  addMemberPick,
+  addMember,
+  removeMember,
+  groups,
+  groupsLoading,
+  groupsError,
+  selectedGroupId,
+  selectedGroup,
+  reloadGroups,
+  newGroupName,
+  creatingGroup,
+  groupDraftError,
+  submitCreateGroup,
+  groupName,
+  groupDescription,
+  savingGroup,
+  groupEditError,
+  saveGroup,
+  groupMembers,
+  groupMembersLoading,
+  addGroupMemberPick,
+  addableGroupMembers,
+  addToGroup,
+  removeFromGroup,
+  confirmingGroupDelete,
+  runDeleteGroup,
+  confirmingDelete,
+  deleteWarning,
+  askDelete,
+  runDelete,
+} = useOrgAdmin(toast)
 
 watch(
   () => props.modelValue,
@@ -192,448 +149,6 @@ watch(
     }
   },
 )
-
-// ─────────────────────────── 选中团队的成员 ───────────────────────────
-
-const teamMembers = ref<Member[]>([])
-const membersLoading = ref(false)
-
-async function loadSelectedMembers(): Promise<void> {
-  const team = selected.value
-  if (team === null) {
-    teamMembers.value = []
-    return
-  }
-  membersLoading.value = true
-  try {
-    teamMembers.value = await listTeamMembers(team.id)
-  } catch (cause) {
-    toast.addToast({ message: errorMessage(cause), type: 'error' })
-    teamMembers.value = []
-  } finally {
-    membersLoading.value = false
-  }
-}
-
-watch(selectedId, () => {
-  resetDraft()
-  void loadSelectedMembers()
-})
-
-// ─────────────────────────── 新建 ───────────────────────────
-
-const newName = ref('')
-const newParent = ref('')
-const creating = ref(false)
-const draftError = ref('')
-
-/** 「建在哪个团队下面」的候选：全部团队（顶层用空字符串表示）。 */
-const parentOptions = computed<NeumorphismSelectOption[]>(() => [
-  { label: '（顶层团队）', value: '' },
-  ...teams.value.map(team => ({
-    label: `${'　'.repeat(depthOf(team.id))}${team.name}`,
-    value: team.id,
-  })),
-])
-
-function depthOf(id: string): number {
-  let depth = 0
-  let cursor = teams.value.find(team => team.id === id)
-  while (cursor?.parent_id != null) {
-    depth += 1
-    const parentId = cursor.parent_id
-    cursor = teams.value.find(team => team.id === parentId)
-    if (depth > 64) break // 防御：库里若有环，别在这里死循环
-  }
-  return depth
-}
-
-async function submitCreate(): Promise<void> {
-  if (creating.value) return
-  draftError.value = ''
-  const name = newName.value.trim()
-  if (name === '') {
-    draftError.value = '请输入团队名'
-    return
-  }
-  creating.value = true
-  try {
-    const created = await createTeam({
-      name,
-      parent_id: newParent.value === '' ? null : newParent.value,
-    })
-    newName.value = ''
-    await reload()
-    selectedId.value = created.id
-    // 建完把上级展开，否则新团队藏在折叠节点里看不见
-    if (created.parent_id !== null) {
-      const next = new Set(collapsed.value)
-      next.delete(created.parent_id)
-      collapsed.value = next
-    }
-    toast.addToast({ message: `已创建「${created.name}」`, type: 'success' })
-  } catch (cause) {
-    draftError.value = errorMessage(cause)
-  } finally {
-    creating.value = false
-  }
-}
-
-// ─────────────────────────── 编辑选中团队 ───────────────────────────
-
-const editName = ref('')
-const editDescription = ref('')
-const saving = ref(false)
-const editError = ref('')
-
-function resetDraft(): void {
-  const team = selected.value
-  editName.value = team?.name ?? ''
-  editDescription.value = team?.description ?? ''
-  editError.value = ''
-}
-
-watch(selected, () => resetDraft(), { immediate: true })
-
-async function saveBasic(): Promise<void> {
-  const team = selected.value
-  if (team === null || saving.value) return
-  saving.value = true
-  editError.value = ''
-  try {
-    const name = editName.value.trim()
-    await updateTeam(team.id, {
-      // 只有真的改了才发（省一次无意义的写，也避免"没改名却撞重名"）
-      ...(name !== team.name && name !== '' ? { name } : {}),
-      ...(editDescription.value !== team.description
-        ? { description: editDescription.value }
-        : {}),
-    })
-    await reload()
-    toast.addToast({ message: '已保存', type: 'success' })
-  } catch (cause) {
-    editError.value = errorMessage(cause)
-  } finally {
-    saving.value = false
-  }
-}
-
-/** 负责人候选：全部成员（服务端允许负责人不在本团队，与飞书一致）。 */
-const leadOptions = computed<NeumorphismSelectOption[]>(() => [
-  { label: '（未指定）', value: '' },
-  ...allMembers.value.map(member => ({
-    label: `${member.display_name}（@${member.username}）`,
-    value: member.id,
-  })),
-])
-
-async function changeLead(value: string | number | (string | number)[] | undefined): Promise<void> {
-  const team = selected.value
-  if (team === null) return
-  const leadId = typeof value === 'string' ? value : ''
-  try {
-    // 空字符串 → null，表示"清空负责人"（服务端用 Option<Option<T>> 区分）
-    await updateTeam(team.id, { lead_id: leadId === '' ? null : leadId })
-    await reload()
-  } catch (cause) {
-    toast.addToast({ message: errorMessage(cause), type: 'error' })
-  }
-}
-
-/** 移动候选：排除自己与自己的全部后代（那些落点必然成环）。 */
-const moveOptions = computed<NeumorphismSelectOption[]>(() => {
-  const team = selected.value
-  if (team === null) return [{ label: '（顶层团队）', value: '' }]
-  const banned = new Set<string>([team.id, ...descendantsOf(team.id)])
-  return [
-    { label: '（顶层团队）', value: '' },
-    ...teams.value
-      .filter(candidate => !banned.has(candidate.id))
-      .map(candidate => ({
-        label: `${'　'.repeat(depthOf(candidate.id))}${candidate.name}`,
-        value: candidate.id,
-      })),
-  ]
-})
-
-async function moveTo(value: string | number | (string | number)[] | undefined): Promise<void> {
-  const team = selected.value
-  if (team === null) return
-  const parentId = typeof value === 'string' ? value : ''
-  if ((team.parent_id ?? '') === parentId) return
-  try {
-    await updateTeam(team.id, { parent_id: parentId === '' ? null : parentId })
-    await reload()
-    toast.addToast({ message: '已移动', type: 'success' })
-  } catch (cause) {
-    toast.addToast({ message: errorMessage(cause), type: 'error' })
-  }
-}
-
-// ─────────────────────────── 成员 ───────────────────────────
-
-/** 还没在本团队里的人（候选）。 */
-const addableMembers = computed<NeumorphismSelectOption[]>(() => {
-  const present = new Set(teamMembers.value.map(member => member.id))
-  return allMembers.value
-    .filter(member => !present.has(member.id))
-    .map(member => ({
-      label: `${member.display_name}（@${member.username}）`,
-      value: member.id,
-    }))
-})
-
-const addMemberPick = ref('')
-
-async function addMember(): Promise<void> {
-  const team = selected.value
-  const memberId = addMemberPick.value
-  if (team === null || memberId === '') return
-  try {
-    teamMembers.value = await addTeamMember(team.id, memberId)
-    addMemberPick.value = ''
-    await reload()
-  } catch (cause) {
-    toast.addToast({ message: errorMessage(cause), type: 'error' })
-  }
-}
-
-async function removeMember(member: Member): Promise<void> {
-  const team = selected.value
-  if (team === null) return
-  try {
-    teamMembers.value = await removeTeamMember(team.id, member.id)
-    await reload()
-    // 移除的可能正是负责人——服务端会一并清空，本地跟着刷新
-    if (selected.value?.lead?.id === member.id) await reload()
-  } catch (cause) {
-    toast.addToast({ message: errorMessage(cause), type: 'error' })
-  }
-}
-
-// ─────────────────────────── 用户组 ───────────────────────────
-//
-// 与团队那一侧刻意保持结构相似（左上列表 + 右侧详情），但语义完全不同：
-// 没有层级、没有负责人、名称全组织唯一、删除不级联。共用一套 UI 只是省了
-// 一点样式，逻辑上没有任何可复用的判断。
-
-const groups = ref<GroupView[]>([])
-const groupsLoading = ref(false)
-const groupsError = ref('')
-const selectedGroupId = ref<string | null>(null)
-const selectedGroup = computed<GroupView | null>(
-  () => groups.value.find(group => group.id === selectedGroupId.value) ?? null,
-)
-
-async function reloadGroups(): Promise<void> {
-  groupsLoading.value = true
-  groupsError.value = ''
-  try {
-    groups.value = await listGroups()
-    if (selectedGroupId.value !== null && !groups.value.some(g => g.id === selectedGroupId.value)) {
-      selectedGroupId.value = null
-    }
-    if (selectedGroupId.value === null && groups.value.length > 0) {
-      selectedGroupId.value = groups.value[0]!.id
-    }
-  } catch (cause) {
-    groupsError.value = errorMessage(cause)
-  } finally {
-    groupsLoading.value = false
-  }
-}
-
-// 新建
-const newGroupName = ref('')
-const creatingGroup = ref(false)
-const groupDraftError = ref('')
-
-async function submitCreateGroup(): Promise<void> {
-  if (creatingGroup.value) return
-  groupDraftError.value = ''
-  const name = newGroupName.value.trim()
-  if (name === '') {
-    groupDraftError.value = '请输入用户组名'
-    return
-  }
-  creatingGroup.value = true
-  try {
-    const created = await createGroup({ name })
-    newGroupName.value = ''
-    await reloadGroups()
-    selectedGroupId.value = created.id
-    toast.addToast({ message: `已创建「${created.name}」`, type: 'success' })
-  } catch (cause) {
-    groupDraftError.value = errorMessage(cause)
-  } finally {
-    creatingGroup.value = false
-  }
-}
-
-// 编辑选中组
-const groupName = ref('')
-const groupDescription = ref('')
-const savingGroup = ref(false)
-const groupEditError = ref('')
-
-function resetGroupDraft(): void {
-  groupName.value = selectedGroup.value?.name ?? ''
-  groupDescription.value = selectedGroup.value?.description ?? ''
-  groupEditError.value = ''
-}
-
-async function saveGroup(): Promise<void> {
-  const group = selectedGroup.value
-  if (group === null || savingGroup.value) return
-  savingGroup.value = true
-  groupEditError.value = ''
-  try {
-    const name = groupName.value.trim()
-    await updateGroup(group.id, {
-      ...(name !== group.name && name !== '' ? { name } : {}),
-      ...(groupDescription.value !== group.description
-        ? { description: groupDescription.value }
-        : {}),
-    })
-    await reloadGroups()
-    toast.addToast({ message: '已保存', type: 'success' })
-  } catch (cause) {
-    groupEditError.value = errorMessage(cause)
-  } finally {
-    savingGroup.value = false
-  }
-}
-
-// 组成员
-const groupMembers = ref<Member[]>([])
-const groupMembersLoading = ref(false)
-const addGroupMemberPick = ref('')
-
-async function loadGroupMembers(): Promise<void> {
-  const group = selectedGroup.value
-  if (group === null) {
-    groupMembers.value = []
-    return
-  }
-  groupMembersLoading.value = true
-  try {
-    groupMembers.value = await listGroupMembers(group.id)
-  } catch (cause) {
-    toast.addToast({ message: errorMessage(cause), type: 'error' })
-    groupMembers.value = []
-  } finally {
-    groupMembersLoading.value = false
-  }
-}
-
-// 放在 `groupMembers` 等 ref 之后：`immediate: true` 会在 setup 期间同步执行，
-// 提前定义会让它访问到还没初始化的 `const`（TDZ，运行时报
-// "Cannot access '…' before initialization"，且只在打开弹窗时炸）。
-watch(selectedGroup, () => {
-  resetGroupDraft()
-  void loadGroupMembers()
-}, { immediate: true })
-
-const addableGroupMembers = computed<NeumorphismSelectOption[]>(() => {
-  const present = new Set(groupMembers.value.map(member => member.id))
-  return allMembers.value
-    .filter(member => !present.has(member.id))
-    .map(member => ({
-      label: `${member.display_name}（@${member.username}）`,
-      value: member.id,
-    }))
-})
-
-async function addToGroup(): Promise<void> {
-  const group = selectedGroup.value
-  const memberId = addGroupMemberPick.value
-  if (group === null || memberId === '') return
-  try {
-    groupMembers.value = await addGroupMember(group.id, memberId)
-    addGroupMemberPick.value = ''
-    await reloadGroups()
-  } catch (cause) {
-    toast.addToast({ message: errorMessage(cause), type: 'error' })
-  }
-}
-
-async function removeFromGroup(member: Member): Promise<void> {
-  const group = selectedGroup.value
-  if (group === null) return
-  try {
-    groupMembers.value = await removeGroupMember(group.id, member.id)
-    await reloadGroups()
-  } catch (cause) {
-    toast.addToast({ message: errorMessage(cause), type: 'error' })
-  }
-}
-
-// 删除组
-const confirmingGroupDelete = ref(false)
-const deleteGroupBusy = ref(false)
-
-async function runDeleteGroup(): Promise<void> {
-  const group = selectedGroup.value
-  if (group === null || deleteGroupBusy.value) return
-  deleteGroupBusy.value = true
-  try {
-    await deleteGroup(group.id)
-    confirmingGroupDelete.value = false
-    selectedGroupId.value = null
-    await reloadGroups()
-    toast.addToast({ message: `已删除「${group.name}」`, type: 'success' })
-  } catch (cause) {
-    toast.addToast({ message: errorMessage(cause), type: 'error' })
-  } finally {
-    deleteGroupBusy.value = false
-  }
-}
-
-// ─────────────────────────── 删除 ───────────────────────────
-
-const confirmingDelete = ref(false)
-const deleteBusy = ref(false)
-const pendingDelete = ref<TeamView | null>(null)
-
-const deleteWarning = computed(() => {
-  const team = pendingDelete.value
-  if (team === null) return ''
-  const sub = descendantsOf(team.id).length
-  if (sub === 0) return `确定删除「${team.name}」？`
-  return `确定删除「${team.name}」？这会**一并删除它下面的 ${sub} 个子团队**，且无法撤销。`
-    .replace(/\*\*/g, '')
-})
-
-function askDelete(): void {
-  const team = selected.value
-  if (team === null) return
-  pendingDelete.value = team
-  confirmingDelete.value = true
-}
-
-async function runDelete(): Promise<void> {
-  const team = pendingDelete.value
-  if (team === null || deleteBusy.value) return
-  deleteBusy.value = true
-  try {
-    const result = await deleteTeam(team.id)
-    confirmingDelete.value = false
-    pendingDelete.value = null
-    selectedId.value = null
-    await reload()
-    toast.addToast({
-      message:
-        result.deleted > 1
-          ? `已删除「${team.name}」及其 ${result.deleted - 1} 个子团队`
-          : `已删除「${team.name}」`,
-      type: 'success',
-    })
-  } catch (cause) {
-    toast.addToast({ message: errorMessage(cause), type: 'error' })
-  } finally {
-    deleteBusy.value = false
-  }
-}
 </script>
 
 <template>

@@ -100,6 +100,7 @@ import ThreadPanel from './ThreadPanel.vue'
 import UpdateBanner from './UpdateBanner.vue'
 import { callState, startCall } from '../stores/call'
 import { useBackLayer } from '../composables/useBackLayer'
+import { orgStack, unwindOrgTo } from '../stores/orgNav'
 
 const toast = useToast({ maxCount: 4 })
 
@@ -693,6 +694,46 @@ useBackLayer(mobileChatOpen, () => {
 const nonChatTabOpen = computed(() => isMobile.value && mobileTab.value !== 'chats')
 useBackLayer(nonChatTabOpen, () => {
   mobileTab.value = 'chats'
+})
+
+/*
+ * 组织管理页（手机端）的逐层返回。
+ *
+ * 那一页是「页面栈」而不是一个布尔开关（列表 → 团队详情 → 选择器 → …），
+ * 栈放在 stores/orgNav.ts；这里给每一层登记一个「深度 ≥ k」的开关，于是
+ * 每 push 一层就多一个历史条目，返回手势逐层退。
+ *
+ * 为什么登记在 AppShell 而不在 OrgBoard / OrgManagePage 里：那两个组件在切换
+ * 底栏时会**卸载**（MobileShell 里是 v-else-if），而 useBackLayer 的条目在
+ * 模块级栈里——组件一卸载，watcher 停了，条目就留在栈里没人收。AppShell 从不卸载。
+ */
+useBackLayer(
+  computed(() => orgStack.value.length >= 1),
+  () => {
+    orgStack.value = orgStack.value.slice(0, 0)
+  },
+)
+useBackLayer(
+  computed(() => orgStack.value.length >= 2),
+  () => {
+    orgStack.value = orgStack.value.slice(0, 1)
+  },
+)
+useBackLayer(
+  computed(() => orgStack.value.length >= 3),
+  () => {
+    orgStack.value = orgStack.value.slice(0, 2)
+  },
+)
+
+/*
+ * 切走「组织」标签时把组织管理页的栈清掉（逐层清，历史才跟着一层层退）。
+ *
+ * 不清的话：切到设置页后按返回，退掉的是组织那一层的历史条目（界面上什么
+ * 都没变），要再按一次才回到会话页——多一次「空按」。
+ */
+watch(mobileTab, tab => {
+  if (tab !== 'org' && orgStack.value.length > 0) void unwindOrgTo(0)
 })
 
 onMounted(() => {

@@ -10,20 +10,18 @@
  * | --- | --- |
  * | 概览 | 成员与 Agent 的数量、Agent 在线/忙碌、团队与用户组规模 |
  * | Agent | 增删改查的入口：创建、换令牌、改能力开关、看模型与工具数 |
- * | 组织结构 | 团队树与用户组的只读总览；细化编辑仍走 820px 的组织架构弹窗 |
+ * | 组织结构 | 团队树（可折叠）与用户组列表；点一行进 `OrgManagePage`（三层页面，不弹窗） |
  *
- * # 为什么不直接把 TeamManageModal 铺成页面
+ * # 组织管理为什么是「页面」而不是弹窗
  *
- * 那个弹窗是**桌面形态**：820px、左右两栏（树 + 详情）。390px 的手机上两栏
- * 各分到 180px，树里的团队名一律被省略号切掉，"编辑"按钮也会挤成两行。
- * 硬塞的代价是每个操作都要重新设计布局，而收益只是"少一次点击"。
+ * 桌面的 `TeamManageModal` 是 820px 的左右两栏（树 260px + 详情）。390px 的
+ * 手机上两栏并排，详情栏实测只剩 66px —— 4 个输入框全塞在 66px 里。
+ * 所以手机上换成「一屏只做一件事」的页面栈：列表 → 团队详情 → 选择器 / 新建，
+ * 组件是 `OrgManagePage.vue`，栈在 `stores/orgNav.ts`（AppShell 里登记逐层返回）。
  *
- * 所以这一页做两件它真正擅长的事：
+ * 这一页本身做两件它真正擅长的事：
  * 1. **看**——手机竖屏一次能列出十来个条目，扫一眼就知道谁在线、有几个团队；
  * 2. **Agent 配置**——表单是单列的，本来就适合窄屏，不需要任何改造。
- *
- * "改团队/用户组成员"这类重操作给一个按钮打开原弹窗：手机横过来或临时缩放
- * 都能用，也不破坏桌面那套已验证的交互。
  *
  * # 为什么 Agent 配置在这里重写而不搬 MemberManageModal
  *
@@ -32,7 +30,7 @@
  * （以 Agent 为主角）不是一回事。这里按"卡片 + 展开编辑"重写，状态与校验
  * 规则照抄（用户名必填、令牌只显示一次、能力开关的默认值）。
  */
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import {
   NeumorphismAlert,
   NeumorphismAvatar,
@@ -58,7 +56,8 @@ import type { AgentStatusSummary, GroupView, Member, TeamView } from '../api/typ
 import { agentMembers, humanMembers, setAgentActivity, upsertMember } from '../stores/channels'
 import { session } from '../stores/session'
 import { initialsOf } from '../utils/format'
-import TeamManageModal from './TeamManageModal.vue'
+import OrgManagePage from './OrgManagePage.vue'
+import { orgStack, pushOrg } from '../stores/orgNav'
 
 const toast = useToast({ maxCount: 3 })
 
@@ -305,22 +304,65 @@ async function toggleCapability(
   }
 }
 
-// ─────────────────────────── 组织：管理入口 ───────────────────────────
+// ─────────────────────────── 组织结构：树折叠 ───────────────────────────
 
-/** 组织架构弹窗：这一页自己挂一份（手机上 MemberPanel 是抽屉，不该依赖它） */
-const showOrgManage = ref(false)
+/*
+ * 折叠只影响「组织结构」这个 tab 的列表；概览里的团队一览照旧全展开（flatTeams）。
+ */
+const collapsedTeams = ref<Set<string>>(new Set())
 
-function openOrgManage(): void {
-  if (!canManage.value) {
-    toast.addToast({ message: '只有所有者或管理员能修改组织架构', type: 'warning' })
-    return
-  }
-  showOrgManage.value = true
+function hasChildren(teamId: string): boolean {
+  return teams.value.some(team => team.parent_id === teamId)
 }
+
+function toggleTeamCollapsed(teamId: string): void {
+  const next = new Set(collapsedTeams.value)
+  if (next.has(teamId)) next.delete(teamId)
+  else next.add(teamId)
+  collapsedTeams.value = next
+}
+
+/** 折叠后的团队树（拍平 + 缩进，与 flatTeams 同一套走法） */
+const visibleTeams = computed<FlatTeam[]>(() => {
+  const byParent = new Map<string, TeamView[]>()
+  for (const team of teams.value) {
+    const key = team.parent_id ?? ''
+    const list = byParent.get(key) ?? []
+    list.push(team)
+    byParent.set(key, list)
+  }
+  for (const list of byParent.values()) list.sort((a, b) => a.position - b.position)
+  const out: FlatTeam[] = []
+  const walk = (parentId: string, depth: number): void => {
+    for (const team of byParent.get(parentId) ?? []) {
+      out.push({ team, depth })
+      if (depth < 8 && !collapsedTeams.value.has(team.id)) walk(team.id, depth + 1)
+    }
+  }
+  walk('', 0)
+  return out
+})
+
+/*
+ * 从组织管理页退回列表（orgStack 清空）时刷新一次：在详情页里改过名字 / 成员数 /
+ * 删过团队，列表上的数字要跟着变。
+ */
+watch(
+  () => orgStack.value.length,
+  length => {
+    if (length === 0) void refresh()
+  },
+)
 </script>
 
 <template>
-  <section class="page" aria-label="组织看板">
+  <!--
+    组织管理页（详情 / 选择器 / 新建）打开时，整页让位给它：那几层是「页面」
+    不是弹窗，页头与标签条都该换掉。
+  -->
+  <OrgManagePage v-if="orgStack.length > 0" />
+
+  <section v-else class="page" aria-label="组织看板">
     <header class="page__head">
       <span class="board__badge">
         <NeumorphismIcon name="grid" size="sm" tone="accent" />
@@ -537,31 +579,68 @@ function openOrgManage(): void {
         </div>
       </template>
 
-      <!-- ═══════════ 组织结构 ═══════════ -->
+      <!-- ═══════════ 组织结构（列表 = 组织管理页的第 1 层） ═══════════ -->
+      <!--
+        每行可点 → 推入 `OrgManagePage`（详情 → 选择器 → …，三层页面，不用弹窗）。
+        之前这里只有只读卡片 + 一个「编辑组织架构」按钮去开 820px 的两栏弹窗——
+        那两栏在 390px 上详情栏只剩 66px 宽。
+      -->
       <template v-else>
         <div class="group">
           <h2 class="group__title">
             团队（部门）
             <span class="group__count">{{ teams.length }}</span>
-          </h2>
-          <template v-if="flatTeams.length > 0">
-            <div
-              v-for="node in flatTeams"
-              :key="node.team.id"
-              class="card"
-              :style="{ marginLeft: `${Math.min(node.depth, 4) * 12}px` }"
+            <button
+              v-if="canManage"
+              type="button"
+              class="group__add"
+              title="新建团队"
+              aria-label="新建团队"
+              @click="pushOrg({ name: 'new-team', parentId: null })"
             >
-              <div class="org-line">
-                <div class="org-line__text">
-                  <span class="card__title">{{ node.team.name }}</span>
-                  <span class="card__sub">
-                    {{ node.team.lead ? `负责人 ${node.team.lead.display_name}` : '未设负责人' }}
-                  </span>
-                </div>
-                <span class="org-line__count">{{ node.team.member_count }} 人</span>
-              </div>
-              <span v-if="node.team.description" class="card__sub">{{ node.team.description }}</span>
-            </div>
+              <NeumorphismIcon name="plus" size="xs" />
+            </button>
+          </h2>
+
+          <template v-if="visibleTeams.length > 0">
+            <button
+              v-for="node in visibleTeams"
+              :key="node.team.id"
+              type="button"
+              class="row org-row"
+              :style="{ paddingLeft: `${12 + node.depth * 16}px` }"
+              @click="pushOrg({ name: 'team', id: node.team.id })"
+            >
+              <!--
+                折叠箭头：只有真有子团队的行才显示（没有的用等宽占位保持缩进对齐）。
+                用 span 而不是 button：它嵌在整行那个 button 里，button 不能套 button。
+              -->
+              <span
+                v-if="hasChildren(node.team.id)"
+                class="org-row__twisty"
+                role="button"
+                tabindex="0"
+                :aria-label="collapsedTeams.has(node.team.id) ? '展开' : '折叠'"
+                @click.stop="toggleTeamCollapsed(node.team.id)"
+                @keydown.enter.stop="toggleTeamCollapsed(node.team.id)"
+              >
+                <NeumorphismIcon
+                  :name="collapsedTeams.has(node.team.id) ? 'chevron-right' : 'chevron-down'"
+                  size="xs"
+                  tone="muted"
+                />
+              </span>
+              <span v-else class="org-row__twisty org-row__twisty--empty" />
+
+              <span class="row__body">
+                <span class="row__title">{{ node.team.name }}</span>
+                <span class="row__sub">
+                  {{ node.team.lead ? `负责人 ${node.team.lead.display_name}` : '未设负责人' }}
+                </span>
+              </span>
+              <span class="row__time">{{ node.team.member_count }} 人</span>
+              <NeumorphismIcon name="chevron-right" size="xs" tone="muted" />
+            </button>
           </template>
           <p v-else class="group__empty">还没有团队</p>
         </div>
@@ -570,30 +649,34 @@ function openOrgManage(): void {
           <h2 class="group__title">
             用户组
             <span class="group__count">{{ groups.length }}</span>
+            <button
+              v-if="canManage"
+              type="button"
+              class="group__add"
+              title="新建用户组"
+              aria-label="新建用户组"
+              @click="pushOrg({ name: 'new-group' })"
+            >
+              <NeumorphismIcon name="plus" size="xs" />
+            </button>
           </h2>
-          <div v-for="group in groups" :key="group.id" class="card card--row">
-            <div class="org-line__text">
-              <span class="card__title">{{ group.name }}</span>
-              <span class="card__sub">{{ group.description || '无描述' }}</span>
-            </div>
-            <span class="org-line__count">{{ group.member_count }} 人</span>
-          </div>
+
+          <button
+            v-for="group in groups"
+            :key="group.id"
+            type="button"
+            class="row"
+            @click="pushOrg({ name: 'group', id: group.id })"
+          >
+            <span class="row__body">
+              <span class="row__title">{{ group.name }}</span>
+              <span class="row__sub">{{ group.description || '无描述' }}</span>
+            </span>
+            <span class="row__time">{{ group.member_count }} 人</span>
+            <NeumorphismIcon name="chevron-right" size="xs" tone="muted" />
+          </button>
           <p v-if="groups.length === 0" class="group__empty">还没有用户组</p>
         </div>
-
-        <NeumorphismButton
-          variant="raised"
-          :size="44"
-          class="page__new"
-          :disabled="!canManage"
-          @click="openOrgManage"
-        >
-          <NeumorphismIcon name="pencil" size="sm" />
-          编辑组织架构
-        </NeumorphismButton>
-        <p class="board__hint">
-          团队树与用户组的成员增删需要在完整界面里操作（两栏布局，手机上放不下）。
-        </p>
       </template>
     </div>
 
@@ -714,8 +797,6 @@ function openOrgManage(): void {
       </p>
     </NeumorphismModal>
 
-    <!-- 完整组织架构：只有点"编辑组织架构"时才挂载（820px 的桌面布局，手机上用完即弃） -->
-    <TeamManageModal v-if="showOrgManage" v-model="showOrgManage" />
   </section>
 </template>
 
@@ -967,10 +1048,55 @@ function openOrgManage(): void {
   color: var(--nm-text-secondary);
 }
 
-.board__hint {
-  margin: 0;
-  font-size: var(--nm-font-xs);
-  line-height: 1.6;
+/* ── 组织结构列表 ─────────────────────────────────────────── */
+
+/*
+ * 分组标题右侧的「＋」：新建团队 / 新建用户组。
+ * 40px 命中区（手指），负数 margin 让图标和标题文字的左缘对齐而不是顶着字。
+ */
+.group__add {
+  appearance: none;
+  border: 0;
+  margin-left: auto;
+  width: 40px;
+  height: 40px;
+  margin-block: -8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--nm-border-radius-sm);
+  background: transparent;
+  color: var(--nm-text-secondary);
+  cursor: pointer;
+
+  &:active {
+    background-color: var(--nm-surface-color);
+  }
+}
+
+/* 团队行：比普通 .row 矮一点（树行要一屏塞得下十来个），折叠箭头占 24px 宽 */
+.org-row {
+  min-height: 56px;
+}
+
+.org-row__twisty {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-left: -8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--nm-border-radius-sm);
   color: var(--nm-text-placeholder);
+
+  &:active {
+    background-color: var(--nm-surface-color);
+  }
+}
+
+/* 没子团队的叶子：只占位，不显示图标（保持同一深度的行左缘对齐） */
+.org-row__twisty--empty {
+  pointer-events: none;
 }
 </style>
