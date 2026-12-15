@@ -1,6 +1,6 @@
 {
   "name": "echoteam-client",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "private": true,
   "type": "module",
   "description": "EchoTeam 客户端：类飞书的即时通讯界面，Agent 为一等成员",
