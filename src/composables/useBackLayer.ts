@@ -50,11 +50,30 @@ let sequence = 0
 let listening = false
 
 /**
+ * 我们自己 `history.back()` 的次数（程序化关闭时）。
+ *
+ * 为什么需要它：程序化关闭的路径是「先摘栈，再 history.back() 把历史对齐」，
+ * 而那次 back() 同样会回来一个 popstate —— 如果 onPopState 照单全收，它会
+ * 再弹掉下面那一层。
+ *
+ * 实测（修复前）：手机上在聊天页里打开成员抽屉，点遮罩关闭抽屉 → 抽屉关了，
+ * **聊天页也一起被弹回会话列表** —— 一次点击关了两层。
+ *
+ * 计数而不是布尔：连续关两层会排两个 back()、来两个 popstate，计数能一一对上。
+ */
+let selfBacks = 0
+
+/**
  * 用户按了返回（手势 / 返回键 / 浏览器后退）。
  *
  * 只处理栈顶：历史是后进先出的，退回一层就该关掉最上面那一层。
  */
 function onPopState(): void {
+  if (selfBacks > 0) {
+    // 这一发是我们自己程序化关闭时 back() 出来的回声，不是用户的返回手势
+    selfBacks -= 1
+    return
+  }
   const top = stack.pop()
   if (top === undefined) return
   /*
@@ -64,6 +83,11 @@ function onPopState(): void {
   top.close()
 }
 
+/** 程序化对齐历史：记一笔"这发 back 是我们自己打的"再退。 */
+function backSelf(): void {
+  selfBacks += 1
+  window.history.back()
+}
 function ensureListener(): void {
   if (listening || typeof window === 'undefined') return
   listening = true
@@ -113,11 +137,11 @@ export function useBackLayer(isOpen: Ref<boolean>, close: () => void): void {
        */
       console.warn('[useBackLayer] 关闭的不是最上层，历史栈会出现一个空档', { index, depth: stack.length })
       stack.splice(index, 1)
-      window.history.back()
+      backSelf()
       return
     }
 
     stack.pop()
-    window.history.back()
+    backSelf()
   })
 }
