@@ -46,6 +46,7 @@
  * ```
  */
 
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream, statSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
@@ -74,8 +75,8 @@ function parseArgs(argv) {
 
 const USAGE = `用法：
   node scripts/publish-release.mjs --file <安装包> --version <X.Y.Z> \\
-    --platform <windows|macos|linux|web> --arch <x86_64|aarch64|armv7|any> \\
-    [--kind <nsis|app|appimage|deb|web>] [--notes <说明>] \\
+    --platform <windows|macos|linux|android|web> --arch <x86_64|aarch64|armv7|any> \\
+    [--kind <nsis|app|appimage|deb|apk|web>] [--notes <说明>] \\
     [--server <http://host:port>] [--token <管理员令牌>]
 
   --dry-run        只算校验值并打印，不发请求
@@ -85,9 +86,9 @@ const USAGE = `用法：
 
 // ─────────────────────────── 校验 ───────────────────────────
 
-const PLATFORMS = new Set(['windows', 'macos', 'linux', 'web'])
+const PLATFORMS = new Set(['windows', 'macos', 'linux', 'android', 'web'])
 const ARCHES = new Set(['x86_64', 'aarch64', 'armv7', 'any'])
-const KINDS = new Set(['nsis', 'app', 'appimage', 'deb', 'web'])
+const KINDS = new Set(['nsis', 'app', 'appimage', 'deb', 'apk', 'web'])
 
 /** 与 `releases::validate_version` 完全一致：三段十进制数字。 */
 function isVersion(value) {
@@ -101,11 +102,34 @@ function defaultKind(platform) {
       return 'nsis'
     case 'macos':
       return 'app'
+    case 'android':
+      return 'apk'
     case 'linux':
       return 'appimage'
     default:
       return 'web'
   }
+}
+
+// 0.3.9 正式包证书的公开指纹。校验失败时不向服务端发请求。
+function verifyAndroid(path, version) {
+  const fingerprint = '86f6183bf009427804fcd183eea7ddea33c4e0f30fa7bd72556a9ef7ecb320fa'
+  const report = execFileSync('docker', [
+    'run', '--rm', '--network', 'none', '--mount', `type=bind,src=${path},dst=/release.apk,readonly`,
+    'echoteam-android-builder', 'bash', '-ec', `
+      cd "$ANDROID_HOME/build-tools/36.0.0"
+      ./apksigner verify --print-certs /release.apk
+      ./zipalign -c 4 /release.apk
+      ./aapt dump badging /release.apk
+    `,
+  ], { encoding: 'utf8' })
+  const signers = [...report.matchAll(/^Signer #\d+ certificate SHA-256 digest: (\w+)$/gm)]
+  if (signers.length !== 1 || signers[0][1] !== fingerprint) throw new Error('Android 签名证书不匹配')
+  const pkg = report.match(/^package: name='com\.echolab\.echoteam' versionCode='(\d+)' versionName='([^']+)'/m)
+  if (!pkg || pkg[2] !== version || !/^native-code: .*'arm64-v8a'/m.test(report)) {
+    throw new Error('APK 包名、版本或架构不匹配')
+  }
+  console.log(`Android 验签通过，versionCode=${pkg[1]}`)
 }
 
 async function sha256Of(path) {
@@ -178,6 +202,13 @@ async function main() {
   const kind = (args.kind ?? defaultKind(platform)).trim()
   if (!KINDS.has(kind)) {
     throw new Error(`--kind 只能是 ${[...KINDS].join(' / ')}，收到 ${kind}`)
+  }
+
+  if (platform === 'android' || kind === 'apk') {
+    if (platform !== 'android' || kind !== 'apk' || arch !== 'aarch64' || !file.endsWith('.apk')) {
+      throw new Error('当前 Android 发行仅支持 android / aarch64 / apk')
+    }
+    verifyAndroid(resolve(args.file), version)
   }
 
   const payload = {

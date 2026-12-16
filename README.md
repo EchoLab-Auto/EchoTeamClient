@@ -239,6 +239,16 @@ ECHOTEAM_TOKEN=<管理员令牌> node scripts/publish-release.mjs \
   --version 0.2.0 --platform windows --arch x86_64 --kind nsis
 ```
 
+Android ARM64 由 `build-android.sh` 生成未签名包。用原密钥库签名，不能用调试证书代替。
+`ECHOTEAM_KEYSTORE_FILE` 指定密钥库，`ECHOTEAM_PASSWORD_FILE` 指定仅当前用户可读的密码文件（默认 `~/.config/echoteam/keystore-password`）。签名脚本使用本机构建镜像，且不联网。
+
+```bash
+bash scripts/sign-android.sh /path/to/app-universal-release-unsigned.apk
+# 将验签通过的正式包放入服务端 releases/files/ 后，使用环境变量 ECHOTEAM_TOKEN 登记
+node scripts/publish-release.mjs --server http://127.0.0.1:8788 \
+  --platform android --arch aarch64 --version 0.3.10 \
+  --file dist-release/EchoTeam-0.3.10-android-arm64.apk
+```
 发浏览器形态（不需要安装包，只是通知"该刷新了"）：
 
 ```bash
