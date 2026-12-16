@@ -485,12 +485,6 @@ export interface ApiError {
   message: string
 }
 
-export interface AgentStatus {
-  member: Member
-  online: boolean
-  active_tasks: number
-}
-
 export interface HealthResponse {
   ok: boolean
   clients: number

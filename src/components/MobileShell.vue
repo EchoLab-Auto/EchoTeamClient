@@ -11,18 +11,7 @@
  * 所以这里换一套：**列表页 → 详情页**。主页是会话列表，点一行进聊天，
  * 左上角返回。这是手机上所有人都熟悉的两层导航，也是微信 / Telegram /
  * Slack 移动版的同一套结构。
- *
- * # 为什么底部 tab 只有两项
- *
- * 用户要求底部从左到右是菜单栏，账号和设置都放这里。这里给三个位置：
- * 会话 / 账号 / 设置。前两个是**页面**（切换时列表与账号内容互斥显示，
- * 底部栏常驻、当前项高亮）；设置不占一格高亮状态——它打开的是全屏设置
- * 抽屉（6 个分区那套），关闭后回到原来的 tab。
- *
- * 设置不复用成"页面"的原因：它内部已经是完整的 Tab 容器（工作区 / 审计 /
- * Webhook / 通知 / 加密身份 / 关于），再套一层页面切换会变成"tab 里点 tab"，
- * 面包屑有两级、返回行为有两义。抽屉铺满全屏时视觉上就是页面，只是关闭
- * 方式不同——这个取舍比复制一份 900 行的设置界面更划算。
+ * 底部四项是同级页面，进入聊天详情后隐藏。
  */
 import { computed, ref } from 'vue'
 import {
@@ -38,12 +27,13 @@ import {
 import { useTheme } from '@echolab-auto/ui-frame/composables/useTheme'
 import { changePassword, errorMessage } from '../api/http'
 import type { Channel } from '../api/types'
-import { channelTitle, dmChannels, roomChannels, setCurrentChannel } from '../stores/channels'
+import { channelTitle, channelState, setCurrentChannel } from '../stores/channels'
 import { logout, session } from '../stores/session'
 import OrgBoard from './OrgBoard.vue'
 import SettingsDrawer from './SettingsDrawer.vue'
 import { countOf } from '../stores/unread'
 import { formatRelativeTime, initialsOf } from '../utils/format'
+import { channelIcon } from '../utils/channel'
 
 /**
  * 底部导航的页面：会话 / 组织 / 账号 / 设置。
@@ -77,12 +67,6 @@ const roleLabel = computed(() => {
   return '成员'
 })
 
-function channelIcon(channel: Channel): 'message' | 'lock' | 'users' {
-  if (channel.kind === 'dm') return 'users'
-  if (channel.kind === 'private') return 'lock'
-  return 'message'
-}
-
 /**
  * 进入聊天。
  *
@@ -95,7 +79,32 @@ function openChannel(channel: Channel): void {
   emit('open-channel', channel.id)
 }
 
-/** 列表行右侧：有未读显示数字，没有则显示相对时间（与侧栏同一套规则）。 */
+const filters = ['全部', '未读', '频道', '单聊'] as const
+type Filter = typeof filters[number]
+const filter = ref<Filter>('全部')
+const emptyText: Record<Filter, string> = {
+  全部: '还没有会话', 未读: '没有未读消息', 频道: '还没有频道', 单聊: '暂无单聊',
+}
+// 手机把频道和单聊交错展示，不改变桌面侧栏的排序。
+const recent = computed(() => [...channelState.channels].sort((a, b) =>
+  Number(!!b.pinned) - Number(!!a.pinned) || b.last_message_at - a.last_message_at || a.name.localeCompare(b.name)
+))
+const unread = computed(() => recent.value.filter(c => countOf(c.id) > 0))
+const unreadRooms = computed(() => unread.value.length)
+const visible = computed(() => {
+  switch (filter.value) {
+    case '未读': return unread.value
+    case '频道': return recent.value.filter(c => c.kind !== 'dm')
+    case '单聊': return recent.value.filter(c => c.kind === 'dm')
+    default: return recent.value
+  }
+})
+function subtitle(channel: Channel): string {
+  if (channel.kind === 'dm') return '单聊'
+  const kind = channel.kind === 'private' ? '私有频道' : '公开频道'
+  return channel.topic ? `${kind} · ${channel.topic}` : kind
+}
+
 function badgeOf(channel: Channel): string {
   const count = countOf(channel.id)
   if (count <= 0) return ''
@@ -195,76 +204,43 @@ function switchTab(tab: MobileTab): void {
         <div class="page__head-text">
           <span class="page__head-name">{{ workspaceName }}</span>
           <span class="page__head-desc">
-            {{ session.workspace?.description || 'Agent 也是一等成员' }}
+            {{ unreadRooms ? `${unreadRooms} 个会话有未读` : `${recent.length} 个会话` }}
           </span>
         </div>
-        <NeumorphismButton
-          variant="ghost"
-          shape="square"
-          :size="40"
-          title="搜索消息"
-          aria-label="搜索消息"
-          @click="emit('search')"
-        >
+        <button class="action" type="button" aria-label="搜索消息" @click="emit('search')">
           <NeumorphismIcon name="search" size="sm" />
-        </NeumorphismButton>
+        </button>
+        <button class="action" type="button" aria-label="新建频道" @click="emit('new-channel')">
+          <NeumorphismIcon name="plus" size="sm" tone="accent" />
+        </button>
       </header>
-
-      <div class="page__scroll">
-        <div class="group">
-          <h2 class="group__title">
-            频道
-            <span class="group__count">{{ roomChannels.length }}</span>
-          </h2>
-          <button
-            v-for="channel in roomChannels"
-            :key="channel.id"
-            type="button"
-            class="row"
-            @click="openChannel(channel)"
-          >
-            <span class="row__icon">
-              <NeumorphismIcon :name="channelIcon(channel)" size="sm" tone="muted" />
-            </span>
-            <span class="row__body">
-              <span class="row__title">{{ channelTitle(channel, me?.id ?? '') }}</span>
-              <span v-if="channel.topic" class="row__sub">{{ channel.topic }}</span>
-            </span>
-            <span v-if="badgeOf(channel)" class="row__badge">{{ badgeOf(channel) }}</span>
-            <span v-else class="row__time">{{ formatRelativeTime(channel.last_message_at) }}</span>
-          </button>
-          <p v-if="roomChannels.length === 0" class="group__empty">还没有频道</p>
-        </div>
-
-        <div v-if="dmChannels.length > 0" class="group">
-          <h2 class="group__title">
-            单聊
-            <span class="group__count">{{ dmChannels.length }}</span>
-          </h2>
-          <button
-            v-for="channel in dmChannels"
-            :key="channel.id"
-            type="button"
-            class="row"
-            @click="openChannel(channel)"
-          >
-            <span class="row__icon">
-              <NeumorphismIcon name="users" size="sm" tone="muted" />
-            </span>
-            <span class="row__body">
-              <span class="row__title">{{ channelTitle(channel, me?.id ?? '') }}</span>
-            </span>
-            <span v-if="badgeOf(channel)" class="row__badge">{{ badgeOf(channel) }}</span>
-            <span v-else class="row__time">{{ formatRelativeTime(channel.last_message_at) }}</span>
-          </button>
-        </div>
+      <div class="filters" role="group" aria-label="筛选会话" :style="{ '--slot': filters.indexOf(filter) }">
+        <button v-for="item in filters" :key="item" type="button"
+          :aria-pressed="filter === item" @click="filter = item">{{ item }}</button>
       </div>
-
-      <div class="page__foot">
-        <NeumorphismButton variant="raised" :size="44" class="page__new" @click="emit('new-channel')">
-          <NeumorphismIcon name="plus" size="sm" />
-          新建频道
-        </NeumorphismButton>
+      <div :key="filter" class="page__scroll inbox">
+        <button v-for="channel in visible" :key="channel.id" type="button" class="row thread"
+          :data-kind="channel.kind" @click="openChannel(channel)">
+          <span class="row__icon" aria-hidden="true">
+            <template v-if="channel.kind === 'dm'">{{ initialsOf(channelTitle(channel, me?.id ?? '')) }}</template>
+            <NeumorphismIcon v-else :name="channelIcon(channel)" size="sm" tone="accent" />
+          </span>
+          <span class="row__body">
+            <span class="thread-line">
+              <span class="row__title">{{ channelTitle(channel, me?.id ?? '') }}</span>
+              <span v-if="channel.last_message_at" class="row__time">{{ formatRelativeTime(channel.last_message_at) }}</span>
+            </span>
+            <span class="thread-line">
+              <span class="row__sub">{{ channel.pinned ? '置顶 · ' : '' }}{{ subtitle(channel) }}</span>
+              <span v-if="countOf(channel.id)" class="row__badge" :aria-label="`${countOf(channel.id)} 条未读`">{{ badgeOf(channel) }}</span>
+            </span>
+          </span>
+        </button>
+        <div v-if="!visible.length" class="empty">
+          <p role="status">{{ emptyText[filter] }}</p>
+          <button v-if="filter === '未读' || filter === '单聊'" @click="filter = '全部'">查看全部会话</button>
+          <button v-else @click="emit('new-channel')">新建频道</button>
+        </div>
       </div>
     </section>
 
@@ -345,7 +321,10 @@ function switchTab(tab: MobileTab): void {
         :aria-current="tab === item.key ? 'page' : undefined"
         @click="switchTab(item.key)"
       >
-        <NeumorphismIcon :name="item.icon" size="sm" :tone="tab === item.key ? 'accent' : 'muted'" />
+        <span class="nav-icon">
+          <NeumorphismIcon :name="item.icon" size="sm" :tone="tab === item.key ? 'accent' : 'muted'" />
+          <span v-if="item.key === 'chats' && unreadRooms && tab !== 'chats'" class="nav-dot" aria-label="有未读消息" />
+        </span>
         <span class="tabbar__label">{{ item.label }}</span>
       </button>
     </nav>
@@ -412,150 +391,96 @@ function switchTab(tab: MobileTab): void {
  * 组织看板用的是同一套，两边必须长得一样。见该文件顶部说明。
  */
 @use '../styles/mobile-page';
+@use '../styles/mobile-relief' as relief;
 
 /*
  * 这一整套只在 ≤768px 下被渲染（AppShell 的 v-if 判断），
  * 所以样式里不再写媒体查询——宽度条件由挂载与否表达，避免"两条判据"。
  * 唯一按设备变化的是安全区，用 @supports 式的 env() 兜底（桌面下取 0）。
  */
-/*
- * 底栏是**悬浮**的（position: fixed），已经脱离文档流。所以页面自己必须
- * 让出那块空间，否则最后一屏内容会被它盖住——而且滚到底也滚不出来，
- * 因为滚动容器根本不知道自己被遮了。
- *
- * 三个量在这里定义、由 .tabbar 与 .mobile 共同消费：改一处就同时改了
- * "底栏多高"与"内容留多宽"，不会出现两边对不上。
- */
+/* 底栏参与布局，列表不会滚到它下面。 */
 .mobile {
-  --tabbar-height: 56px;
-  /* 左右缩进：与屏幕边缘的等距留白（有刘海的横屏会自动让开，见 .tabbar） */
-  --tabbar-inset: var(--et-pad-panel);
-  /* 与屏幕底部的距离（手势条区域在 .tabbar 里另算） */
-  --tabbar-gap: var(--et-pad-panel);
-
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  grid-column: 1 / -1;
-
-  /*
-   * padding 而不是给 .page 加 margin-bottom：padding 让 flex 子项的可用
-   * 高度直接缩短，滚动区自己就会在底栏上方结束。用 margin 的话滚动区
-   * 仍然满高，只是被顶上去一截——滚到底还是会被遮。
-   */
-  padding-bottom: calc(
-    var(--tabbar-height) + var(--tabbar-gap) + env(safe-area-inset-bottom, 0px)
-  );
+  --line: color-mix(in srgb, var(--nm-text-primary) 10%, transparent);
+  --soft: color-mix(in srgb, var(--nm-accent-text) 12%, transparent);
+  --secondary: color-mix(in srgb, var(--nm-text-primary) 74%, var(--nm-surface-color));
+  background: var(--nm-surface-color);
+  display: flex; flex-direction: column; grid-column: 1 / -1;
+  min-width: 0; min-height: 0; height: 100%;
+  padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+  button { font-family: inherit; touch-action: manipulation; }
+  button:focus-visible { outline: 2px solid var(--nm-accent-text); outline-offset: -3px; }
 }
-
-
-/* ── 底部导航 ────────────────────────────────────────────────── */
-/*
- * 悬浮胶囊底栏。
- *
- * ## 为什么是 fixed 而不是贴在页面底部
- *
- * 贴底（原来那样）会把底栏算进文档流：页面高度 = 视口 - 底栏，滚动区到
- * 底栏就结束。悬浮之后底栏浮在内容之上，滚动内容能一直延伸到屏幕边缘，
- * 视觉上是"App 的操作层"，而不是"页面的一部分"——这也是 iOS/Android 原生
- * 应用里 tab bar 的常规形态。
- *
- * 代价是内容会被盖住，所以 `.mobile` 用 padding-bottom 让出了同等的空间。
- * 两个量都来自 `.mobile` 上的 CSS 变量，只可能同进同出。
- *
- * ## 等距
- *
- * `left`/`right` 用同一个 `--tabbar-inset`，所以左右到屏幕边缘的距离相等。
- * 外面再套一层 `max(…, env(safe-area-inset-*))`：横屏刘海机上，视觉边界是
- * **物理边缘**，只按 12px 算会让底栏压进刘海里。max() 在有刘海时取安全区、
- * 没有刘海时取 12px，两种情况下"到可见边缘等距"都成立。
- *
- * ## 一字排开
- *
- * `flex-direction: row`（图标与文字并排），而不是原来的一上一下。4 个位置
- * 在 390px 屏上每个 91px，图标 20 + 间距 6 + 两个汉字 24 = 50px，还有余量。
- *
- * ## 不用 NeumorphismButton
- *
- * 导航项需要"无背景、仅当前项变色 + 凹陷"的表现，而按钮组件在触屏下限
- * （44×44）下会被规则二次改写尺寸。直接写一个受控的命中区更准。
- */
+.page__head { border: 0; padding-inline: 16px; gap: 10px; }
+.page__head-desc, .row__time, .row__sub, .card__sub { color: var(--secondary); }
+.action, .filters button, .tabbar__item {
+  display: flex; align-items: center; justify-content: center;
+  min-height: 44px; min-width: 44px; border: 0; padding: 0;
+  background: transparent; color: var(--secondary); cursor: pointer;
+  &:active { background-color: var(--soft); }
+}
+.action { border-radius: 15px; background: var(--nm-surface-color); @include relief.key; }
+.action + .action { color: var(--nm-accent-text); background: var(--soft); }
+.filters {
+  flex: none; display: grid; grid-template-columns: repeat(4, 1fr);
+  position: relative; margin: 4px 14px 10px; border-radius: 18px;
+  background: var(--nm-surface-color); box-shadow: relief.$well;
+  &::before {
+    content: ''; position: absolute; inset: 5px auto 5px 5px; width: calc(25% - 10px);
+    border-radius: 13px; background: var(--nm-surface-raised); box-shadow: relief.$raised;
+    transform: translateX(calc(var(--slot) * (100% + 10px)));
+    @media (prefers-reduced-motion: no-preference) {
+      transition: transform 305ms cubic-bezier(.25, 1.14, .4, 1);
+    }
+  }
+  button { position: relative; font-size: 14px; border-radius: 16px; }
+  button[aria-pressed=true] { color: var(--nm-accent-text); font-weight: 700; }
+}
+.inbox { display: block; padding: 0 0 12px; }
+.thread {
+  background: transparent; border-radius: 0; gap: 12px; padding: 0 16px;
+  &:active { background: var(--soft); }
+  &:active .row__icon {
+    box-shadow: relief.$well;
+    @media (prefers-reduced-motion: no-preference) { transform: translateY(1px) scale(.96); transition-duration: 75ms; }
+  }
+  .row__icon { width: 46px; height: 46px; box-shadow: relief.$raised; border-radius: 15px;
+    transition: transform 250ms relief.$spring, box-shadow 160ms ease-out;
+    @media (prefers-reduced-motion: reduce) { transition: none; }
+    background: var(--soft); color: var(--nm-accent-text); font-size: 17px; font-weight: 700; }
+  .row__body { border-bottom: 1px solid var(--line); padding: 13px 0; gap: 5px; }
+  .row__title { font-size: 16px; line-height: 22px; }
+  .row__sub { font-size: 13px; line-height: 20px; }
+  .row__time { font-size: 12px; }
+  .row__badge { background: var(--nm-accent-text); color: var(--nm-surface-color); }
+  &[data-kind=dm] .row__icon { border-radius: 50%; background: color-mix(in srgb, #12b58c 17%, transparent); color: var(--nm-text-primary); }
+  &[data-kind=private] .row__icon { background: color-mix(in srgb, #9362dc 16%, transparent); }
+}
+.thread-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.empty { text-align: center; padding: 12vh 16px 0; color: var(--secondary); }
+.empty button { border: 0; background: none; color: var(--nm-accent-text); font-size: 15px; min-height: 44px; }
 .tabbar {
-  position: fixed;
-  left: max(var(--tabbar-inset), env(safe-area-inset-left, 0px));
-  right: max(var(--tabbar-inset), env(safe-area-inset-right, 0px));
-  bottom: calc(var(--tabbar-gap) + env(safe-area-inset-bottom, 0px));
-  /*
-   * 层级：在页面内容之上，在抽屉/弹窗之下。
-   * `--nm-z-dropdown`(100) 正好在这个位置——抽屉是 `--nm-z-overlay`(400)，
-   * 所以设置抽屉盖上来时底栏会被正确遮住。
-   */
-  z-index: var(--nm-z-dropdown);
-
-  height: var(--tabbar-height);
-  display: flex;
-  align-items: center;
-  gap: var(--et-gap-stack);
-  padding: var(--et-gap-stack);
-  border-radius: var(--nm-border-radius-full);
-
-  background-color: var(--nm-surface-color);
-  /*
-   * 凸起阴影比页面里的卡片更"厚"一点（8/14 而不是 6/6）：它是浮在内容
-   * 之上的操作层，需要更强的距离感才不会被下面的消息气泡糊成一片。
-   */
-  box-shadow:
-    3px 3px 10px var(--nm-shadow-dark),
-    -2px -2px 8px var(--nm-shadow-light);
+  flex: none; display: grid; grid-template-columns: repeat(4, 1fr);
+  padding: 6px 8px max(6px, env(safe-area-inset-bottom, 0px));
+  border-radius: 22px 22px 0 0;
+  box-shadow: 0 -3px 10px var(--nm-shadow-light), inset 0 1px var(--nm-shadow-light);
+  background: var(--nm-surface-color);
 }
-
 .tabbar__item {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  /* 等分剩余宽度（不写 flex-basis，靠 flex: 1 自己摊平） */
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  /* 一字排开：图标在左、文字在右 */
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: center;
-  gap: var(--et-gap-stack);
-  padding: 0 var(--et-gap-tight);
-  border-radius: var(--nm-border-radius-full);
-  color: var(--nm-text-placeholder);
-  /* 字号提到 sm：比原来的 xs 大一号，因为文字现在与图标并排，横向空间宽裕 */
-  font-size: var(--nm-font-sm);
-  cursor: pointer;
-  transition:
-    color var(--nm-transition-fast),
-    box-shadow var(--nm-transition-fast),
-    background-color var(--nm-transition-fast);
-
-  /* 当前项：凹陷 + 主色文字，与侧栏"按下去=选中"是同一套语汇 */
-  &--active {
-    color: var(--nm-accent-text);
-    background-color: var(--nm-surface-raised);
-    box-shadow:
-      inset 2px 2px 5px var(--nm-shadow-dark),
-      inset -1px -1px 3px var(--nm-shadow-light);
-  }
-
-  /*
-   * 按下反馈：悬浮层没有"贴边"的视觉锚点，不给即时反馈会显得点空了。
-   * 这里用轻微下沉（transform）而不是改阴影——改阴影与 `--active` 的
-   * 凹陷态会打架，下沉不会。
-   */
-  &:active {
-    transform: scale(0.96);
+  flex-direction: column; gap: 3px; font-size: 12px; min-height: 52px;
+  &--active { color: var(--nm-accent-text); font-weight: 700; }
+  .nav-icon { transition: transform 240ms relief.$spring; }
+  &--active .nav-icon { background: var(--soft); box-shadow: relief.$well; }
+  &:active .nav-icon { transform: translateY(2px) scale(.93); transition-duration: 70ms; }
+  @media (prefers-reduced-motion: reduce) {
+    .nav-icon, &:active .nav-icon { transform: none; transition: none; }
   }
 }
-
-.tabbar__label {
-  line-height: 1;
+.nav-icon { position: relative; display: grid; place-items: center; width: 52px; height: 28px; border-radius: 20px; }
+.nav-dot { position: absolute; right: 7px; top: 1px; width: 8px; height: 8px; border-radius: 50%; background: var(--nm-color-error); }
+@media (max-height: 480px) {
+  .tabbar__item { flex-direction: row; min-height: 44px; }
+  .nav-icon { width: 32px; }
+  .page__head { padding-block: max(4px, env(safe-area-inset-top, 0px)) 4px; }
 }
 
 /* ── 改密码表单 ─────────────────────────────────────────────── */

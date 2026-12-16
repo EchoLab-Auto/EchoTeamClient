@@ -1,0 +1,20 @@
+// 左上光源。内外阴影保持相同层数，让按压时能连续过渡。
+$raised: 3px 4px 8px var(--nm-shadow-dark), -3px -3px 7px var(--nm-shadow-light),
+  inset 0 0 0 transparent, inset 0 0 0 transparent;
+$well: 0 0 0 transparent, 0 0 0 transparent,
+  inset 2px 3px 6px var(--nm-shadow-dark), inset -2px -2px 5px var(--nm-shadow-light);
+$spring: cubic-bezier(.23, 1.48, .38, 1);
+
+@mixin key {
+  box-shadow: $raised;
+  transition: transform 260ms $spring, box-shadow 170ms ease-out;
+  &:active:not(:disabled):not([aria-disabled=true]) {
+    transition-duration: 65ms;
+    transition-timing-function: ease-out;
+    transform: translateY(1.5px) scale(.97);
+    box-shadow: $well;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    &, &:active:not(:disabled):not([aria-disabled=true]) { transition: none; transform: none; }
+  }
+}

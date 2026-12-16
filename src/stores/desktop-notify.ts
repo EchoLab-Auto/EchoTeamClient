@@ -22,28 +22,16 @@
  */
 
 import { reactive } from 'vue'
+import { isTauriShell, tauriInternals } from '../utils/tauri'
 
 const STORAGE_KEY = 'echoteam.desktopNotify'
 
 /** 两条通知之间的最小间隔：防止刷屏式消息把通知中心塞满。 */
 const MIN_INTERVAL_MS = 3000
 
-interface TauriInternals {
-  invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown>
-}
-
-function tauriInternals(): TauriInternals | null {
-  if (typeof window === 'undefined') return null
-  const raw = (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
-  if (typeof raw !== 'object' || raw === null) return null
-  const invoke = (raw as { invoke?: unknown }).invoke
-  if (typeof invoke !== 'function') return null
-  return raw as TauriInternals
-}
-
 /** 当前是否跑在桌面壳里（系统通知只在壳里有意义）。 */
 export function isShell(): boolean {
-  return tauriInternals() !== null
+  return isTauriShell()
 }
 
 interface NotifyState {

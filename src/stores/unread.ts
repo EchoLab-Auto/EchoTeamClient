@@ -63,11 +63,6 @@ export function countOf(channelId: string): number {
   return unreadState.counts[channelId]?.count ?? 0
 }
 
-/** 点红点跳转时用：第一条未读的 seq（0 = 没有）。 */
-export function firstUnreadSeqOf(channelId: string): number {
-  return unreadState.counts[channelId]?.first_seq ?? 0
-}
-
 /**
  * 标记"我已读到 seq"。
  *

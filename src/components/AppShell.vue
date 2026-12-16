@@ -159,6 +159,7 @@ const membersOpen = ref(false)
 
 function openMobileChannel(): void {
   mobileChatOpen.value = true
+  if (atBottom.value) void nextTick(markCurrentRead)
 }
 
 function backToChats(): void {
@@ -461,6 +462,7 @@ function latestSeqOf(channelId: string): number {
  * 可能比本地真正看到的更靠前（例如历史页还没到），用它会把没看过的也标已读。
  */
 function markCurrentRead(): void {
+  if (isMobile.value && !mobileChatOpen.value) return
   const channel = currentChannel.value
   if (channel === null) return
   const seq = latestSeqOf(channel.id)

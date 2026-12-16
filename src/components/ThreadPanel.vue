@@ -26,7 +26,7 @@ import { errorMessage, listReplies } from '../api/http'
 import type { Message } from '../api/types'
 import { realtime } from '../api/ws'
 import { memberById } from '../stores/channels'
-import { addLocalMessage, messagesOf, replyCountOf } from '../stores/messages'
+import { addLocalMessage, messagesOf, newClientMsgId, replyCountOf } from '../stores/messages'
 import { session } from '../stores/session'
 import { formatClock, formatFullTime, initialsOf } from '../utils/format'
 import BlockView from './BlockView.vue'
@@ -124,17 +124,13 @@ watch(
   }
 )
 
-function nextClientMsgId(): string {
-  return `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-}
-
 function send(): void {
   const rootId = props.rootMessageId
   const me = session.me
   const text = draft.value.trim()
   if (rootId === null || me === null || text === '' || sending.value) return
 
-  const clientMsgId = nextClientMsgId()
+  const clientMsgId = newClientMsgId()
   addLocalMessage({
     channelId: props.channelId,
     senderId: me.id,

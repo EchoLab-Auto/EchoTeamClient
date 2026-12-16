@@ -21,7 +21,6 @@
   },
   "dependencies": {
     "@echolab-auto/ui-frame": "file:../ui-frame",
-    "@tauri-apps/plugin-notification": "^2.8.1",
     "vue": "^3.5.42"
   },
   "devDependencies": {

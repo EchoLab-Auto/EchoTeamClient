@@ -68,6 +68,7 @@ import {
   workspaceState,
 } from '../stores/workspace'
 import { initialsOf } from '../utils/format'
+import { writeClipboardText } from '../utils/clipboard'
 import AuditPanel from './AuditPanel.vue'
 import NewWorkspaceModal from './NewWorkspaceModal.vue'
 import UpdateDiagnostics from './UpdateDiagnostics.vue'
@@ -561,10 +562,7 @@ async function uploadIdentity(): Promise<void> {
 async function copyText(text: string, field: string): Promise<void> {
   if (text === '') return
   try {
-    if (typeof navigator === 'undefined' || navigator.clipboard === undefined) {
-      throw new Error('浏览器不允许访问剪贴板（可能不是安全上下文）')
-    }
-    await navigator.clipboard.writeText(text)
+    await writeClipboardText(text)
     copiedField.value = field
     window.setTimeout(() => {
       if (copiedField.value === field) copiedField.value = ''

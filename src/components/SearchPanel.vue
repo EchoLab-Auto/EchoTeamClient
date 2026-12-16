@@ -12,21 +12,10 @@
  *
  * 结构类型放在普通 script 块里导出（script setup 不允许 ES 导出），
  * 否则父组件写 handler 时只能自己再抄一遍这些字段。
- */
-
-/** 与 api/types.ts 的 Message/Channel 结构兼容（只取搜索展示需要的字段） */
-export interface BlockLike {
-  type: string
-  text?: string
-}
-
-/**
- * 搜索命中的消息。
  *
  * 刻意用 `api/types` 里的 `SearchHit` 而不是在本组件里再定义一份宽松结构：
  * 两套结构一旦漂移，父组件传进来的真实数据就会被 TS 判为不兼容（踩过）。
  */
-export type MessageLike = SearchHit['message']
 
 export type ChannelLike = SearchHit['channel']
 

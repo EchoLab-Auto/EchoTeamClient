@@ -16,7 +16,7 @@
  */
 
 import { reactive } from 'vue'
-import type { Block, Channel, EncryptedBlock, Member } from '../api/types'
+import type { Block, Channel, EncryptedBlock } from '../api/types'
 import { getChannelKeys, listE2eeIdentities, putChannelKeys, putE2eeIdentity } from '../api/http'
 import {
   decryptText,
@@ -234,22 +234,6 @@ export async function primeDecrypt(
   } finally {
     delete e2eeState.inFlight[key]
   }
-}
-
-/** 清掉某个频道的缓存（成员变更后重新拉信封时用）。 */
-export function forgetChannel(channelId: string): void {
-  delete e2eeState.keys[channelId]
-  for (const key of Object.keys(e2eeState.plaintext)) {
-    if (key.startsWith(`${channelId}:`)) delete e2eeState.plaintext[key]
-  }
-  for (const key of Object.keys(e2eeState.failed)) {
-    if (key.startsWith(`${channelId}:`)) delete e2eeState.failed[key]
-  }
-}
-
-/** 该成员是否可加入加密频道（Agent 与访客不行，与服务端一致）。 */
-export function canJoinEncrypted(member: Member): boolean {
-  return member.kind !== 'agent'
 }
 
 function describe(cause: unknown): string {

@@ -10,7 +10,7 @@
  * 避免两处 token 不一致时难以判断谁对。
  */
 
-import { computed, reactive } from 'vue'
+import { reactive } from 'vue'
 import * as http from '../api/http'
 import type { Member, ServerInfo, Workspace } from '../api/types'
 import { applySnapshot as applyChannelSnapshot, resetChannels } from './channels'
@@ -37,8 +37,6 @@ export const session = reactive<SessionState>({
   expiresAt: null,
   error: null,
 })
-
-export const isAuthenticated = computed(() => session.status === 'authenticated')
 
 /** 拉取引导数据（工作区 + 频道 + 成员 + server）。登录与刷新恢复共用。 */
 async function loadBootstrap(): Promise<void> {

@@ -30,6 +30,7 @@ import {
 import { logout, session } from '../stores/session'
 import { countOf } from '../stores/unread'
 import { formatRelativeTime, initialsOf } from '../utils/format'
+import { channelIcon } from '../utils/channel'
 
 /**
  * 频道设置弹窗的目标频道。
@@ -55,12 +56,6 @@ const me = computed(() => session.me)
 
 function selectChannel(channel: Channel): void {
   setCurrentChannel(channel.id)
-}
-
-function channelIcon(channel: Channel): 'message' | 'lock' | 'users' {
-  if (channel.kind === 'dm') return 'users'
-  if (channel.kind === 'private') return 'lock'
-  return 'message'
 }
 
 /**

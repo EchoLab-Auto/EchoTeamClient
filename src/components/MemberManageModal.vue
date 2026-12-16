@@ -41,6 +41,7 @@ import type { AgentStatusSummary, Member, Role } from '../api/types'
 import { channelState, upsertMember } from '../stores/channels'
 import { session } from '../stores/session'
 import { initialsOf } from '../utils/format'
+import { writeClipboardText } from '../utils/clipboard'
 
 const props = defineProps<{ modelValue: boolean }>()
 
@@ -372,10 +373,7 @@ const copiedToken = ref(false)
 async function copyToken(): Promise<void> {
   if (issuedToken.value === '') return
   try {
-    if (typeof navigator === 'undefined' || navigator.clipboard === undefined) {
-      throw new Error('浏览器不允许访问剪贴板（可能不是安全上下文）')
-    }
-    await navigator.clipboard.writeText(issuedToken.value)
+    await writeClipboardText(issuedToken.value)
     copiedToken.value = true
     window.setTimeout(() => {
       copiedToken.value = false

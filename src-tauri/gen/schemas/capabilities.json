@@ -1,1 +1,1 @@
-{"default":{"identifier":"default","description":"最小权限：这个壳不调用任何系统 API，只显示远端网页。","local":true,"windows":["main"],"permissions":["core:default"]}}
+{"default":{"identifier":"default","description":"最小权限：网页只拿到 core 默认能力；系统通知与自更新走应用自定义命令，不需要额外插件权限。","local":true,"windows":["main"],"permissions":["core:default"]}}

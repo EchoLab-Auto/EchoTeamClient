@@ -29,6 +29,7 @@ import { NeumorphismAlert, NeumorphismButton, NeumorphismIcon } from '@echolab-a
 import { apiBase } from '../api/base'
 import { getToken } from '../api/http'
 import { appBuild, appVersion, apply, flavor, isAndroid, isDesktop, identity, update } from '../stores/update'
+import { writeClipboardText } from '../utils/clipboard'
 
 interface Probe {
   name: string
@@ -220,10 +221,7 @@ const plain = computed(() =>
 async function copy(): Promise<void> {
   if (plain.value === '') return
   try {
-    if (typeof navigator === 'undefined' || navigator.clipboard === undefined) {
-      throw new Error('剪贴板不可用')
-    }
-    await navigator.clipboard.writeText(plain.value)
+    await writeClipboardText(plain.value)
     copied.value = true
     window.setTimeout(() => (copied.value = false), 2000)
   } catch {

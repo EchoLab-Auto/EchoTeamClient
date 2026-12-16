@@ -161,12 +161,19 @@ function noteReply(message: Message): void {
   messageUi.replyCount[parentId] = (messageUi.replyCount[parentId] ?? 0) + 1
 }
 
-export function hasMoreOf(channelId: string): boolean {
-  return messageState.hasMore[channelId] ?? false
-}
-
 /** 本地乐观消息的 id 前缀：seq = 0，永远排在服务端消息之后。 */
 const LOCAL_PREFIX = 'local:'
+
+/**
+ * 生成一条乐观消息的 `client_msg_id`。
+ *
+ * 服务端回声（`message_created` 的 `meta.client_msg_id`）与 `ack` 都靠它把
+ * 本地气泡对上服务端消息，所以 ComposerBar 与 ThreadPanel 用的是同一套格式：
+ * 时间戳保证大体有序，随机后缀避免同一毫秒内两次发送撞车。
+ */
+export function newClientMsgId(): string {
+  return `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+}
 
 function isLocalMessage(message: Message): boolean {
   return message.id.startsWith(LOCAL_PREFIX)

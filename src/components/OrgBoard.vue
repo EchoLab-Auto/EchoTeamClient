@@ -56,6 +56,7 @@ import type { AgentStatusSummary, GroupView, Member, TeamView } from '../api/typ
 import { agentMembers, humanMembers, setAgentActivity, upsertMember } from '../stores/channels'
 import { session } from '../stores/session'
 import { initialsOf } from '../utils/format'
+import { writeClipboardText } from '../utils/clipboard'
 import OrgManagePage from './OrgManagePage.vue'
 import { orgStack, pushOrg } from '../stores/orgNav'
 
@@ -230,10 +231,7 @@ const copied = ref(false)
 async function copyToken(): Promise<void> {
   if (issuedToken.value === '') return
   try {
-    if (typeof navigator === 'undefined' || navigator.clipboard === undefined) {
-      throw new Error('浏览器不允许访问剪贴板（可能不是安全上下文）')
-    }
-    await navigator.clipboard.writeText(issuedToken.value)
+    await writeClipboardText(issuedToken.value)
     copied.value = true
     window.setTimeout(() => (copied.value = false), 2000)
   } catch (cause) {

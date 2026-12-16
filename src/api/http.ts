@@ -2,7 +2,7 @@
  * HTTP 封装：统一 Bearer、统一错误形状、401 自动清 token。
  *
  * 为什么手写而不引 axios：
- * - 只有 8 个端点，`fetch` 足够；依赖越少，构建越稳（本项目不允许新增依赖）；
+ * - 端点全部集中在这一层，`fetch` 足够；依赖越少，构建越稳（本项目不允许新增依赖）；
  * - 服务端所有错误都是 `{code, message}`，UI 要求"原样展示 message"，
  *   所以错误在边界就归一成 `HttpError`，上层只拿 `.message`，不再二次加工。
  */
@@ -17,7 +17,6 @@ import type {
   Channel,
   ChannelGrantView,
   ChannelKeysResponse,
-  ChannelUnread,
   CreateChannelRequest,
   E2eeIdentity,
   GroupView,
@@ -25,14 +24,9 @@ import type {
   LoginResponse,
   Member,
   Message,
-  MessagesResponse,
-  PostMessageRequest,
   Role,
   SearchHit,
-  ServerInfo,
-  StorageUsage,
   TeamView,
-  UnreadCount,
   UpdateRelease,
   UploadResponse,
   VapidView,
@@ -213,10 +207,6 @@ export function bootstrap(): Promise<BootstrapResponse> {
   return request<BootstrapResponse>('/api/bootstrap')
 }
 
-export function listMembers(): Promise<BootstrapResponse['members']> {
-  return request<BootstrapResponse['members']>('/api/members')
-}
-
 export function listAgents(): Promise<AgentStatusSummary[]> {
   return request<AgentStatusSummary[]>('/api/agents')
 }
@@ -242,12 +232,6 @@ export function updateChannel(
   })
 }
 
-/**
- * 把频道归属团队的成员**一次性**加进来（只加不删）。
- *
- * 不是同步机制：之后两边各自演化。服务端在三种情况下会明确拒绝（公开频道 /
- * 没归属团队 / 加密频道），都会给出人能读的原因。
- */
 // ─────────────────────────── 频道授权 ───────────────────────────
 //
 // 与服务端的 `channel_grants` 表一一对应。三种主体（成员/团队/用户组）共用
@@ -277,6 +261,12 @@ export function removeChannelGrant(
   })
 }
 
+/**
+ * 把频道归属团队的成员**一次性**加进来（只加不删）。
+ *
+ * 不是同步机制：之后两边各自演化。服务端在三种情况下会明确拒绝（公开频道 /
+ * 没归属团队 / 加密频道），都会给出人能读的原因。
+ */
 export function syncChannelTeam(
   channelId: string,
 ): Promise<{ added: number; member_ids: string[] }> {
@@ -286,49 +276,15 @@ export function syncChannelTeam(
   )
 }
 
-export function listChannels(): Promise<Channel[]> {
-  return request<Channel[]>('/api/channels')
-}
-
 export function createChannel(input: CreateChannelRequest): Promise<Channel> {
   return request<Channel>('/api/channels', { method: 'POST', body: input })
-}
-
-export function listMessages(
-  channelId: string,
-  options: { beforeSeq?: number; limit?: number } = {}
-): Promise<MessagesResponse> {
-  return request<MessagesResponse>(`/api/channels/${encodeURIComponent(channelId)}/messages`, {
-    query: { before_seq: options.beforeSeq, limit: options.limit },
-  })
-}
-
-export function postMessage(channelId: string, input: PostMessageRequest): Promise<Message> {
-  // 服务端返回落库后的 Message（含服务端生成的 id/seq）；当前 UI 的发送走 WS，
-  // 这个端点是给"WS 未连上时降级发送"和调试预留的。
-  return request<Message>(`/api/channels/${encodeURIComponent(channelId)}/messages`, {
-    method: 'POST',
-    body: input,
-  })
 }
 
 export function health(): Promise<HealthResponse> {
   return request<HealthResponse>('/api/health', { auth: false })
 }
 
-export function serverInfo(): Promise<ServerInfo> {
-  return request<ServerInfo>('/api/server', { auth: false })
-}
-
-// ─────────────────────────── M1：未读 / 搜索 / 编辑 / 撤回 ───────────────────────────
-
-export function listUnread(): Promise<UnreadCount[]> {
-  return request<UnreadCount[]>('/api/unread')
-}
-
-export function channelUnread(channelId: string): Promise<ChannelUnread> {
-  return request<ChannelUnread>(`/api/channels/${encodeURIComponent(channelId)}/unread`)
-}
+// ─────────────────────────── M1：搜索 / 编辑 / 撤回 ───────────────────────────
 
 export function searchMessages(query: string, limit = 30, channelId?: string): Promise<SearchHit[]> {
   return request<SearchHit[]>('/api/search', { query: { q: query, limit, channel_id: channelId } })
@@ -352,14 +308,6 @@ export function listReplies(messageId: string): Promise<Message[]> {
 }
 
 // ─────────────────────────── M1：成员 / 密码 / 附件 ───────────────────────────
-
-export function updateMe(input: {
-  display_name?: string
-  title?: string
-  avatar?: string
-}): Promise<Member> {
-  return request<Member>('/api/me', { method: 'PATCH', body: input })
-}
 
 export function changePassword(currentPassword: string, newPassword: string): Promise<{ ok: boolean }> {
   return request<{ ok: boolean }>('/api/me/password', {
@@ -471,10 +419,6 @@ export async function checkUpdate(query: {
   }
   const payload: unknown = await response.json()
   return payload as UpdateRelease
-}
-
-export function storageUsage(): Promise<StorageUsage> {
-  return request<StorageUsage>('/api/storage')
 }
 
 /**

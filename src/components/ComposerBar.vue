@@ -33,6 +33,7 @@ import {
   lastStreamingMessage,
   markSendFailed,
   messageUi,
+  newClientMsgId,
 } from '../stores/messages'
 import { session } from '../stores/session'
 import { formatBytes } from '../utils/format'
@@ -46,6 +47,22 @@ const emit = defineEmits<{
 }>()
 
 const toast = useToast({ maxCount: 4 })
+
+/**
+ * 移动端判据：与 AppShell / app.scss 的 768px 断点保持一致。
+ *
+ * 只用来做两件与排布有关的事：把 textarea 初始行数从 3 降到 1（手机上
+ * 一行就够高，内容多了 autoResize 自己会长），以及换一句更短的占位文案。
+ * 视觉层的移动端覆盖全部在样式层的 `@media (max-width: 768px)` 里，桌面端
+ * （>768px）isMobile 恒为 false，渲染与改造前完全一致。
+ */
+const MOBILE_BREAKPOINT = '(max-width: 768px)'
+const mobileQuery = window.matchMedia(MOBILE_BREAKPOINT)
+const isMobile = ref(mobileQuery.matches)
+
+function syncMobile(event: MediaQueryListEvent): void {
+  isMobile.value = event.matches
+}
 
 const input = ref('')
 const rootRef = ref<HTMLElement | null>(null)
@@ -146,10 +163,12 @@ function onKeydownCapture(event: KeyboardEvent): void {
 onMounted(() => {
   // 捕获阶段：早于 ChatComposer 内部的 keydown 冒泡处理
   window.addEventListener('keydown', onKeydownCapture, true)
+  mobileQuery.addEventListener('change', syncMobile)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydownCapture, true)
+  mobileQuery.removeEventListener('change', syncMobile)
 })
 
 let lastTypingAt = 0
@@ -278,10 +297,6 @@ function handlePaste(event: ClipboardEvent): void {
 
 // ─────────────────────────── 发送 / 取消 ───────────────────────────
 
-function nextClientMsgId(): string {
-  return `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-}
-
 async function handleSend(text: string): Promise<void> {
   const channel = currentChannel.value
   const me = session.me
@@ -310,7 +325,7 @@ async function handleSend(text: string): Promise<void> {
   blocks.push(...attachments)
 
   const replyTarget = messageUi.replyTo?.messageId ?? null
-  const clientMsgId = nextClientMsgId()
+  const clientMsgId = newClientMsgId()
 
   // 加密频道：正文必须换成密文块再发，否则服务端会直接 400
   // （它拒绝在加密频道里出现明文——这是防"以为加密了其实没加"的硬约束）
@@ -392,6 +407,9 @@ const hasStreaming = computed(() => {
 const placeholder = computed(() => {
   if (!props.connected) return '正在连接实时通道…'
   if (replyTo.value !== null) return `回复 ${replyTo.value.senderName}…`
+  // 手机输入槽只有一行的宽度：原来的长提示（含键盘说明）会在第一行就被裁掉，
+  // 换成系统输入框式的短占位；@ 提及、粘贴图片等能力不受影响。
+  if (isMobile.value) return '输入消息…'
   return '输入消息，Enter 发送，Shift+Enter 换行；@ 可提及成员，可粘贴图片'
 })
 </script>
@@ -421,6 +439,7 @@ const placeholder = computed(() => {
         <span class="composer-bar__reply-label">回复 {{ replyTo.senderName }}</span>
         <span class="composer-bar__reply-preview">{{ replyTo.preview }}</span>
         <NeumorphismButton
+          class="composer-bar__reply-close"
           variant="ghost"
           shape="square"
           :size="20"
@@ -442,6 +461,7 @@ const placeholder = computed(() => {
           <NeumorphismIcon v-else name="file" size="xs" />
           <span class="attachment-chip__name">{{ item.name }}</span>
           <NeumorphismButton
+            class="attachment-chip__remove"
             variant="ghost"
             shape="square"
             :size="18"
@@ -471,7 +491,7 @@ const placeholder = computed(() => {
         class="composer-bar__input"
         :disabled="!connected"
         :placeholder="placeholder"
-        :rows="3"
+        :rows="isMobile ? 1 : 3"
         @send="handleSend"
       >
         <template #actions="{ submit, canSubmit }">
@@ -515,6 +535,7 @@ const placeholder = computed(() => {
 </template>
 
 <style scoped lang="scss">
+@use '../styles/mobile-relief' as relief;
 // 卡片外边距：左右与三栏骨架线同量纲（12px），下沿留白让卡片"浮"起来。
 // 上沿只留 6px——它挨着消息流的凹陷井，再多就是两段空白叠加。
 .composer-card {
@@ -656,20 +677,8 @@ const placeholder = computed(() => {
   flex: none;
 }
 
-/*
- * 移动端：底部安全区。
- *
- * 手势条（iPhone 的 Home indicator / Android 的手势导航条）会盖住卡片下沿
- * 和发送按钮的命中区域。env(safe-area-inset-bottom) 只有 gesture-nav 机型
- * 才非 0，桌面上算出来是 0，所以这条不需要再套断点。
- */
-@media (max-width: 768px) {
-  .composer-card {
-    margin-bottom: calc(var(--et-pad-panel) + env(safe-area-inset-bottom, 0px));
-    margin-right: max(var(--et-pad-panel), env(safe-area-inset-right, 0px));
-    margin-left: max(var(--et-pad-panel), env(safe-area-inset-left, 0px));
-  }
-}
+// 移动端（≤ 768px）的整套覆盖在文件末尾：它必须写在 `max-width: 1150px`
+// 的"按钮换行"规则之后才能压过它（同特异性下后者在前会赢）。
 
 // ---------------------------------------------------------------
 //  窄窗：操作按钮换到输入槽下面一行
@@ -705,47 +714,173 @@ const placeholder = computed(() => {
   color: var(--nm-text-disabled);
   opacity: 1;
 }
-</style>
-
-<!--
-  追加的普通 <script>（不是 <script setup>）：`<script setup>` 里不能出现 `export`，
-  而 AppShell 需要在发送前调用这个 helper。`<script setup>` + 普通 `<script>` 可以
-  共存，编译后两者合并到同一个模块作用域（导入名不重复即可）。
--->
-<script lang="ts">
-/**
- * E2EE 频道的发送前置（M4）：把 text 块换成 EncryptedBlock。
- *
- * 为什么这个函数挂在输入区、而不是放进 crypto/e2ee.ts：
- * 「把草稿变成要上行的 blocks」是输入区的职责（草稿、@ 提及、附件都在这里组装），
- * AppShell 调用时只需要一句 `encryptBlocksForChannel(blocks, key, version)`，
- * 不必知道块的结构；crypto 层则只关心算法本身，两边不互相渗透。
- *
- * 只处理 `type === 'text'`：附件块的 `url` 必须是服务端能解析的下载路由，加密后
- * 服务端就没法提供文件了；将来要做"加密附件"，得改成先上传密文、再把附件元信息
- * 塞进 encrypted 块里——那是另一套协议设计，不在 M4 的范围。
- */
-// Block 类型已在 <script setup> 顶部导入：两个 script 块共享同一个模块作用域，
-// 重复导入会编译报错（TS2300 Duplicate identifier），这里只引入加密函数。
-import { encryptText } from '../crypto/e2ee'
-
-/**
- * 给加密频道准备要发送的 blocks：把 text 加密成 EncryptedBlock。
- * 由 AppShell 在发送前调用（那边负责取频道密钥）。
- */
-export async function encryptBlocksForChannel(
-  blocks: Block[],
-  channelKey: Uint8Array,
-  keyVersion: number
-): Promise<Block[]> {
-  const encrypted: Block[] = []
-  for (const block of blocks) {
-    if (block.type !== 'text') {
-      encrypted.push(block)
-      continue
-    }
-    encrypted.push(await encryptText(channelKey, block.text, keyVersion))
+/* 手机端保持贴底单行，在控件内部表现高度，不占用额外空间。 */
+@media (max-width: 768px) {
+  /* ---------- 容器：去掉浮动卡片，整条贴底 ---------- */
+  .composer-card.composer-card {
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+    border-radius: 0;
+    border-top: 1px solid var(--nm-border-color);
+    background-color: var(--nm-surface-color);
+    box-shadow: 0 -3px 8px var(--nm-shadow-light);
   }
-  return encrypted
+
+  /* 安全区放进 padding（不再是 margin）：底色才能铺到手势条下面 */
+  .composer-bar.composer-bar {
+    padding: var(--et-gap-inline)
+      max(var(--et-pad-panel), env(safe-area-inset-right, 0px))
+      calc(var(--et-gap-inline) + env(safe-area-inset-bottom, 0px))
+      max(var(--et-pad-panel), env(safe-area-inset-left, 0px));
+    gap: var(--et-gap-inline);
+  }
+
+  /* ---------- 单行：输入槽占满剩余宽度，按钮不再换行 ---------- */
+  .composer-bar.composer-bar .composer-bar__input :deep(.nm-chat-composer__row) {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    align-items: flex-end;
+    gap: var(--et-gap-inline);
+    row-gap: 0;
+  }
+
+  .composer-bar.composer-bar .composer-bar__input :deep(.nm-chat-composer__field) {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  /* ---------- 输入槽：轻量 1px 边框，16px 防 iOS 聚焦放大 ---------- */
+  .composer-bar.composer-bar .composer-bar__input :deep(.nm-textarea) {
+    background-color: var(--nm-surface-color);
+    border: 1px solid var(--nm-border-color);
+    border-radius: var(--nm-border-radius-md);
+    box-shadow: relief.$well;
+  }
+
+  .composer-bar.composer-bar .composer-bar__input :deep(.nm-textarea:hover),
+  .composer-bar.composer-bar
+    .composer-bar__input
+    :deep(.nm-textarea:active:not(.nm-textarea--disabled):not(.nm-textarea--focused)) {
+    box-shadow: relief.$well;
+  }
+
+  .composer-bar.composer-bar .composer-bar__input :deep(.nm-textarea--focused) {
+    border-color: var(--nm-primary-color);
+    box-shadow: relief.$well;
+  }
+
+  .composer-bar.composer-bar .composer-bar__input :deep(.nm-textarea__wrapper) {
+    gap: 0;
+  }
+
+  // ChatComposer 没传 error / showCount，footer 永远是空节点；移动端直接收掉它
+  // 那 8px 的 wrapper gap。
+  .composer-bar.composer-bar .composer-bar__input :deep(.nm-textarea__footer) {
+    display: none;
+  }
+
+  .composer-bar.composer-bar .composer-bar__input :deep(.nm-textarea__field) {
+    min-height: 44px;
+    padding: var(--et-pad-row) var(--et-pad-panel);
+    font-size: var(--nm-font-xl);
+    line-height: 1.45;
+  }
+
+  /* ---------- 回复条 / 附件条：44px 命中区，小屏省略溢出 ---------- */
+  .composer-bar .composer-bar__reply {
+    min-height: 44px;
+    padding: 0 var(--et-gap-tight) 0 var(--et-gap-inline);
+  }
+
+  .composer-bar .composer-bar__reply-label {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 50%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .composer-bar .composer-bar__reply-close {
+    flex: none;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .composer-bar__attachments {
+    gap: var(--et-gap-inline);
+  }
+
+  .attachment-chip {
+    max-width: 100%;
+    min-height: 44px;
+    padding-block: 0;
+    padding-right: 0;
+  }
+
+  .attachment-chip__name {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .composer-bar .attachment-chip__remove {
+    flex: none;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* ---------- @ 补全：贴安全区、限高、每项 44px ---------- */
+  .composer-bar .composer-bar__mention {
+    left: max(var(--et-pad-panel), env(safe-area-inset-left, 0px));
+    right: max(var(--et-pad-panel), env(safe-area-inset-right, 0px));
+    bottom: calc(100% - var(--et-gap-inline));
+    max-height: min(260px, 45vh);
+    overflow-x: hidden;
+  }
+
+  .composer-bar .composer-bar__mention :deep(.mention__item) {
+    min-height: 44px;
+  }
+
+  .composer-bar .composer-bar__mention :deep(.mention__name) {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .composer-bar .composer-bar__mention :deep(.mention__username) {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .composer-bar .composer-bar__attach,
+  .composer-bar .composer-bar__stop {
+    background: var(--nm-surface-color);
+    color: var(--nm-text-secondary);
+    @include relief.key;
+  }
+
+  .composer-bar .composer-bar__send.nm-button {
+    min-width: 64px;
+    min-height: 44px;
+    padding: 0 var(--et-gap-section);
+    border-radius: var(--nm-border-radius-full);
+    background: var(--nm-primary-color);
+    color: var(--nm-text-on-primary);
+    @include relief.key;
+    font-size: var(--nm-font-base);
+    font-weight: 600;
+  }
+
+
+  .composer-bar .composer-bar__send.nm-button:disabled {
+    background: var(--nm-surface-color);
+    color: var(--nm-text-disabled);
+    box-shadow: relief.$well;
+  }
 }
-</script>
+
+</style>
