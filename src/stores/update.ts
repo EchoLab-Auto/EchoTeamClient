@@ -218,10 +218,13 @@ export async function checkNow(): Promise<CheckOutcome> {
   if (update.phase === 'downloading' || update.phase === 'installing') {
     return { available: true, message: '正在更新中…' }
   }
-  update.error = null
   try {
     const me = await identity()
     const release = await apiCheckUpdate(me)
+    // 检查成功 = 上一次的失败原因作废（检查失败时由下面的 catch 重新写回）。
+    // 不放在开头清：那次清完 phase 还停在 'error'，横幅的失败原因会变成
+    // "未知原因。"（2026-12 实测）。
+    update.error = null
     if (release === null) {
       update.release = null
       update.phase = 'idle'
@@ -229,6 +232,14 @@ export async function checkNow(): Promise<CheckOutcome> {
     }
     // 手动检查时无视「以后再说」：用户主动来问了，就该告诉他
     update.dismissedVersion = null
+    /*
+     * 上一次更新失败（phase='error'）时先回到 idle 再交给 receive()：
+     * receive() 对 error 态早退，那是给 WS 重连重推留的（必须保住失败原因）。
+     * 但这里是用户主动点「检查更新」——查到了新版本就该回到 available，
+     * 否则界面一直停在「上次更新失败」，底部按钮也卡在「检查更新」上点不出更新
+     * （2026-12 实测：手机更新失败后再点检查更新，状态仍是"上次更新失败"）。
+     */
+    if (update.phase === 'error') update.phase = 'idle'
     receive(release)
     return {
       available: true,
