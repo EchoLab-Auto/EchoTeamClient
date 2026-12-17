@@ -25,10 +25,12 @@ import {
   NeumorphismIcon,
   useToast,
 } from '@echolab-auto/ui-frame'
-import { errorMessage, getToken, listAgents, searchMessages } from '../api/http'
+import { createChannel, errorMessage, getToken, listAgents, searchMessages } from '../api/http'
 import {
   PROTOCOL_VERSION,
   type ApprovalView,
+  type Channel,
+  type ChannelKind,
   type Message,
   type SearchHit,
   type ServerFrame,
@@ -113,6 +115,11 @@ interface Banner {
 const connection = ref<ConnectionState>(realtime.connectionState)
 const banner = ref<Banner | null>(null)
 const showNewChannel = ref(false)
+const initialKind = ref<ChannelKind>('public')
+function startConversation(kind: ChannelKind = 'public'): void {
+  initialKind.value = kind
+  showNewChannel.value = true
+}
 
 /*
  * ─────────────── 移动端：页面式导航 ───────────────
@@ -348,12 +355,13 @@ function handleFrame(frame: ServerFrame): void {
       break
     }
     case 'channel_changed': {
-      // 服务端对 channel_changed 是全量广播：可见性要按同一套规则在本地再判一次
+      if (frame.channel.workspace_id !== session.workspace?.id) break
       const meId = session.me?.id ?? ''
       if (isChannelVisible(frame.channel, meId)) {
         upsertChannel(frame.channel)
         subscribeKnownChannels()
       } else {
+        subscribed.delete(frame.channel.id)
         removeChannel(frame.channel.id)
       }
       break
@@ -405,8 +413,11 @@ function handleFrame(frame: ServerFrame): void {
       break
     }
     case 'error': {
-      // 服务端 message 原样展示（不做文案改写）
-      showBanner('error', `服务端错误（${frame.code}）`, frame.message)
+      if (frame.code === 'agent_offline' || frame.code === 'agent_unreachable') {
+        showBanner('info', 'Agent 暂不可用', frame.message)
+      } else {
+        showBanner('error', `服务端错误（${frame.code}）`, frame.message)
+      }
       break
     }
     case 'pong': {
@@ -438,9 +449,28 @@ async function startVideoCall(): Promise<void> {
   if (callState.error !== null) showBanner('error', '无法发起通话', callState.error)
 }
 
-function handleChannelCreated(channelId: string): void {
-  setCurrentChannel(channelId)
+function handleChannelCreated(channel: Channel): void {
+  if (channel.workspace_id !== session.workspace?.id) return
+  // HTTP 可能早于 WS；复用已有私聊时服务端也不会再广播。
+  if (!channelState.channels.some(c => c.id === channel.id)) upsertChannel(channel)
+  setCurrentChannel(channel.id)
   subscribeKnownChannels()
+  membersOpen.value = false
+  if (isMobile.value && !mobileChatOpen.value) void nextTick(openMobileChannel)
+}
+
+const openingDm = ref(false)
+async function directMessage(id: string): Promise<void> {
+  if (openingDm.value || id === session.me?.id) return
+  openingDm.value = true
+  try {
+    const current = channelState.channels.find(c => c.kind === 'dm' && c.member_ids.includes(id))
+    handleChannelCreated(current ?? await createChannel({ name: '', kind: 'dm', member_ids: [id] }))
+  } catch (cause) {
+    showBanner('error', '无法发起私聊', errorMessage(cause))
+  } finally {
+    openingDm.value = false
+  }
 }
 
 // ─────────────────────────── 未读 ───────────────────────────
@@ -907,7 +937,7 @@ onBeforeUnmount(() => {
       <!-- 桌面三栏：整组只在非移动端渲染。移动端它们由 MobileShell 与聊天页替代。 -->
       <ChannelSidebar
         v-if="!isMobile"
-        @new-channel="showNewChannel = true"
+        @new-channel="startConversation"
         @search="openSearch"
         @open-settings="showSettings = true"
       />
@@ -922,7 +952,7 @@ onBeforeUnmount(() => {
         @update:tab="mobileTab = $event"
         @open-channel="openMobileChannel"
         @search="openSearch"
-        @new-channel="showNewChannel = true"
+        @new-channel="startConversation"
       />
 
       <!--
@@ -979,6 +1009,7 @@ onBeforeUnmount(() => {
       </main>
 
       <MemberPanel
+        @direct-message="directMessage"
         v-if="!isMobile"
         class="member-panel"
         :class="{ 'is-open': membersOpen }"
@@ -992,6 +1023,7 @@ onBeforeUnmount(() => {
         从右侧滑入。
       -->
       <MemberPanel
+        @direct-message="directMessage"
         v-if="isMobile"
         class="member-panel"
         :class="{ 'is-open': membersOpen }"
@@ -1013,7 +1045,7 @@ onBeforeUnmount(() => {
       @click="membersOpen = false"
     />
 
-    <NewChannelModal v-model="showNewChannel" @created="channel => handleChannelCreated(channel.id)" />
+    <NewChannelModal v-model="showNewChannel" :initial-kind="initialKind" @created="handleChannelCreated" />
 
     <!-- 搜索：输入去抖 300ms，选中后切频道并高亮 -->
     <NeumorphismDrawer v-model="showSearch" title="搜索消息" position="right" :width="460" @close="closeSearch">

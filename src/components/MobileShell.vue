@@ -27,7 +27,7 @@ import {
 import { useTheme } from '@echolab-auto/ui-frame/composables/useTheme'
 import { changePassword, errorMessage } from '../api/http'
 import type { Channel } from '../api/types'
-import { channelTitle, channelState, setCurrentChannel } from '../stores/channels'
+import { channelTitle, channelState, memberById, setCurrentChannel } from '../stores/channels'
 import { logout, session } from '../stores/session'
 import OrgBoard from './OrgBoard.vue'
 import SettingsDrawer from './SettingsDrawer.vue'
@@ -51,7 +51,7 @@ const emit = defineEmits<{
   /** 进入聊天页：由 AppShell 渲染（它掌握 banner / 审批 / 输入区） */
   (e: 'open-channel', channelId: string): void
   (e: 'search'): void
-  (e: 'new-channel'): void
+  (e: 'new-channel', kind?: 'dm' | 'public'): void
 }>()
 
 const { theme, setTheme } = useTheme()
@@ -100,7 +100,12 @@ const visible = computed(() => {
   }
 })
 function subtitle(channel: Channel): string {
-  if (channel.kind === 'dm') return '单聊'
+  if (channel.kind === 'dm') {
+    const peer = memberById(channel.member_ids.find(id => id !== me.value?.id) ?? '')
+    if (!peer) return '单聊'
+    const status = { online: '在线', offline: '离线', busy: '忙碌', away: '离开' }
+    return `${peer.kind === 'agent' ? 'Agent · ' : ''}@${peer.username} · ${peer.disabled ? '已停用' : status[peer.presence]}`
+  }
   const kind = channel.kind === 'private' ? '私有频道' : '公开频道'
   return channel.topic ? `${kind} · ${channel.topic}` : kind
 }
@@ -210,7 +215,7 @@ function switchTab(tab: MobileTab): void {
         <button class="action" type="button" aria-label="搜索消息" @click="emit('search')">
           <NeumorphismIcon name="search" size="sm" />
         </button>
-        <button class="action" type="button" aria-label="新建频道" @click="emit('new-channel')">
+        <button class="action" type="button" :aria-label="filter === '单聊' ? '发起私聊' : '新建会话'" @click="emit('new-channel', filter === '单聊' ? 'dm' : 'public')">
           <NeumorphismIcon name="plus" size="sm" tone="accent" />
         </button>
       </header>
@@ -238,7 +243,8 @@ function switchTab(tab: MobileTab): void {
         </button>
         <div v-if="!visible.length" class="empty">
           <p role="status">{{ emptyText[filter] }}</p>
-          <button v-if="filter === '未读' || filter === '单聊'" @click="filter = '全部'">查看全部会话</button>
+          <button v-if="filter === '单聊' && me?.role !== 'guest'" @click="emit('new-channel', 'dm')">发起私聊</button>
+          <button v-else-if="filter === '未读' || filter === '单聊'" @click="filter = '全部'">查看全部会话</button>
           <button v-else @click="emit('new-channel')">新建频道</button>
         </div>
       </div>

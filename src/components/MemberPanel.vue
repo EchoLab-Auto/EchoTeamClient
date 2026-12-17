@@ -32,6 +32,7 @@ import { initialsOf } from '../utils/format'
 import MemberManageModal from './MemberManageModal.vue'
 import TeamManageModal from './TeamManageModal.vue'
 
+const emit = defineEmits<{ (e: 'direct-message', id: string): void }>()
 const props = defineProps<{ channel: Channel | null }>()
 
 const channelMembers = computed(() => membersOfChannel(props.channel))
@@ -219,6 +220,8 @@ async function submitPassword(): Promise<void> {
           >
             <NeumorphismIcon name="lock" size="xs" />
           </NeumorphismButton>
+          <button v-if="member.id !== me?.id && !member.disabled && me?.role !== 'guest'" type="button"
+            class="dm-action" :aria-label="`私聊 ${member.display_name}`" @click="emit('direct-message', member.id)">私聊</button>
           <NeumorphismStatusDot
             :status="presenceStatus(member)"
             :size="8"
@@ -264,6 +267,8 @@ async function submitPassword(): Promise<void> {
             </div>
           </div>
 
+          <button v-if="!agent.disabled && me?.role !== 'guest'" type="button" class="dm-action"
+            :aria-label="`私聊 ${agent.display_name}`" @click="emit('direct-message', agent.id)">私聊</button>
           <p v-if="agent.agent?.description" class="agent__desc">{{ agent.agent.description }}</p>
 
           <div class="agent__caps">
@@ -606,5 +611,10 @@ async function submitPassword(): Promise<void> {
     color: var(--nm-accent-text);
     font-weight: 600;
   }
+}
+.dm-action {
+  flex: none; border: 0; cursor: pointer; color: var(--nm-accent-text);
+  background: var(--nm-surface-color); border-radius: 12px; padding: 6px 10px;
+  @media (max-width: 768px) { min-height: 44px; min-width: 44px; }
 }
 </style>

@@ -41,7 +41,7 @@ import { channelIcon } from '../utils/channel'
 const settingsTarget = ref<Channel | null>(null)
 
 const emit = defineEmits<{
-  (e: 'new-channel'): void
+  (e: 'new-channel', kind?: 'dm'): void
   /** 打开搜索：面板由 AppShell 挂（它才知道怎么切频道 + 高亮命中消息） */
   (e: 'search'): void
   /** 打开设置抽屉（工作区/审计/Webhook/通知/加密身份）：同样由 AppShell 挂 */
@@ -158,8 +158,11 @@ function channelHint(channel: Channel): string {
         <p v-if="roomChannels.length === 0" class="sidebar__empty">还没有频道</p>
       </div>
 
-      <div v-if="dmChannels.length > 0" class="sidebar__group">
-        <span class="sidebar__group-title">单聊</span>
+      <div class="sidebar__group">
+        <div class="sidebar__dm-head">
+          <span class="sidebar__group-title">单聊</span>
+          <NeumorphismButton v-if="me?.role !== 'guest'" variant="ghost" :size="32" @click="emit('new-channel', 'dm')">发起私聊</NeumorphismButton>
+        </div>
         <button
           v-for="channel in dmChannels"
           :key="channel.id"
@@ -304,6 +307,7 @@ function channelHint(channel: Channel): string {
 }
 
 // 分组标题左线与频道行图标左线严格对齐（容器 8 + 列表 4 + 内边距 8 = 20px）
+.sidebar__dm-head { display: flex; align-items: baseline; justify-content: space-between; }
 .sidebar__group-title {
   padding: 0 var(--et-gap-inline) var(--et-pad-gutter);
   font-size: var(--nm-font-xs);
