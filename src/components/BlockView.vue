@@ -136,9 +136,6 @@ const toolStatusLabel: Record<ToolStatus, string> = {
     target="_blank"
     rel="noreferrer"
   >
-    target="_blank"
-    rel="noreferrer"
-  >
     <NeumorphismIcon name="file" size="sm" />
     <span class="attachment-name">{{ block.name }}</span>
     <span class="attachment-meta">{{ block.mime }}<template v-if="block.size > 0"> · {{ formatBytes(block.size) }}</template></span>
@@ -259,12 +256,10 @@ const toolStatusLabel: Record<ToolStatus, string> = {
 // 工具输入输出等宽：结构化文本对齐后可读性远高于比例字体
 .tool-pre {
   margin: 0;
-  padding: var(--et-pad-panel);
+  padding: var(--et-pad-row) var(--et-pad-panel);
   border-radius: var(--nm-border-radius-sm);
-  background-color: var(--nm-chat-sunk-bg);
-  box-shadow:
-    inset 1px 1px 3px var(--nm-shadow-dark),
-    inset -1px -1px 2px var(--nm-shadow-light);
+  // 气泡内尽量扁平：只留一层淡底色，不再做凹陷浮雕
+  background-color: color-mix(in srgb, var(--nm-text-primary) 6%, transparent);
   font-family: var(--nm-font-mono);
   font-size: var(--nm-font-xs);
   line-height: 1.55;
@@ -300,10 +295,9 @@ const toolStatusLabel: Record<ToolStatus, string> = {
   gap: var(--et-gap-inline);
   padding: var(--et-pad-row) var(--et-pad-panel);
   border-radius: var(--nm-border-radius-sm);
-  background-color: var(--nm-surface-raised);
-  box-shadow:
-    2px 2px 6px var(--nm-shadow-dark),
-    -2px -2px 6px var(--nm-shadow-light);
+  // 扁平：淡底色 + 一根发丝边，不抢气泡正文
+  background-color: color-mix(in srgb, var(--nm-text-primary) 6%, transparent);
+  border: 1px solid var(--nm-border-color);
   color: var(--nm-text-primary);
   font-size: var(--nm-font-sm);
   text-decoration: none;

@@ -7,10 +7,13 @@
  * 这里照搬它的配方：role → 对齐/底色/非对称圆角三类，不在库上再包一层私有壳。
  *
  * 四种形态：
- * - 自己发的 → 右对齐、主色气泡；
- * - 别人/Agent → 左对齐、凸起气泡（Agent 额外带状态点与 Agent 标签）；
+ * - 自己发的 → 右对齐、极淡主色偏 + 右缘主色细线的轻浮雕气泡（不整块铺主色）；
+ * - 别人/Agent → 左对齐、同色系轻浮雕气泡（Agent 带状态点与弱化角标）；
+ * - 同一人 5 分钟内的连续消息 → `compact`，不重复头像/名字/时间；
  * - 纯 notice 消息 → 居中细线行，不套气泡（系统事件的视觉权重必须更低）；
  * - 已撤回 → 居中灰字"此消息已撤回"（正文已被服务端清空，套气泡只会是个空壳）。
+ *
+ * 气泡内部尽量扁平：正文、折叠块、附件里都不再叠新拟物内阴影/凸起阴影。
  *
  * 操作条（回复 / 编辑 / 撤回 / 线程）为什么直接操作 store 而不是 emit：
  * MessageRow 由 MessageList 遍历渲染，中间层不转发 emit；对话框与输入条挂在
@@ -23,7 +26,6 @@ import {
   NeumorphismIcon,
   NeumorphismModal,
   NeumorphismStatusDot,
-  NeumorphismTag,
   useToast,
 } from '@echolab-auto/ui-frame'
 import { ChatCopyButton } from '@echolab-auto/ui-frame/chat'
@@ -45,7 +47,10 @@ import { session } from '../stores/session'
 import { formatClock, formatFullTime, initialsOf } from '../utils/format'
 import BlockView from './BlockView.vue'
 
-const props = defineProps<{ message: Message; meId: string }>()
+const props = withDefaults(
+  defineProps<{ message: Message; meId: string; /** 同一人 5 分钟内的连续消息：不再重复头像/名字/时间 */ compact?: boolean }>(),
+  { compact: false },
+)
 
 /**
  * 操作条是否展开。状态在 `messageUi`（store），不是本组件的 ref。
@@ -110,6 +115,20 @@ const threadCount = computed(() => (threadRootId.value === null ? 0 : replyCount
 const threadLabel = computed(() =>
   threadCount.value > 0 ? `查看线程 (${threadCount.value})` : '查看线程'
 )
+
+/**
+ * 底部元信息行是否出现：
+ * - 有线程入口 → 一定出现（线程入口在左、时间在右）；
+ * - 有生成状态 / 已编辑 → 出现（合并行也要露出它们）；
+ * - 自己的消息（非合并行）→ 出现，放时间；
+ * - 其余合并行不出现，避免每条都多一行。
+ */
+const showMeta = computed(() => {
+  if (threadRootId.value !== null) return true
+  if (stateLabel.value !== '') return true
+  if (props.message.edited_at) return true
+  return isMine.value && !props.compact
+})
 
 const presenceStatus = computed<'online' | 'offline' | 'busy' | 'connecting'>(() => {
   switch (sender.value?.presence) {
@@ -201,15 +220,22 @@ async function submitRecall(): Promise<void> {
   <div
     v-else
     class="chat-row"
-    :class="[isMine ? 'chat-row--user' : 'chat-row--agent', { 'chat-row--actions-open': actionsOpen }]"
+    :class="[
+      isMine ? 'chat-row--user' : 'chat-row--agent',
+      { 'chat-row--actions-open': actionsOpen, 'chat-row--compact': compact },
+    ]"
     :data-message-id="message.id"
     @click="toggleActions"
   >
-    <div class="chat-row__head">
+    <!--
+      头部只留给"别人"：头像 + 名字 + 在线点 + 轻量 Agent 标记。
+      自己的消息靠右对齐与主色细边已经足够表达方向，不再重复头像和名字。
+    -->
+    <div v-if="!compact && !isMine" class="chat-row__head">
       <NeumorphismAvatar
         v-if="sender"
         :initials="initialsOf(sender.display_name)"
-        :size="22"
+        :size="20"
         shape="circle"
         class="chat-row__avatar"
       />
@@ -217,62 +243,13 @@ async function submitRecall(): Promise<void> {
       <NeumorphismStatusDot
         v-if="isAgent"
         :status="presenceStatus"
-        :size="7"
+        :size="6"
         :pulse="presenceStatus === 'online'"
       />
-      <NeumorphismTag v-if="isAgent" variant="primary" :size="10" rounded>Agent</NeumorphismTag>
+      <span v-if="isAgent" class="chat-row__role">Agent</span>
       <span v-if="stateLabel" class="chat-row__state">{{ stateLabel }}</span>
       <span class="chat-row__spacer" />
-
-      <!-- 操作条：hover 出现（触屏常显）。复制是 ui-frame 的原子，其余是宿主动作 -->
-      <span class="chat-row__actions">
-        <ChatCopyButton :text="messagePlainText(message)" />
-        <NeumorphismButton
-          variant="ghost"
-          shape="square"
-          :size="22"
-          title="回复"
-          aria-label="回复"
-          @click="handleReply"
-        >
-          <NeumorphismIcon name="arrow-left" size="xs" />
-        </NeumorphismButton>
-        <NeumorphismButton
-          v-if="threadRootId !== null"
-          variant="ghost"
-          shape="square"
-          :size="22"
-          :title="threadLabel"
-          :aria-label="threadLabel"
-          @click="handleThread"
-        >
-          <NeumorphismIcon name="message" size="xs" />
-        </NeumorphismButton>
-        <NeumorphismButton
-          v-if="canEdit"
-          variant="ghost"
-          shape="square"
-          :size="22"
-          title="编辑"
-          aria-label="编辑"
-          @click="handleEdit"
-        >
-          <NeumorphismIcon name="pencil" size="xs" />
-        </NeumorphismButton>
-        <NeumorphismButton
-          v-if="canRecall"
-          variant="ghost"
-          shape="square"
-          :size="22"
-          title="撤回"
-          aria-label="撤回"
-          @click="confirmingRecall = true"
-        >
-          <NeumorphismIcon name="trash" size="xs" />
-        </NeumorphismButton>
-      </span>
-
-      <span v-if="message.edited_at" class="chat-row__edited">（已编辑）</span>
+      <span v-if="message.edited_at" class="chat-row__edited">已编辑</span>
       <time class="chat-row__time" :title="formatFullTime(message.created_at)">
         {{ formatClock(message.created_at) }}
       </time>
@@ -294,15 +271,76 @@ async function submitRecall(): Promise<void> {
       <span v-else-if="delivery === 'failed'" class="delivery delivery--failed">发送失败</span>
     </div>
 
-    <button
-      v-if="threadRootId !== null"
-      type="button"
-      class="chat-row__thread"
-      @click="handleThread"
-    >
-      <NeumorphismIcon name="message" size="xs" />
-      {{ threadLabel }}
-    </button>
+    <!-- 底部元信息：线程入口在左，时间（及状态）在右；一律弱化，不抢正文 -->
+    <div v-if="showMeta" class="chat-row__meta">
+      <button
+        v-if="threadRootId !== null"
+        type="button"
+        class="chat-row__thread"
+        @click="handleThread"
+      >
+        <NeumorphismIcon name="message" size="xs" />
+        {{ threadLabel }}
+      </button>
+      <span class="chat-row__spacer" />
+      <span v-if="(isMine || compact) && stateLabel" class="chat-row__state">{{ stateLabel }}</span>
+      <span v-if="(isMine || compact) && message.edited_at" class="chat-row__edited">已编辑</span>
+      <time
+        v-if="isMine && !compact"
+        class="chat-row__time"
+        :title="formatFullTime(message.created_at)"
+      >
+        {{ formatClock(message.created_at) }}
+      </time>
+    </div>
+
+    <!-- 操作条：hover 出现（触屏点一下气泡）。浮层不参与布局，见样式注释 -->
+    <span class="chat-row__actions">
+      <ChatCopyButton :text="messagePlainText(message)" />
+      <NeumorphismButton
+        variant="ghost"
+        shape="square"
+        :size="22"
+        title="回复"
+        aria-label="回复"
+        @click="handleReply"
+      >
+        <NeumorphismIcon name="arrow-left" size="xs" />
+      </NeumorphismButton>
+      <NeumorphismButton
+        v-if="threadRootId !== null"
+        variant="ghost"
+        shape="square"
+        :size="22"
+        :title="threadLabel"
+        :aria-label="threadLabel"
+        @click="handleThread"
+      >
+        <NeumorphismIcon name="message" size="xs" />
+      </NeumorphismButton>
+      <NeumorphismButton
+        v-if="canEdit"
+        variant="ghost"
+        shape="square"
+        :size="22"
+        title="编辑"
+        aria-label="编辑"
+        @click="handleEdit"
+      >
+        <NeumorphismIcon name="pencil" size="xs" />
+      </NeumorphismButton>
+      <NeumorphismButton
+        v-if="canRecall"
+        variant="ghost"
+        shape="square"
+        :size="22"
+        title="撤回"
+        aria-label="撤回"
+        @click="confirmingRecall = true"
+      >
+        <NeumorphismIcon name="trash" size="xs" />
+      </NeumorphismButton>
+    </span>
   </div>
 
   <!-- 撤回是软删（正文不可恢复），所以必须二次确认 -->
@@ -333,33 +371,58 @@ async function submitRecall(): Promise<void> {
 /*
  * 气泡容器。`position: relative` 是操作条浮层化的前提（见 .chat-row__actions）。
  */
+/*
+ * 气泡容器。
+ *
+ * 简约新拟物：气泡 = 一块与背景同色系的轻浮雕（柔和外阴影 + 极淡的左上高光），
+ * 内部不再叠内阴影——正文尽量扁平，避免"盒子套盒子"。
+ * `position: relative` 是操作条浮层化的前提（见 .chat-row__actions）。
+ */
 .chat-row {
   position: relative;
-  max-width: min(78%, 720px);
-  padding: var(--et-gap-inline) var(--et-gap-block);
-  border-radius: var(--nm-border-radius-md);
   display: flex;
   flex-direction: column;
-  gap: var(--et-gap-tight);
+  gap: 4px;
+  max-width: min(78%, 720px);
+  padding: 7px 12px;
+  border-radius: 18px;
+  background-color: var(--nm-surface-raised);
+  box-shadow:
+    2px 3px 7px var(--nm-shadow-dark),
+    -1px -1px 4px var(--nm-shadow-light);
 
+  /*
+   * 自己的消息：不再整块铺主色（`--nm-chat-user-bg` 在深色下是一大块橄榄绿，
+   * 喧宾夺主）。只保留三处轻提示——
+   *   ① 7% 主色的极淡色偏；② 右缘一道 2px 主色细线；③ 不对称圆角（右下收口）。
+   */
   &--user {
     align-self: flex-end;
-    background-color: var(--nm-chat-user-bg);
+    padding-right: 14px;
+    background-color: color-mix(in srgb, var(--nm-accent-text) 7%, var(--nm-surface-raised));
     box-shadow:
-      3px 3px 10px var(--nm-shadow-dark),
-      -2px -2px 8px var(--nm-shadow-light);
-    border-radius: var(--nm-border-radius-md) var(--nm-border-radius-md) var(--nm-border-radius-xs)
-      var(--nm-border-radius-md);
+      inset -2px 0 0 0 color-mix(in srgb, var(--nm-accent-text) 55%, transparent),
+      2px 3px 7px var(--nm-shadow-dark),
+      -1px -1px 4px var(--nm-shadow-light);
+    border-radius: 18px 18px 6px 18px;
   }
 
   &--agent {
     align-self: flex-start;
-    background-color: var(--nm-chat-agent-bg);
-    box-shadow:
-      3px 3px 10px var(--nm-shadow-dark),
-      -2px -2px 8px var(--nm-shadow-light);
-    border-radius: var(--nm-border-radius-md) var(--nm-border-radius-md) var(--nm-border-radius-md)
-      var(--nm-border-radius-xs);
+    border-radius: 18px 18px 18px 6px;
+  }
+
+  /* 同一人 5 分钟内的连续消息：并进上一行，只留一条很小的缝 */
+  &--compact {
+    margin-top: calc(4px - var(--et-gap-block));
+  }
+
+  &--compact.chat-row--user {
+    border-radius: 14px 18px 6px 14px;
+  }
+
+  &--compact.chat-row--agent {
+    border-radius: 18px 14px 14px 6px;
   }
 }
 
@@ -405,48 +468,66 @@ async function submitRecall(): Promise<void> {
 .chat-row__head {
   display: flex;
   align-items: center;
-  gap: var(--et-gap-inline);
-  min-height: 22px;
-  margin-bottom: var(--et-gap-tight);
+  gap: 6px;
+  min-height: 18px;
 }
 
-.chat-row__avatar {
+/* 头像去浮雕：气泡内尽量扁平；初始字也压回中性色，不再是一枚高亮主色字母 */
+.chat-row__head .chat-row__avatar {
   flex: none;
+  box-shadow: none;
+  background-color: transparent;
+
+  :deep(.nm-avatar__fallback) {
+    background-color: transparent;
+    color: var(--nm-text-secondary);
+    font-size: 10px;
+  }
 }
 
 .chat-row__sender {
   font-size: var(--nm-font-xs);
   font-weight: 600;
   color: var(--nm-text-secondary);
-  letter-spacing: 0.02em;
   max-width: 180px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+/*
+ * Agent 标记：替代原来的 NeumorphismTag（实心主色 + 触屏被撑到 44px 高，
+ * 在气泡里是一大块亮绿）。这里只是一枚 9px 的弱色角标：无阴影、无主色填充。
+ */
+.chat-row__role {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+  color: var(--nm-text-secondary);
+  background-color: color-mix(in srgb, var(--nm-text-primary) 10%, transparent);
+}
+
 .chat-row__state {
   font-size: var(--nm-font-xs);
-  color: var(--nm-text-disabled);
-  padding: 0 var(--et-pad-gutter);
-  border-radius: var(--nm-border-radius-full);
-  background-color: color-mix(in srgb, var(--nm-shadow-ambient-md) 80%, transparent);
+  color: var(--nm-text-secondary);
+  white-space: nowrap;
 }
 
 .chat-row__spacer {
   flex: 1;
-  min-width: var(--et-gap-inline);
+  min-width: 4px;
 }
 
-.chat-row__edited {
-  font-size: var(--nm-font-xs);
-  color: var(--nm-text-disabled);
-}
-
+.chat-row__edited,
 .chat-row__time {
   font-size: var(--nm-font-xs);
-  color: var(--nm-text-disabled);
+  color: var(--nm-text-secondary);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .chat-row__body {
@@ -454,28 +535,56 @@ async function submitRecall(): Promise<void> {
   flex-direction: column;
   gap: var(--et-gap-inline);
   color: var(--nm-text-primary);
-  font-size: var(--nm-font-md);
+  font-size: var(--nm-font-base);
+  line-height: 1.6;
   min-width: 0;
+
+  /*
+   * 气泡内的折叠块（思考过程 / 工具调用）也改扁平：ui-frame 的 ChatFold 默认
+   * 是凸起浮雕，嵌在气泡里就是"盒子里再套一个盒子"。只留一层极淡的底色区分。
+   */
+  :deep(.nm-chat-fold.nm-chat-fold) {
+    padding: 5px 8px;
+    border-radius: 10px;
+    background-color: color-mix(in srgb, var(--nm-text-primary) 5%, transparent);
+    box-shadow: none;
+  }
+
+  :deep(.nm-chat-fold__trigger) {
+    padding: 2px 0;
+  }
 }
 
-// 线程入口：贴在气泡底部的一枚小按钮，不抢正文的视觉权重
+/* 底部元信息行：线程入口在左，时间在右 */
+.chat-row__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 16px;
+  margin-top: -2px;
+}
+
+// 线程入口：贴在气泡底部的一枚弱化小按钮，不抢正文的视觉权重
 .chat-row__thread {
   appearance: none;
   border: 0;
   background: transparent;
-  align-self: flex-start;
   display: inline-flex;
   align-items: center;
-  gap: var(--et-gap-inline);
-  margin-top: var(--et-gap-tight);
-  padding: var(--et-gap-tight) var(--et-gap-inline);
-  border-radius: var(--nm-border-radius-full);
+  gap: 4px;
+  padding: 1px 4px;
+  margin-left: -4px;
+  border-radius: 6px;
   font-size: var(--nm-font-xs);
-  color: var(--nm-accent-text);
+  color: var(--nm-text-secondary);
   cursor: pointer;
+  transition:
+    color var(--nm-transition-fast),
+    background-color var(--nm-transition-fast);
 
   &:hover {
-    background-color: color-mix(in srgb, var(--nm-accent-text) 12%, transparent);
+    color: var(--nm-text-primary);
+    background-color: color-mix(in srgb, var(--nm-text-primary) 8%, transparent);
   }
 }
 
@@ -555,8 +664,8 @@ async function submitRecall(): Promise<void> {
  */
 .chat-row__actions {
   position: absolute;
-  top: 0;
-  right: 0;
+  top: 2px;
+  right: 2px;
   z-index: 1;
   display: inline-flex;
   align-items: center;
@@ -606,7 +715,18 @@ async function submitRecall(): Promise<void> {
 
   .chat-row--agent .chat-row__actions {
     right: auto;
-    left: 0;
+    left: 2px;
+  }
+
+  /* 线程入口保持 20px 的视觉高度，但把命中区放大到约 44px（不占布局） */
+  .chat-row__thread {
+    position: relative;
+
+    &::after {
+      content: '';
+      position: absolute;
+      inset: -12px -8px;
+    }
   }
 }
 
@@ -646,8 +766,17 @@ async function submitRecall(): Promise<void> {
     max-width: 88%;
   }
 
+  /* 手机上正文 15px，阅读更省力（13px 在 390px 宽上偏小） */
+  .chat-row__body {
+    font-size: var(--nm-font-lg);
+  }
+
   .system-row {
     max-width: 96%;
+  }
+
+  .chat-row__role {
+    font-size: 10px;
   }
 }
 

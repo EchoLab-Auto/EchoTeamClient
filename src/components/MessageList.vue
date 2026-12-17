@@ -11,7 +11,13 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { NeumorphismButton, NeumorphismEmpty } from '@echolab-auto/ui-frame'
 import { useChatScroll } from '@echolab-auto/ui-frame/composables/useChatScroll'
 import type { Member } from '../api/types'
-import { closeMessageActions, messageState, messageUi, messagesOf } from '../stores/messages'
+import {
+  closeMessageActions,
+  isNoticeOnly,
+  messageState,
+  messageUi,
+  messagesOf,
+} from '../stores/messages'
 import { typingMembers } from '../stores/channels'
 import { session } from '../stores/session'
 import MessageRow from './MessageRow.vue'
@@ -27,6 +33,25 @@ const { showJumpButton, handleScroll, scrollToBottom } = useChatScroll({
 })
 
 const meId = computed(() => session.me?.id ?? '')
+
+/**
+ * 同一发送者在 5 分钟内的连续消息合并成一组：
+ * 只有这一组的第一条显示头像 / 名字 / 时间，后面的只留气泡本身。
+ * 别人发的、系统 notice、已撤回的不参与合并（它们在视觉上是独立事件）。
+ */
+const GROUP_WINDOW_MS = 5 * 60 * 1000
+
+function compactAt(index: number): boolean {
+  if (index === 0) return false
+  const current = messages.value[index]
+  const previous = messages.value[index - 1]
+  if (current === undefined || previous === undefined) return false
+  if (current.sender_id !== previous.sender_id) return false
+  if (current.state === 'deleted' || previous.state === 'deleted') return false
+  if (isNoticeOnly(current.blocks) || isNoticeOnly(previous.blocks)) return false
+  const gap = current.created_at - previous.created_at
+  return gap >= 0 && gap < GROUP_WINDOW_MS
+}
 
 /**
  * typing 提示没有服务端"停止输入"事件，只能按时间窗口过期。
@@ -115,10 +140,11 @@ onMounted(async () => {
       />
 
       <MessageRow
-        v-for="message in messages"
+        v-for="(message, index) in messages"
         :key="message.id"
         :message="message"
         :me-id="meId"
+        :compact="compactAt(index)"
       />
 
       <div v-if="typingLabel" class="typing">
