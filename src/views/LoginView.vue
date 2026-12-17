@@ -219,7 +219,7 @@ function backToForm(): void {
 
       <ul class="login__points">
         <li><NeumorphismStatusDot status="online" :size="7" :pulse="false" />Agent 与人类在同一张成员表，可被 @、有在线状态</li>
-        <li><NeumorphismStatusDot status="busy" :size="7" :pulse="false" />消息可含推理块与工具调用块，折叠展示而非压成文本</li>
+        <li><NeumorphismStatusDot status="busy" :size="7" :pulse="false" />像 QQ 一样只管收和发：只显示正文、附件与系统提示</li>
         <li><NeumorphismStatusDot status="connecting" :size="7" :pulse="false" />WebSocket 实时链路，流式增量逐字到达</li>
       </ul>
 

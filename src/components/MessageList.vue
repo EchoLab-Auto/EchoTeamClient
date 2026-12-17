@@ -13,6 +13,7 @@ import { useChatScroll } from '@echolab-auto/ui-frame/composables/useChatScroll'
 import type { Member } from '../api/types'
 import {
   closeMessageActions,
+  hasVisibleContent,
   isNoticeOnly,
   messageState,
   messageUi,
@@ -35,6 +36,19 @@ const { showJumpButton, handleScroll, scrollToBottom } = useChatScroll({
 const meId = computed(() => session.me?.id ?? '')
 
 /**
+ * 进列表的消息：只含被过滤掉的内部过程块（思考过程 / 工具调用）的消息不展示——
+ * EchoTeam 是「像 QQ 一样的输入 / 输出口」。流式中的消息始终保留（即使正文还没到，
+ * 也要显示"生成中"的呼吸点）；已撤回与系统提示照常展示。
+ */
+const listMessages = computed(() =>
+  messages.value.filter(message => {
+    if (message.state === 'deleted' || message.state === 'streaming') return true
+    if (isNoticeOnly(message.blocks)) return true
+    return hasVisibleContent(message.blocks)
+  }),
+)
+
+/**
  * 同一发送者在 5 分钟内的连续消息合并成一组：
  * 只有这一组的第一条显示头像 / 名字 / 时间，后面的只留气泡本身。
  * 别人发的、系统 notice、已撤回的不参与合并（它们在视觉上是独立事件）。
@@ -43,8 +57,8 @@ const GROUP_WINDOW_MS = 5 * 60 * 1000
 
 function compactAt(index: number): boolean {
   if (index === 0) return false
-  const current = messages.value[index]
-  const previous = messages.value[index - 1]
+  const current = listMessages.value[index]
+  const previous = listMessages.value[index - 1]
   if (current === undefined || previous === undefined) return false
   if (current.sender_id !== previous.sender_id) return false
   if (current.state === 'deleted' || previous.state === 'deleted') return false
@@ -133,14 +147,14 @@ onMounted(async () => {
       @scroll="handleScroll"
     >
       <NeumorphismEmpty
-        v-if="messages.length === 0"
+        v-if="listMessages.length === 0"
         class="message-list__empty"
         description="还没有消息。发一条，或者 @ 一下 Agent。"
         :size="80"
       />
 
       <MessageRow
-        v-for="(message, index) in messages"
+        v-for="(message, index) in listMessages"
         :key="message.id"
         :message="message"
         :me-id="meId"

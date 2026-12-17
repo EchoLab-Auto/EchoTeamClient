@@ -26,7 +26,14 @@ import { errorMessage, listReplies } from '../api/http'
 import type { Message } from '../api/types'
 import { realtime } from '../api/ws'
 import { memberById } from '../stores/channels'
-import { addLocalMessage, messagesOf, newClientMsgId, replyCountOf } from '../stores/messages'
+import {
+  addLocalMessage,
+  hasVisibleContent,
+  messagesOf,
+  newClientMsgId,
+  replyCountOf,
+  visibleBlocks,
+} from '../stores/messages'
 import { session } from '../stores/session'
 import { formatClock, formatFullTime, initialsOf } from '../utils/format'
 import BlockView from './BlockView.vue'
@@ -178,7 +185,7 @@ function senderNameOf(message: Message): string {
         </header>
         <div class="thread__root-body">
           <BlockView
-            v-for="(block, index) in rootMessage.blocks"
+            v-for="(block, index) in visibleBlocks(rootMessage.blocks)"
             :key="`root-${index}`"
             :block="block"
           />
@@ -212,7 +219,12 @@ function senderNameOf(message: Message): string {
           </header>
           <div v-if="reply.state === 'deleted'" class="reply__deleted">此消息已撤回</div>
           <div v-else class="reply__body">
-            <BlockView v-for="(block, index) in reply.blocks" :key="`${reply.id}-${index}`" :block="block" />
+            <BlockView
+              v-for="(block, index) in visibleBlocks(reply.blocks)"
+              :key="`${reply.id}-${index}`"
+              :block="block"
+            />
+            <span v-if="!hasVisibleContent(reply.blocks)" class="reply__empty">（无文字内容）</span>
           </div>
         </article>
       </div>
@@ -341,6 +353,11 @@ function senderNameOf(message: Message): string {
 .reply__edited {
   font-size: var(--nm-font-xs);
   color: var(--nm-text-disabled);
+}
+
+.reply__empty {
+  font-size: var(--nm-font-sm);
+  color: var(--nm-text-placeholder);
 }
 
 .reply__body {

@@ -2,17 +2,14 @@
 /**
  * 单个 Block 的渲染器。
  *
- * 为什么要按 Block 而不是按"消息文本"渲染：一条 Agent 消息可能同时包含
- * 正文、思考、工具调用。它们的交互语义完全不同（正文常显 / 思考默认折叠 /
- * 工具可展开看输入输出），压成一段文本就丢掉了这些结构。
- *
- * ChatFold 是 ui-frame 提供的原子（负责折叠行为 + 新拟态凹陷井），
- * 这里只负责"折叠标题里放什么"——与 examples/pages/ChatPage.vue 的组装一致。
+ * EchoTeam 是「像 QQ 一样的输入 / 输出口」：只渲染用户看得到的内容——
+ * 正文、系统提示、附件、密文块。思考过程（reasoning）与工具调用（tool）
+ * 是 Agent 的内部过程，由 messages.ts 的 `visibleBlocks` 在进渲染前过滤掉，
+ * 这里不再提供折叠视图（数据仍保留在消息里，协议不变）。
  */
 import { watchEffect } from 'vue'
 import { NeumorphismIcon } from '@echolab-auto/ui-frame'
-import { ChatFold } from '@echolab-auto/ui-frame/chat'
-import type { Block, ToolStatus } from '../api/types'
+import type { Block } from '../api/types'
 import { formatBytes } from '../utils/format'
 import { attachmentUrl } from '../api/http'
 import { session } from '../stores/session'
@@ -58,60 +55,11 @@ function failureOfEncrypted(): string | undefined {
   if (props.block.type !== 'encrypted') return undefined
   return decryptFailure(props.channelId, props.messageId, props.blockIndex)
 }
-
-const toolStatusLabel: Record<ToolStatus, string> = {
-  running: '运行中',
-  succeeded: '成功',
-  failed: '失败',
-}
 </script>
 
 <template>
   <!-- 正文：保留换行；超长内容在块内滚动，避免一条长回复把整个消息流撑爆 -->
   <div v-if="block.type === 'text'" class="block block--text">{{ block.text }}</div>
-
-  <!-- 推理：默认收起，标题固定「思考过程」，展开后是弱化的正文 -->
-  <ChatFold v-else-if="block.type === 'reasoning'" class="block block--reasoning">
-    <template #head="{ open }">
-      <span class="fold-head">
-        <NeumorphismIcon name="sparkle" size="xs" />
-        <span class="fold-title">思考过程</span>
-        <span class="fold-meta">{{ open ? '收起' : `${block.text.length} 字` }}</span>
-      </span>
-    </template>
-    <div class="fold-body">{{ block.text }}</div>
-  </ChatFold>
-
-  <!-- 工具调用：标题显示工具名 + 状态；运行中默认展开，结束的调用默认收起 -->
-  <ChatFold
-    v-else-if="block.type === 'tool'"
-    class="block block--tool"
-    :default-open="block.status === 'running'"
-  >
-    <template #head>
-      <span class="fold-head">
-        <NeumorphismIcon name="gear" size="xs" />
-        <span class="fold-title">{{ block.name }}</span>
-        <span class="tool-status" :class="`tool-status--${block.status}`">
-          {{ toolStatusLabel[block.status] }}
-        </span>
-      </span>
-    </template>
-    <div class="tool-body">
-      <div class="tool-section">
-        <span class="tool-label">输入</span>
-        <pre class="tool-pre">{{ block.input === '' ? '（空）' : block.input }}</pre>
-      </div>
-      <div
-        v-if="block.output !== undefined && block.output !== null && block.output !== ''"
-        class="tool-section"
-      >
-        <span class="tool-label">输出</span>
-        <pre class="tool-pre">{{ block.output }}</pre>
-      </div>
-      <div v-if="block.error" class="tool-error">错误：{{ block.error }}</div>
-    </div>
-  </ChatFold>
 
   <!-- 系统提示：左侧细条 + 次要色，存在感弱于气泡正文 -->
   <div v-else-if="block.type === 'notice'" class="block block--notice">{{ block.text }}</div>
@@ -178,104 +126,6 @@ const toolStatusLabel: Record<ToolStatus, string> = {
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-}
-
-.block--reasoning {
-  margin: var(--et-gap-tight) 0;
-}
-
-.fold-head {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--et-gap-inline);
-  min-width: 0;
-}
-
-.fold-title {
-  font-size: var(--nm-font-sm);
-  font-weight: 600;
-  color: var(--nm-text-secondary);
-}
-
-.fold-meta {
-  font-size: var(--nm-font-xs);
-  color: var(--nm-text-disabled);
-  font-variant-numeric: tabular-nums;
-}
-
-.fold-body {
-  white-space: pre-wrap;
-  word-break: break-word;
-  color: var(--nm-text-secondary);
-  font-size: var(--nm-font-sm);
-  line-height: 1.6;
-  max-height: 260px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-.tool-status {
-  font-size: var(--nm-font-xs);
-  font-weight: 600;
-  padding: 1px var(--et-pad-row);
-  border-radius: var(--nm-border-radius-full);
-  background-color: color-mix(in srgb, var(--nm-shadow-ambient-md) 80%, transparent);
-  color: var(--nm-text-secondary);
-
-  &--running {
-    color: var(--nm-color-warning);
-  }
-
-  &--succeeded {
-    color: var(--nm-color-success);
-  }
-
-  &--failed {
-    color: var(--nm-color-error);
-  }
-}
-
-.tool-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--et-gap-block);
-}
-
-.tool-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--et-gap-tight);
-}
-
-.tool-label {
-  font-size: var(--nm-font-xs);
-  color: var(--nm-text-placeholder);
-  letter-spacing: 0.04em;
-}
-
-// 工具输入输出等宽：结构化文本对齐后可读性远高于比例字体
-.tool-pre {
-  margin: 0;
-  padding: var(--et-pad-row) var(--et-pad-panel);
-  border-radius: var(--nm-border-radius-sm);
-  // 气泡内尽量扁平：只留一层淡底色，不再做凹陷浮雕
-  background-color: color-mix(in srgb, var(--nm-text-primary) 6%, transparent);
-  font-family: var(--nm-font-mono);
-  font-size: var(--nm-font-xs);
-  line-height: 1.55;
-  color: var(--nm-text-secondary);
-  white-space: pre-wrap;
-  word-break: break-word;
-  max-height: 240px;
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-
-.tool-error {
-  font-size: var(--nm-font-sm);
-  color: var(--nm-color-error);
-  white-space: pre-wrap;
-  word-break: break-word;
 }
 
 .block--notice {

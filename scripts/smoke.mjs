@@ -585,7 +585,7 @@ async function main() {
   check('message_state_changed.state=final', stateChanged.state === 'final', stateChanged.state)
 
   // 6. 最终消息形状（从 message_created / message_updated 里取最新一份）
-  console.log('[6/6] 校验最终 Agent 消息（推理块 / 工具块 / final）')
+  console.log('[6/6] 校验最终 Agent 消息（只有正文，无思考/工具块；final）')
   const snapshots = collector.frames
     .filter(
       frame =>
@@ -599,15 +599,11 @@ async function main() {
     check('最终消息 blocks 全部合法', finalMessage.blocks.every(isBlock), finalMessage.blocks)
     check('最终消息是 final', finalMessage.state === 'final', finalMessage.state)
     check('最终消息含正文块', finalMessage.blocks.some(block => block.type === 'text'), finalMessage.blocks.map(b => b.type))
-    check('最终消息含推理块', finalMessage.blocks.some(block => block.type === 'reasoning'), finalMessage.blocks.map(b => b.type))
-    const toolBlock = finalMessage.blocks.find(block => block.type === 'tool')
-    check('最终消息含工具调用块', toolBlock !== undefined, finalMessage.blocks.map(b => b.type))
-    if (toolBlock !== undefined) {
-      check('工具块 status=succeeded', toolBlock.status === 'succeeded', toolBlock.status)
-      check('工具块 name 非空', isString(toolBlock.name) && toolBlock.name.length > 0, toolBlock.name)
-      check('工具块 input 是字符串', isString(toolBlock.input), toolBlock.input)
-      check('工具块 output 是字符串', isString(toolBlock.output), toolBlock.output)
-    }
+    check(
+      '最终消息不含思考/工具块',
+      !finalMessage.blocks.some(block => block.type === 'reasoning' || block.type === 'tool'),
+      finalMessage.blocks.map(b => b.type)
+    )
     check(
       '最终消息 meta.agent_run 指向该 Agent',
       finalMessage.meta?.agent_run?.agent_id === agent.id,

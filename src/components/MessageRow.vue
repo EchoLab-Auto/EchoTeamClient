@@ -13,7 +13,8 @@
  * - 纯 notice 消息 → 居中细线行，不套气泡（系统事件的视觉权重必须更低）；
  * - 已撤回 → 居中灰字"此消息已撤回"（正文已被服务端清空，套气泡只会是个空壳）。
  *
- * 气泡内部尽量扁平：正文、折叠块、附件里都不再叠新拟物内阴影/凸起阴影。
+ * 气泡内部尽量扁平：正文、附件里都不再叠新拟物内阴影/凸起阴影。
+ * 思考过程、工具调用等 Agent 内部过程块不进气泡（见 visibleBlocks）。
  *
  * 操作条（回复 / 编辑 / 撤回 / 线程）为什么直接操作 store 而不是 emit：
  * MessageRow 由 MessageList 遍历渲染，中间层不转发 emit；对话框与输入条挂在
@@ -36,6 +37,7 @@ import {
   deliveryOf,
   isNoticeOnly,
   messagePlainText,
+  visibleBlocks,
   openEditor,
   openThread,
   messageUi,
@@ -257,7 +259,7 @@ async function submitRecall(): Promise<void> {
 
     <div class="chat-row__body">
       <BlockView
-        v-for="(block, index) in message.blocks"
+        v-for="(block, index) in visibleBlocks(message.blocks)"
         :key="`${message.id}-${index}`"
         :block="block"
         :channel-id="message.channel_id"
@@ -538,21 +540,6 @@ async function submitRecall(): Promise<void> {
   font-size: var(--nm-font-base);
   line-height: 1.6;
   min-width: 0;
-
-  /*
-   * 气泡内的折叠块（思考过程 / 工具调用）也改扁平：ui-frame 的 ChatFold 默认
-   * 是凸起浮雕，嵌在气泡里就是"盒子里再套一个盒子"。只留一层极淡的底色区分。
-   */
-  :deep(.nm-chat-fold.nm-chat-fold) {
-    padding: 5px 8px;
-    border-radius: 10px;
-    background-color: color-mix(in srgb, var(--nm-text-primary) 5%, transparent);
-    box-shadow: none;
-  }
-
-  :deep(.nm-chat-fold__trigger) {
-    padding: 2px 0;
-  }
 }
 
 /* 底部元信息行：线程入口在左，时间在右 */

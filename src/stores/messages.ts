@@ -382,15 +382,26 @@ export function lastStreamingMessage(channelId: string): Message | undefined {
   return undefined
 }
 
-/** 消息的纯文本（复制按钮 / aria）：工具、附件不进入正文。 */
+/**
+ * 展示用块：EchoTeam 是「像 QQ 一样的输入 / 输出口」，思考过程（reasoning）与
+ * 工具调用（tool）属于 Agent 的内部过程，不进聊天界面。
+ *
+ * 只在渲染层过滤——数据仍然原样保留（编辑、线程、协议、审计都不受影响）。
+ */
+export function visibleBlocks(blocks: Block[]): Block[] {
+  return blocks.filter(block => block.type !== 'reasoning' && block.type !== 'tool')
+}
+
+/** 这条消息在界面上是否还有可显示的内容（被过滤掉的内部过程块不算）。 */
+export function hasVisibleContent(blocks: Block[]): boolean {
+  return blocks.some(block => block.type !== 'reasoning' && block.type !== 'tool')
+}
+
+/** 消息的纯文本（复制按钮 / aria）：只取正文与提示，思考过程、工具、附件不进入正文。 */
 export function messagePlainText(message: Message): string {
   const parts: string[] = []
   for (const block of message.blocks) {
-    if (block.type === 'text' || block.type === 'reasoning' || block.type === 'notice') {
-      parts.push(block.text)
-    } else if (block.type === 'tool') {
-      parts.push(`[工具 ${block.name}]`)
-    }
+    if (block.type === 'text' || block.type === 'notice') parts.push(block.text)
   }
   return parts.join('\n').trim()
 }

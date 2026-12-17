@@ -8,7 +8,8 @@
  * （`store.replace_blocks` 直接覆盖整个块数组，不是"改第 i 块"）。
  * 如果这里只提交 `[{type:'text', text:新正文}]`，一条 Agent 消息里原本的
  * `reasoning`（思考过程）与 `tool`（工具调用及输出）块就会被永久抹掉——
- * 那是不可恢复的审计线索，也是"Agent 是一等成员"这个产品的核心展示。
+ * 这些块虽然不在聊天界面展示（见 messages.ts 的 visibleBlocks），仍是消息数据
+ * 的一部分，不能因为一次编辑就丢掉。
  *
  * 所以保存时的做法是：
  * 1. 把新正文写进**第一个 text 块的位置**（保持正文在块序列里的原始位置，
@@ -148,7 +149,7 @@ async function submit(): Promise<void> {
       />
 
       <p v-if="preservedCount > 0" class="edit-message__hint">
-        这条消息里还有 {{ preservedCount }} 个非文本块（思考过程 / 工具调用 / 附件），
+        这条消息里还有 {{ preservedCount }} 个非文本块（附件 / 系统提示 / Agent 内部过程记录），
         保存时会原样保留，不会被这次编辑覆盖。
       </p>
 
