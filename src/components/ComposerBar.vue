@@ -50,10 +50,9 @@ const toast = useToast({ maxCount: 4 })
 /**
  * 移动端判据：与 AppShell / app.scss 的 768px 断点保持一致。
  *
- * 只用来做两件与排布有关的事：把 textarea 初始行数从 3 降到 1（手机上
- * 一行就够高，内容多了 autoResize 自己会长），以及换一句更短的占位文案。
- * 视觉层的移动端覆盖全部在样式层的 `@media (max-width: 768px)` 里，桌面端
- * （>768px）isMobile 恒为 false，渲染与改造前完全一致。
+ * 只用来决定占位文案用长句还是短句。初始行数不再分端：两边都是 1 行
+ * （桌面端文字槽的内边距补到 44px，与按钮等高），内容多了 autoResize 自己长。
+ * 视觉层的移动端覆盖全部在样式层的 `@media (max-width: 768px)` 里。
  */
 const MOBILE_BREAKPOINT = '(max-width: 768px)'
 const mobileQuery = window.matchMedia(MOBILE_BREAKPOINT)
@@ -415,9 +414,10 @@ const placeholder = computed(() => {
 
 <template>
   <!--
-    输入区不再是一张"浮起的卡片"：外层这层壳没有底色、圆角与阴影，背景直接
-    透出主栏那口凹陷井的井底——与消息区是同一片（见 AppShell 的 .shell__main）。
-    视觉上的"框"只有里面那块新拟物圆角矩形：文字槽本身（见样式层的桌面块）。
+    外层这层壳没有底色、圆角与阴影：背景直接透出主栏那口凹陷井的井底——
+    与消息区是同一片（见 AppShell 的 .shell__main）。桌面端的"框"只有一块，
+    就是 ChatComposer 那一行：文字槽 + 附件 + 发送全装在同一张新拟物圆角卡片里
+    （见样式层 ≥769px 的块）。手机端仍是贴底输入条。
   -->
   <div class="composer-card">
     <div ref="rootRef" class="composer-bar" @paste="handlePaste">
@@ -487,7 +487,7 @@ const placeholder = computed(() => {
         class="composer-bar__input"
         :disabled="!connected"
         :placeholder="placeholder"
-        :rows="isMobile ? 1 : 3"
+        :rows="1"
         @send="handleSend"
       >
         <template #actions="{ submit, canSubmit }">
@@ -581,44 +581,73 @@ const placeholder = computed(() => {
 }
 
 /*
- * 桌面：输入框（写字的那个槽）= 一块凸起的新拟物圆角矩形。
+ * 桌面：整个输入区 = **一块**凸起的新拟物圆角卡片。
  *
- * 底色取 surface-raised + 双向柔影 —— 与 0.3.12 的消息气泡同一套配方。
- * 它直接坐在主栏那口凹陷井上（背景与消息区同一片，见 AppShell .shell__main），
- * 外层不再有卡片：输入框以外的地方全是对话区的背景，读不出第二条边。
- * 只在 ≥769px 生效 —— 手机端是贴底的输入条（见文件末尾的 mobile 块）。
+ * 卡片就是 ChatComposer 的那一行（`__row`）：文字槽、附件、发送全在里面，
+ * 外面只剩对话区的凹陷井底（见 AppShell .shell__main），没有第二层壳。
+ * 底色 surface-raised + 双向柔影（与 0.3.12 的消息气泡同一套配方），聚焦时
+ * 在双影外补一圈很淡的主色 —— 环画在整块卡片上，光标在哪个控件里都算。
+ * 只在 ≥769px 生效，手机端是贴底的输入条（见文件末尾的 mobile 块）。
  */
 @media (min-width: 769px) {
-  // 静置 / 悬停 / 按下 / 聚焦 都保持同一块面：不再有内嵌的细描边与聚焦外环
-  .composer-bar .composer-bar__input :deep(.nm-textarea),
-  .composer-bar .composer-bar__input :deep(.nm-textarea:hover),
-  .composer-bar .composer-bar__input :deep(.nm-textarea:active),
-  .composer-bar .composer-bar__input :deep(.nm-textarea--focused) {
-    background-color: var(--nm-surface-raised);
+  .composer-bar .composer-bar__input :deep(.nm-chat-composer__row) {
+    align-items: flex-end;
+    gap: var(--et-gap-inline);
+    padding: 10px 12px 10px 16px;
     border-radius: 22px;
+    background-color: var(--nm-surface-raised);
     box-shadow:
       3px 4px 10px var(--nm-shadow-dark),
       -2px -2px 6px var(--nm-shadow-light);
+    transition: box-shadow 220ms ease;
   }
 
-  // 聚焦：在双影之外补一圈很淡的主色（不打断两向柔影）
-  .composer-bar .composer-bar__input :deep(.nm-textarea--focused) {
+  .composer-bar .composer-bar__input.nm-chat-composer--focused :deep(.nm-chat-composer__row) {
     box-shadow:
       3px 4px 10px var(--nm-shadow-dark),
       -2px -2px 6px var(--nm-shadow-light),
       0 0 0 1.5px color-mix(in srgb, var(--nm-primary-color) 38%, transparent);
   }
 
-  // 附件 / 停止键：与输入框同一个表面色，靠双向柔影凸起（同一块面上的压键）
+  // 文字槽：它的「框」就是上面那张卡片 —— 自身透明、无阴影、无圆角
+  .composer-bar .composer-bar__input :deep(.nm-textarea),
+  .composer-bar .composer-bar__input :deep(.nm-textarea:hover),
+  .composer-bar .composer-bar__input :deep(.nm-textarea:active),
+  .composer-bar .composer-bar__input :deep(.nm-textarea--focused) {
+    background-color: transparent;
+    box-shadow: none;
+    border-radius: 0;
+  }
+
+  // 空 footer 会在文字槽下面顶出 8px 空隙（按钮就对不上文字的中线了），收掉
+  .composer-bar .composer-bar__input :deep(.nm-textarea__footer) {
+    display: none;
+  }
+
+  .composer-bar .composer-bar__input :deep(.nm-textarea__wrapper) {
+    gap: 0;
+  }
+
+  // 内边距归卡片（10/16）。文字槽自己留 11px 上下 —— 单行（22.4px 行高
+  // + 22px）正好 44px，与旁边的按钮等高、文字垂直居中；多行时 autoResize
+  // 自动长高，按钮仍贴底对齐
+  .composer-bar .composer-bar__input :deep(.nm-textarea__field) {
+    padding: 11px 4px 11px 0;
+  }
+
+  // 附件 / 停止键：与卡片同表面色，靠双向柔影凸起（同一块面上的压键）
   .composer-bar .composer-bar__attach,
   .composer-bar .composer-bar__stop {
     background-color: var(--nm-surface-raised);
   }
 
-  // 发送键禁用态：同色、不发光的灰字（可发时才是那枚主色胶囊）
+  // 发送键禁用态：与卡片同色的"槽"，只留一点内凹、灰字（可发时才是那枚
+  // 凸起的主色胶囊）—— 留一点形的存在感，却又明显不是能按的键
   .composer-bar .composer-bar__send:disabled {
     background-color: var(--nm-surface-raised);
-    box-shadow: none;
+    box-shadow:
+      inset 2px 2px 4px var(--nm-shadow-dark),
+      inset -2px -2px 4px var(--nm-shadow-light);
   }
 }
 
@@ -717,16 +746,15 @@ const placeholder = computed(() => {
 // 的"按钮换行"规则之后才能压过它（同特异性下后者在前会赢）。
 
 // ---------------------------------------------------------------
-//  窄窗：操作按钮换到输入槽下面一行
+//  窄窗：卡片内换成「文字一行在上、按钮一行在下」
 //
-//  三个按钮并排一共占 180px（44 + 8 + 44 + 8 + 76）。窗口收到 960px 时
-//  中栏只剩 400px，输入槽被挤到 216px——中文一行十来个字，没法写。
-//  换行之后输入槽拿到整行宽度（352px），按钮仍在第二行右对齐、底边依旧齐。
+//  按钮并排一共占 136px（44 + 8 + 76，另加两个 8px 间隙）。窗口收到 960px 时
+//  中栏只剩 512px、卡片内宽 462px，若仍并排，文字槽只剩 326px（约 20 个汉字）。
+//  换行后文字槽拿到整行宽度（462px），按钮落到第二行：附件在左、发送在右。
 //
-//  断点取 1150px 而不是更高：并排布局在 1150px 时输入槽还有 363px（约 25 个
-//  汉字），是仍能正常写字的宽度；再往上就不该换行——换行会让卡片长高 52px，
-//  而卡片高度直接吃消息流的高度。代价是跨越断点时输入槽宽度会跳 180px
-//  （按钮行的宽度），这是"并排 / 换行"两套排布之间无法避免的台阶。
+//  断点取 1150px 而不是更高：并排布局在 1150px 时文字槽还有 440px 左右，
+//  是仍能正常写字的宽度；再往上就不该换行——换行会让卡片长高约 50px，
+//  而卡片高度直接吃消息流的高度。
 // ---------------------------------------------------------------
 @media (max-width: 1150px) {
   .composer-bar :deep(.nm-chat-composer__row) {
@@ -738,6 +766,15 @@ const placeholder = computed(() => {
   // basis 100% 独占一行 → 按钮自然被挤到下一行
   .composer-bar :deep(.nm-chat-composer__field) {
     flex: 0 0 100%;
+  }
+
+}
+
+// 第二行：附件靠左、发送靠右（margin-right:auto 吃掉中间的空位）。
+// 只限桌面窄窗 —— 手机端是单行贴底，不吃这条。
+@media (min-width: 769px) and (max-width: 1150px) {
+  .composer-bar .composer-bar__attach {
+    margin-right: auto;
   }
 }
 
