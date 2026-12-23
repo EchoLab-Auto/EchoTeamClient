@@ -103,6 +103,7 @@ import UpdateBanner from './UpdateBanner.vue'
 import { callState, startCall } from '../stores/call'
 import { useBackLayer } from '../composables/useBackLayer'
 import { orgStack, unwindOrgTo } from '../stores/orgNav'
+import { isMacOverlayTitlebar, tauriInternals } from '../utils/tauri'
 
 const toast = useToast({ maxCount: 4 })
 
@@ -145,6 +146,41 @@ function syncMobile(event: MediaQueryListEvent): void {
   if (!event.matches) {
     mobileChatOpen.value = false
   }
+}
+
+/*
+ * ─────────────── macOS 的 Overlay 标题栏 ───────────────
+ *
+ * macOS 桌面壳没有独立的标题栏（tauri.conf.json 的 titleBarStyle: Overlay）：
+ * 网页从窗口最上沿铺下来，三颗窗口按钮（红绿灯）浮在左上角。于是顶栏要做两件
+ * 事：左侧让出 --et-titlebar-inset（模板里的 shell--titlebar-inset），自己当
+ * 拖动区（模板里的 data-tauri-drag-region）。
+ *
+ * 全屏时 macOS 把标题栏整个藏起来，这时再留 80px 就是一条莫名其妙的空白，
+ * 所以跟着 is_fullscreen 收放。窗口进出全屏必然伴随尺寸变化，监听 resize
+ * 去抖后再问一次即可——不为这一件事另开一条 Rust 事件通道。
+ */
+const macOverlayTitlebar = isMacOverlayTitlebar()
+const macFullscreen = ref(false)
+let fullscreenTimer: number | null = null
+
+function syncMacFullscreen(): void {
+  const internals = tauriInternals()
+  if (internals === null) return
+  void internals
+    .invoke('plugin:window|is_fullscreen')
+    .then(value => {
+      macFullscreen.value = value === true
+    })
+    .catch(() => {
+      /* 权限没开 / 旧壳：当作不是全屏。顶栏多留一条空白，不影响功能 */
+    })
+}
+
+function handleWindowResize(): void {
+  if (!macOverlayTitlebar) return
+  if (fullscreenTimer !== null) window.clearTimeout(fullscreenTimer)
+  fullscreenTimer = window.setTimeout(syncMacFullscreen, 150)
 }
 
 /**
@@ -770,6 +806,10 @@ watch(mobileTab, tab => {
 
 onMounted(() => {
   mobileQuery.addEventListener('change', syncMobile)
+  if (macOverlayTitlebar) {
+    syncMacFullscreen()
+    window.addEventListener('resize', handleWindowResize)
+  }
   const token = getToken()
   if (token !== null) {
     offFrame = realtime.onFrame(handleFrame)
@@ -804,6 +844,11 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   mobileQuery.removeEventListener('change', syncMobile)
+  window.removeEventListener('resize', handleWindowResize)
+  if (fullscreenTimer !== null) {
+    clearTimeout(fullscreenTimer)
+    fullscreenTimer = null
+  }
   offFrame?.()
   offState?.()
   offFrame = null
@@ -827,15 +872,24 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="shell">
+  <div class="shell" :class="{ 'shell--titlebar-inset': macOverlayTitlebar && !macFullscreen }">
     <!--
       顶栏只在「桌面」或「移动端聊天页」出现。
 
       移动端主页（会话列表 / 账号）自己有一条页头（工作区头像 + 名称 + 搜索），
       语义与这条不同：那条的标题是"我在哪个工作区"，这条的标题是"我在哪个
       频道"。共用一条会让两页看起来像同一个地方，而它们不是。
+
+      data-tauri-drag-region：macOS 的 Overlay 标题栏没有原生标题栏可拖，得由
+      网页自己标出来（"deep" = 整条顶栏都能拖，按钮等可点击元素自动豁免；
+      双击 = 系统惯例的最大化/还原，见 Tauri 注入的 drag.js）。Windows / Linux
+      的窗口有原生标题栏，不标。
     -->
-    <header v-show="!isMobile || mobileChatOpen" class="shell__top">
+    <header
+      v-show="!isMobile || mobileChatOpen"
+      class="shell__top"
+      :data-tauri-drag-region="macOverlayTitlebar ? 'deep' : undefined"
+    >
       <!--
         移动端聊天页的返回。桌面端不渲染（三栏常驻，没有"上一页"）。
         44px 命中区——这是手机上最常点的按钮。
@@ -1101,6 +1155,16 @@ onBeforeUnmount(() => {
   padding: 0 var(--et-pad-panel);
   border-bottom: 1px solid var(--nm-shadow-dark);
   box-shadow: 0 1px 0 var(--nm-shadow-light);
+}
+
+/*
+ * macOS 的 Overlay 标题栏：红绿灯浮在网页左上角，顶栏左侧让出那块横向空位
+ * （--et-titlebar-inset，见 app.scss）。全屏时 macOS 连按钮一起藏起来，这个
+ * 类会被摘掉（见 script 的 macFullscreen）。只多让一段左内边距——高度、下边框、
+ * 三栏对齐线原样不动。
+ */
+.shell--titlebar-inset .shell__top {
+  padding-left: var(--et-titlebar-inset);
 }
 
 .shell__brand {

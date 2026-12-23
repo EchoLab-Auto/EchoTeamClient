@@ -68,6 +68,19 @@
   --et-header-height: 56px;
 
   /*
+   * ── macOS 的窗口按钮（"红绿灯"）让位宽度 ──
+   *
+   * macOS 桌面壳的窗口是 Overlay 标题栏（见 tauri.conf.json）：没有独立标题栏，
+   * 三个窗口按钮浮在网页左上角。按钮从 16px 起、间距 20px、直径 12px，整组
+   * 占到 ~68px —— 顶栏要让出这段，否则「EchoTeam」正好压在它们底下。
+   *
+   * 80 = 68 + 12（var(--et-pad-panel)）：品牌名与最后一颗按钮之间留出与
+   * 其它内边距同档的呼吸。只有 macOS 壳会用到它（.shell--titlebar-inset），
+   * Windows / Linux / 浏览器里这条变量不生效。
+   */
+  --et-titlebar-inset: 80px;
+
+  /*
    * ── 响应式断点（写在注释里，因为 CSS 变量不能用于 @media）──
    *
    *   ≤ 768px   手机竖屏：三栏折叠成单栏，两侧栏变抽屉

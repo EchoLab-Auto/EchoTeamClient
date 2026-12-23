@@ -30,3 +30,23 @@ export function tauriInternals(): TauriInternals | null {
 export function isTauriShell(): boolean {
   return tauriInternals() !== null
 }
+
+/**
+ * 窗口是不是"红绿灯浮在网页上"的形态（macOS 桌面壳）。
+ *
+ * `src-tauri/tauri.conf.json` 把窗口设成了 `titleBarStyle: Overlay` +
+ * `hiddenTitle`：macOS 不再给独立的标题栏，网页从窗口最上沿铺下来，三个窗口
+ * 按钮压在左上角。于是 UI 有两件事要做，且只有这个形态才需要做：
+ *
+ * - 顶栏左侧让出红绿灯那块横向空位（`.shell--titlebar-inset`）；
+ * - 自己标出可拖动的区域（`data-tauri-drag-region`）—— 原生标题栏没了，
+ *   不标就整扇窗口都拖不动。
+ *
+ * 判据是 UA 而不是 Rust 的 `platform` 值：后者要异步 invoke 一次，而这两个
+ * 决定都发生在首帧渲染时（与 `stores/update.ts` 里 `isAndroid` 同一个理由）。
+ */
+export function isMacOverlayTitlebar(): boolean {
+  if (!isTauriShell()) return false
+  if (typeof navigator === 'undefined') return false
+  return /Macintosh|Mac OS X/i.test(navigator.userAgent)
+}

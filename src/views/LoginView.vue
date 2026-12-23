@@ -30,6 +30,14 @@ import { errorCode, errorMessage, login as apiLogin, setToken, switchWorkspace }
 import { apiBase, setApiBase } from '../api/base'
 import type { Role, WorkspaceMembership } from '../api/types'
 import { restore, session } from '../stores/session'
+import { isMacOverlayTitlebar } from '../utils/tauri'
+
+/*
+ * macOS 的 Overlay 标题栏下没有原生标题栏可拖（见 tauri.conf.json）：登录页
+ * 让"空白背景"当拖动区——只有点在 .login 自身（卡片外的那圈）才拖窗口，卡片里
+ * 的文字照常可以选中（区别于顶栏的 "deep"）。
+ */
+const macOverlayTitlebar = isMacOverlayTitlebar()
 
 const username = ref('admin')
 const password = ref('admin123')
@@ -207,7 +215,7 @@ function backToForm(): void {
 </script>
 
 <template>
-  <div class="login">
+  <div class="login" :data-tauri-drag-region="macOverlayTitlebar ? '' : undefined">
     <NeumorphismCard class="login__card" :elevation="3" :radius="24">
       <div class="login__head">
         <span class="login__logo" aria-hidden="true">E</span>
