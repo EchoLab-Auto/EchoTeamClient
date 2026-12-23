@@ -16,7 +16,6 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   NeumorphismButton,
-  NeumorphismCard,
   NeumorphismIcon,
   NeumorphismSpinner,
   useToast,
@@ -416,14 +415,11 @@ const placeholder = computed(() => {
 
 <template>
   <!--
-    输入区是一张**卡片**，不再是"带一条上边框的条"。
-
-    为什么必须卡片化：消息流是凹陷的滚动井（inset 阴影），输入区若只用 1px
-    上边框分隔，两者就是被一条线"切开"的两个平面，层次是平的。改成凸起的
-    卡片之后，「井里的内容 / 井外的手柄」这一层关系才立起来——这也顺带解释了
-    为什么卡片要留外边距：它得能"浮"在背景上，贴边就浮不起来。
+    输入区不再是一张"浮起的卡片"：外层这层壳没有底色、圆角与阴影，背景直接
+    透出主栏那口凹陷井的井底——与消息区是同一片（见 AppShell 的 .shell__main）。
+    视觉上的"框"只有里面那块新拟物圆角矩形：文字槽本身（见样式层的桌面块）。
   -->
-  <NeumorphismCard class="composer-card" :elevation="2" :radius="18" no-padding>
+  <div class="composer-card">
     <div ref="rootRef" class="composer-bar" @paste="handlePaste">
       <MentionSuggest
         v-if="mentionVisible"
@@ -531,19 +527,18 @@ const placeholder = computed(() => {
         </template>
       </ChatComposer>
     </div>
-  </NeumorphismCard>
+  </div>
 </template>
 
 <style scoped lang="scss">
 @use '../styles/mobile-relief' as relief;
-// 卡片外边距：左右与三栏骨架线同量纲（12px），下沿留白让卡片"浮"起来。
-// 上沿只留 6px——它挨着消息流的凹陷井，再多就是两段空白叠加。
+// 输入区的外层：只是一个布局盒子，没有底、没有圆角、没有阴影——背景直接
+// 透出主栏那口凹陷井（见 AppShell .shell__main），与消息区相连。
+// 外边距：左右与消息列同一条竖线（12px）；上沿 8px 挨着消息流的井底、
+// 下沿 12px 与消息列的内边距同档。
 .composer-card {
   flex: none;
-  margin: var(--et-gap-inline) var(--et-pad-panel);
-  // 卡片自己会裁圆角（overflow: hidden），但 @ 补全弹层要浮到卡片上方，
-  // 被裁掉就永远看不见了。本卡内容全部被 padding 包住、不触边，无需裁剪。
-  overflow: visible;
+  margin: var(--et-gap-inline) var(--et-pad-panel) var(--et-pad-panel);
 }
 
 /*
@@ -567,32 +562,73 @@ const placeholder = computed(() => {
   }
 }
 
-// 卡片内侧的唯一一层内边距：四周同值，任何元素到卡片边缘的距离都相等。
-// 之前这里是 8/12/16 三个不同的值，加上 ChatComposer 自带的 10/16/16，
-// 一共 6 个不同的留白数字叠在一起。
+// 输入区的内层：回复条 / 附件条 / 输入框自上而下，块间距与消息流同节奏。
+// 不再有自己的 padding —— 输入框的内边距在文字槽自己身上（.nm-textarea__field
+// 的 --nm-field-* 刻度），这样圆角矩形能顶到与消息气泡同一条竖线（12px）上。
 .composer-bar {
   position: relative;
   display: flex;
   flex-direction: column;
-  // 卡片内子块（回复条 / 附件条 / 输入行）之间用 gap-block，与消息流同节奏：
-  // 两个容器都是「padding 12 + 块间 12」，从消息流过渡到输入区时读不出接缝。
   gap: var(--et-gap-block);
-  padding: var(--et-pad-panel);
+  padding: 0;
 }
 
-// ChatComposer 自带 padding，会与卡片内边距叠成双层留白 → 清零，
-// 让"卡片的内边距"成为唯一来源。特异性 (0,2,0) 压过组件自身的 (0,1,0)。
+// ChatComposer 自带 padding（10/16/16）→ 清零：桌面端输入框的内边距来自
+// textarea 自身（.nm-textarea__field 的 --nm-field-* 刻度），手机端见文件末尾。
+// 特异性 (0,2,0) 压过组件自身的 (0,1,0)。
 .composer-bar .composer-bar__input {
   padding: 0;
 }
 
-// @ 补全弹层：贴卡片上沿外侧浮起（bottom 相对 composer-bar 的 100%）。
-// 左右对齐卡片内边距线，与输入槽同宽。
+/*
+ * 桌面：输入框（写字的那个槽）= 一块凸起的新拟物圆角矩形。
+ *
+ * 底色取 surface-raised + 双向柔影 —— 与 0.3.12 的消息气泡同一套配方。
+ * 它直接坐在主栏那口凹陷井上（背景与消息区同一片，见 AppShell .shell__main），
+ * 外层不再有卡片：输入框以外的地方全是对话区的背景，读不出第二条边。
+ * 只在 ≥769px 生效 —— 手机端是贴底的输入条（见文件末尾的 mobile 块）。
+ */
+@media (min-width: 769px) {
+  // 静置 / 悬停 / 按下 / 聚焦 都保持同一块面：不再有内嵌的细描边与聚焦外环
+  .composer-bar .composer-bar__input :deep(.nm-textarea),
+  .composer-bar .composer-bar__input :deep(.nm-textarea:hover),
+  .composer-bar .composer-bar__input :deep(.nm-textarea:active),
+  .composer-bar .composer-bar__input :deep(.nm-textarea--focused) {
+    background-color: var(--nm-surface-raised);
+    border-radius: 22px;
+    box-shadow:
+      3px 4px 10px var(--nm-shadow-dark),
+      -2px -2px 6px var(--nm-shadow-light);
+  }
+
+  // 聚焦：在双影之外补一圈很淡的主色（不打断两向柔影）
+  .composer-bar .composer-bar__input :deep(.nm-textarea--focused) {
+    box-shadow:
+      3px 4px 10px var(--nm-shadow-dark),
+      -2px -2px 6px var(--nm-shadow-light),
+      0 0 0 1.5px color-mix(in srgb, var(--nm-primary-color) 38%, transparent);
+  }
+
+  // 附件 / 停止键：与输入框同一个表面色，靠双向柔影凸起（同一块面上的压键）
+  .composer-bar .composer-bar__attach,
+  .composer-bar .composer-bar__stop {
+    background-color: var(--nm-surface-raised);
+  }
+
+  // 发送键禁用态：同色、不发光的灰字（可发时才是那枚主色胶囊）
+  .composer-bar .composer-bar__send:disabled {
+    background-color: var(--nm-surface-raised);
+    box-shadow: none;
+  }
+}
+
+// @ 补全弹层：浮在输入框上方一点（bottom 相对 composer-bar 的 100%）。
+// 左右与输入框所在这一行同宽（composer-bar 不再有 padding）。
 .composer-bar__mention {
   position: absolute;
-  left: var(--et-pad-panel);
-  right: var(--et-pad-panel);
-  bottom: calc(100% - var(--et-pad-gutter));
+  left: 0;
+  right: 0;
+  bottom: calc(100% + var(--et-pad-gutter));
   z-index: var(--nm-z-dropdown);
 }
 
@@ -602,7 +638,7 @@ const placeholder = computed(() => {
 }
 
 // ---------------------------------------------------------------
-//  回复条 / 附件条：卡片顶部的两条"上下文行"
+//  回复条 / 附件条：输入框上方的两条"上下文行"
 //  两者共用同一套几何（圆角、内边距、字号），因为它们语义同级。
 // ---------------------------------------------------------------
 .composer-bar__reply {

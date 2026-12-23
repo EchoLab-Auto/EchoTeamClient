@@ -209,11 +209,11 @@ onMounted(async () => {
    */
   padding-left: max(var(--et-pad-panel), calc((100% - var(--et-content-max)) / 2));
   padding-right: max(var(--et-pad-panel), calc((100% - var(--et-content-max)) / 2));
-  background-color: var(--nm-chat-tray-bg);
-  // 凹陷滚动井：与新拟态的凸起卡片形成"内容在井里"的层次
-  box-shadow:
-    inset 2px 2px 6px var(--nm-shadow-dark),
-    inset -1px -1px 4px var(--nm-shadow-light);
+  /*
+   * 底色与凹陷内阴影不在这里：它们画在主栏 .shell__main 上（见 AppShell）。
+   * 这块滚动区只是那口井里的内容——井底要一直铺到窗口底边、铺到输入框
+   * 后面，背景才与输入区相连（从前井到输入卡片上沿就断了）。
+   */
   scrollbar-width: thin;
   scrollbar-color: var(--nm-neutral-300) transparent;
   overscroll-behavior: contain;

@@ -1245,6 +1245,16 @@ onBeforeUnmount(() => {
   flex-direction: column;
   min-height: 0;
   min-width: 0;
+  /*
+   * 主栏是一整块「凹陷井」：底色与内阴影画在主栏自己身上，而不是消息滚动
+   * 容器上（原来是 .message-list__scroll）。井底因此一直铺到窗口底边——
+   * 输入区不再另起一块底色，它直接坐在这片井面上，背景与消息区相连。
+   */
+  background-color: var(--nm-chat-tray-bg);
+  // 凹陷滚动井：与新拟态的凸起气泡 / 输入框形成"内容在井里"的层次
+  box-shadow:
+    inset 2px 2px 6px var(--nm-shadow-dark),
+    inset -1px -1px 4px var(--nm-shadow-light);
 }
 
 // 系统消息区（banner / 更新条 / 审批区）共用同一条竖骨架线 x=12，
