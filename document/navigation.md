@@ -1,0 +1,96 @@
+---
+prodoc: true
+id: navigation
+title: "骨架与导航：桌面三栏 vs 移动页面式"
+link: ["overlay-stack | 覆盖层与返回栈"]
+---
+
+# 骨架与导航：桌面三栏 vs 移动页面式
+
+> **定位**：决定「我现在在哪一页」的那组状态。桌面端三栏常驻、没有「页」的概念；手机端是**页面式导航**：底栏四个同级页面 + 聊天页作为第二层。
+> 状态源：`AppShell.vue` 的 `isMobile` / `mobileTab` / `mobileChatOpen`，`stores/channels.ts` 的 `currentChannelId`。
+
+## 判据：窗口宽度，不是设备
+
+`matchMedia('(max-width: 768px)')` → `isMobile`。走 JS 而不是纯 CSS，是因为这里要切的是**结构**（渲染哪些组件），CSS 只能切外观。
+`syncMobile()` 在「窄 → 宽」时把 `mobileChatOpen` 归 `false`，避免回到宽屏时停在一个半开状态。
+
+| 宽度 | 布局 |
+|---|---|
+| `≥ 1101px` | 三栏 `264 / 1fr / 296` |
+| `769–1100px` | 三栏 `208 / 1fr / 240` |
+| `≤ 768px` | 页面式导航（`MobileShell` 接管） |
+
+## 桌面：三栏常驻
+
+`ChannelSidebar`（频道列表）｜`main`（`MessageList` + `ComposerBar`）｜`MemberPanel`（成员）。
+顶栏：频道名 / topic、语音 / 视频按钮（仅 `callState.current === null` 时出现）、搜索、Agent 在线数、`ConnectionBadge`。
+
+### macOS：Overlay 标题栏与红绿灯让位
+
+`src-tauri/tauri.conf.json` 的窗口设了 `titleBarStyle: Overlay` + `hiddenTitle`：macOS 不再给独立标题栏，网页从窗口最上沿铺下来，三颗窗口按钮（红绿灯）浮在左上角（`trafficLightPosition: {x:16, y:28}`，对齐 56px 顶栏的中线）。
+
+只有 macOS 桌面壳是这个形态（`utils/tauri.ts` 的 `isMacOverlayTitlebar()`），两件事都按它开关：
+
+| 件 | 做法 | 为什么 |
+|---|---|---|
+| 顶栏左侧让位 | `.shell--titlebar-inset .shell__top { padding-left: var(--et-titlebar-inset) }`（80px） | 红绿灯组占 ~68px，再加 12px 呼吸 |
+| 拖窗口 | 顶栏 `data-tauri-drag-region="deep"`；登录页根节点不带值（只有点背景才拖） | 没有原生标题栏，不标就整窗拖不动。要权限 `core:window:allow-start-dragging` |
+
+全屏时 macOS 把标题栏整个藏起来 → `is_fullscreen` 为真时摘掉 `shell--titlebar-inset`（监听 resize 去抖 150ms 重问一次）。
+
+## 手机：底栏四页 + 聊天页
+
+```prodoc-flow
+graph LR
+  TABS(底栏四个同级页面) --> CHATS[会话 chats]
+  TABS --> ORG[组织 org]
+  TABS --> ACC[账号 account]
+  TABS --> SET[设置 settings]
+  CHATS -->|点会话行 → mobileChatOpen = true| CHAT[聊天页 · 全屏消息区]
+  CHAT -->|返回按钮 / 返回手势| CHATS
+  ORG -->|看板里点进去| ORG2[组织管理页面栈 orgStack]
+```
+
+| 状态 | 取值 | 说明 |
+|---|---|---|
+| `mobileTab` | `'chats' \| 'org' \| 'account' \| 'settings'` | 底栏当前页，`chats` 是默认 |
+| `mobileChatOpen` | `boolean` | 是否停在聊天页（第二层） |
+| `currentChannelId` | `string` | 当前频道；**返回列表时不清空**，再进来消息 / 滚动位置 / 未读游标都还在 |
+
+- 进聊天：`openMobileChannel()` → `mobileChatOpen = true`；若 `atBottom` 则 `nextTick(markCurrentRead)`。
+- 返回：`backToChats()` → `mobileChatOpen = false`。
+- 聊天页用 `v-show` 保持挂载（不用 `v-if`），草稿和滚动位置才不会丢。
+- 底栏四个页面是**同级**：设置曾经是全屏抽屉，现在也走页面（`SettingsDrawer inline`）。
+- 底栏的「非会话」标签整体算**一个**返回层（详见 [overlay-stack.md](./overlay-stack.md)）；返回手势从任一非会话页回到会话页。
+- 从组织页切走：`watch(mobileTab)` 里 `unwindOrgTo(0)` 逐层弹完页面栈（否则返回时退掉的是组织的历史条目、界面什么都不变）。
+
+### 会话列表页的筛选
+
+`filters = ['全部', '未读', '频道', '单聊']`，`filter` 是页内状态；空态文案随之变化，并给「查看全部会话」的回头路。
+
+### 组织页：`OrgBoard` 三个 tab + 页面栈
+
+`tab: 'overview' | 'agents' | 'org'`（概览 / Agent / 组织结构）。`org` tab 的子页面**不是弹窗**，是 `stores/orgNav.ts` 里的 `orgStack`（模块级 `ref<OrgScreen[]>`）：
+
+| screen 名 | 含义 |
+|---|---|
+| `team` | 团队详情（`id`） |
+| `group` | 用户组详情（`id`） |
+| `new-team` | 新建团队（`parentId` 可空：从详情页进来上级已定） |
+| `new-group` | 新建用户组 |
+| `pick-lead` | 选负责人（`teamId`） |
+| `pick-parent` | 选上级（`teamId === null` 表示给新建团队选） |
+| `pick-team-member` | 选团队成员（`teamId`） |
+| `pick-group-member` | 选用户组成员（`groupId`） |
+
+`pushOrg` / `popOrg` / `replaceOrg`（如新建成功后换成新团队详情）/ `unwindOrgTo(level)`（逐层弹，每弹一层 `await nextTick()` 让返回层看到一次开→关）。
+
+### 设置页（手机与桌面共用同一份 `SettingsDrawer` 内容）
+
+`tab: 'workspace' | 'audit' | 'webhook' | 'push' | 'identity' | 'about'`（工作区 / 审计 / Webhook / 通知 / 加密身份 / 关于）。
+桌面是右侧抽屉（`showSettings`），手机是底栏的一页（`inline`）。
+
+## 没有频道的空态
+
+`currentChannel === null` → `main` 显示 `NeumorphismEmpty`：「还没有可用的频道。点左侧「新建频道」创建一个，然后 @ 一下 Agent。」

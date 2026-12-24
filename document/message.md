@@ -1,0 +1,106 @@
+---
+prodoc: true
+id: message
+title: "消息交互：输入区与消息动作"
+link: ["approval | 工具审批"]
+---
+
+# 消息交互：输入区与消息动作
+
+> **定位**：最常点的两块——输入区（`ComposerBar.vue`）与消息行（`MessageRow.vue`）——的状态。加上线程、搜索、未读三个附属状态。
+> 状态源：`ComposerBar` 的 `input` / `pending` / `mentionQuery`；`stores/messages.ts` 的 `messageUi`（`replyTo` / `editingId` / `threadRootId` / `actionsOpenId`）与 `messageState.delivery`。
+
+## 一条消息的发出去程
+
+```prodoc-flow
+graph LR
+  DRAFT[输入草稿] -->|打 @| MENTION[@ 补全列表展开]
+  MENTION -->|Esc| DRAFT
+  MENTION -->|Enter / Tab 选中| DRAFT
+  DRAFT -->|Enter 发送| SENDING[乐观消息 · delivery = sending]
+  SENDING -->|服务端回声 / ack| DONE[定稿 final]
+  SENDING -->|realtime.send 返回 false| FAILED[发送失败 · delivery = failed]
+```
+## 输入区（ComposerBar）
+
+| 状态 | 状态量 | 进入 | 退出 |
+|---|---|---|---|
+| 空草稿 | `input === ''` | 默认 / 发送后清空 | 输入 |
+| 正在输入 | `input` 非空 | 打字 | 清空 |
+| @ 补全展开 | `mentionVisible = !dismissed && candidates.length > 0` | 最后一个 `@` 之后无空白且 ≤24 字符 | 选定（`dismissed = true`）/ Esc / 出现空白 |
+| 回复目标 | `messageUi.replyTo !== null` | 消息行「回复」→ `setReplyTo()` | `clearReplyTo()` / 发送 / 切频道 |
+| 附件上传中 | `pending[*].uploading` | 选文件 / 粘贴图片 → `uploadFile(file)` | 上传完成 → 变成 chip；失败 → toast + 移除该项 |
+| 有流式消息 | `hasStreaming`（当前频道最后一条仍是 `streaming`） | Agent 开始流式输出 | 流式结束 / 点「停止」→ `cancel` |
+| 已连接 / 未连接 | `props.connected` | 见 [connection.md](./connection.md) | — |
+
+关键规则：
+
+- **@ 补全**的键盘协议用 `window` 捕获阶段拦（早于 `ChatComposer` 的冒泡处理）：`ArrowUp/Down` 换项、`Enter`/`Tab` 选中、`Esc` 只关本次补全（不删已输入的 `@`）；`event.isComposing` 时一律放行（中文输入法上屏的 Enter 不能当发送）。
+- 选中后插入的是 `@username `（服务端按 username 解析唤醒，显示名里可能有空格）。
+- 输入中提示：`watch(input)` 节流 3s 发一帧 `typing`。
+- 发送前置条件：`pending` 里不能有还在上传的（否则横幅「还有附件正在上传，请稍候再发送」）；`body === '' && attachments.length === 0` 直接不发。
+- **乐观发送**：先 `addLocalMessage(...)`（`delivery` 记 `'sending'`），再 `realtime.send(...)`；返回 `false` → `markSendFailed(clientMsgId)` → 该条消息显示「发送失败」并弹横幅。
+- 加密频道：`encryptBlocks()` 后**不带明文 `text` 字段**（服务端会拒）；本地乐观消息也用加密后的块。
+- 占位文案四态：未连接「正在连接实时通道…」/ 回复中「回复 {name}…」/ 移动端「输入消息…」/ 桌面长提示。
+
+### 输入区的视觉层次（桌面 ≥ 769px）
+
+整个输入区只有**一张**圆角卡片：ChatComposer 的 `__row` 里装着文字槽、附件、发送三样，外面直接是对话区的凹陷井底。
+
+| 层 | 是什么 | 做法 |
+|---|---|---|
+| 井底 | 主栏 `.shell__main` | `--nm-chat-tray-bg` + inset 内阴影，从顶栏一路铺到窗口底边 |
+| 输入区外壳 `.composer-card` | 只是布局盒子 | 无底色 / 圆角 / 阴影（背景直接透出井底，与消息区相连） |
+| 卡片（唯一的"框"） | `.nm-chat-composer__row` | `--nm-surface-raised` + 双向柔影，radius 22px，padding 10/12/10/16；聚焦（`nm-chat-composer--focused`，光标在卡内任何控件上都算）再加一圈淡主色 |
+| 文字槽 | `.nm-textarea` | 透明、无阴影、无圆角；`rows=1`，上下各 11px 内边距 → 与按钮同高 44px，多行 autoResize 长高，按钮底对齐 |
+| 附件 / 停止 | `NeumorphismButton raised` | 与卡片同表面色，双向柔影凸起 |
+| 发送 | 主色胶囊 | 可发时主色；禁用时同色内凹槽 + 灰字 |
+
+窄窗（≤ 1150px）卡片内换行：文字占第一行，第二行附件在左、发送在右（`.composer-bar__attach { margin-right: auto }`）。
+手机（≤ 768px）仍是贴底输入条：`.composer-card` 自带底色 + 上边框 + 安全区 padding，文字槽保留 1px 框与 `relief.$well`。
+
+## 消息行（MessageRow）
+
+| 状态 | 状态量 | 说明 |
+|---|---|---|
+| 操作条展开 | `messageUi.actionsOpenId === message.id` | 触屏：点一下消息展开；桌面：hover 出现（点击不「钉住」）。点消息以外的地方由 `MessageList` 的捕获监听统一收起 |
+| 可编辑 | `canEdit = isMine && state === 'final'` | 只有自己的、定稿的消息 |
+| 可撤回 | `canRecall = !deleted && (isMine \|\| owner/admin)` | 管理员可撤回他人消息 |
+| 撤回确认 | `confirmingRecall` | 点「撤回」先弹确认（popconfirm） |
+| 撤回中 | `recalling` | `submitRecall()` 在飞，防重复点 |
+| 已撤回 | `message.state === 'deleted'` | 整行变居中灰字「此消息已撤回」 |
+| 纯系统提示 | `systemOnly` | `BlockView` 的弱化行，不给操作条 |
+| 发送中 / 失败 | `delivery === 'sending' / 'failed'` | 行尾小字「发送中…」/「发送失败」 |
+
+操作条按钮：**回复**（`setReplyTo`）、**查看线程**（`openThread(threadRootId)`）、**编辑**（`openEditor`）、**撤回**（确认后 `recallMessage`）。
+线程入口的根：自己是回复 → 用 `reply_to`；自己是根且有回复 → 用自己。
+
+## 线程（ThreadPanel）
+
+`messageUi.threadRootId` 非空 → 抽屉打开（也是一个返回层）：
+
+- `loading` → `listReplies(id)` → `replies`；根消息不在当前窗口时退化为只显示回复。
+- 底部输入：`draft` + `sending`，Enter 发送（`send` 帧带 `reply_to`），不回用 `ComposerBar`（那里一整套 @ / 附件 / 回复目标的状态不该塞进抽屉）。
+
+## 搜索（SearchPanel）
+
+| 状态 | 触发 |
+|---|---|
+| 空 | `query.trim().length < 2` → 清空 `searchHits`、不打请求 |
+| 去抖中 | 输入后 300ms 的 `setTimeout` |
+| 加载 | `searchLoading = true` |
+| 命中 | `searchHits = hits`（最多 30 条）；用 `searchToken` 丢弃过期响应 |
+| 失败 | 横幅「搜索失败」 |
+
+选中一条命中：`setCurrentChannel(channel_id)` → `closeSearch()` → `flashMessage(id)` → 滚动到 `[data-message-id]` 并闪 2.4s。
+
+## 未读（atBottom）
+
+- `atBottom`：`scrollHeight - scrollTop - clientHeight <= 48`。
+- 在底部才 `markCurrentRead()`：取「已渲染消息里最大的 seq」（不是 `channel.last_seq`，后者可能比本地真正看到的更靠前）→ `markRead`。
+- 消息内容变化（`messageState.revision`）时在底部也补一次（流式输出会一直触发，`markRead` 幂等）。
+- 手机上还在会话列表页（`!mobileChatOpen`）时**不**标已读。
+
+## 切频道时的联动
+
+`watch(currentChannelId)` 一次做四件：`atBottom = true`、`clearReplyTo()`、`closeEditor()`、`closeThread()`，然后 `nextTick(markCurrentRead)`。
