@@ -14,10 +14,12 @@
  * - 只有一个身份 → 直接进（绝大多数情况，不打扰人）；
  * - 多于一个 → 列出身份让用户选，选中第二个及以后再调 `/api/auth/switch` 换令牌。
  *
- * 进入主界面的最后一步复用 session store 的 `restore()`：它已经封装好
+ * 进入主界面的最后一步走 session store 的 `enter()`：它已经封装好
  * "拿当前令牌拉 bootstrap + 置 authenticated"，在这里重写一遍只会多一份真相。
+ * 不用 `restore()` 是因为它中途会把 status 置成 `restoring`（启动屏），
+ * 而登录成功时我们要留在本页把这 520ms 的退场动画播完。
  */
-import { ref } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
 import {
   NeumorphismAlert,
   NeumorphismButton,
@@ -27,7 +29,7 @@ import {
 import { errorCode, errorMessage, login as apiLogin, setToken, switchWorkspace } from '../api/http'
 import { apiBase, setApiBase } from '../api/base'
 import type { Role, WorkspaceMembership } from '../api/types'
-import { restore, session } from '../stores/session'
+import { enter } from '../stores/session'
 import { isMacOverlayTitlebar } from '../utils/tauri'
 
 /*
@@ -36,6 +38,37 @@ import { isMacOverlayTitlebar } from '../utils/tauri'
  * 的文字照常可以选中（区别于顶栏的 "deep"）。
  */
 const macOverlayTitlebar = isMacOverlayTitlebar()
+
+/*
+ * 退场交接（登录成功 → 主界面）。
+ *
+ * App.vue 在登录成功时不立刻换页：它把 `leaving` 置 true 交给本页把
+ * 「卡片沉回背景平面」演完，收到 `leave-end` 再挂主界面。
+ * 时长归本页管——CSS 里的过渡与脚本里的 LEAVE_MS 是同一件事的两半。
+ */
+const props = defineProps<{
+  /** 登录成功、正在退场 */
+  leaving?: boolean
+}>()
+const emit = defineEmits<{ (e: 'leave-end'): void }>()
+
+/** 退场总时长（ms）：必须与样式里最长的过渡（卡片 transform 520ms）一致 */
+const LEAVE_MS = 520
+
+let leaveTimer: number | undefined
+
+watch(
+  () => props.leaving,
+  leaving => {
+    if (!leaving) return
+    window.clearTimeout(leaveTimer)
+    // 系统开了「减弱动效」：样式里过渡已关掉，这里也别让人干等
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    leaveTimer = window.setTimeout(() => emit('leave-end'), reduced ? 0 : LEAVE_MS)
+  }
+)
+
+onBeforeUnmount(() => window.clearTimeout(leaveTimer))
 
 const username = ref('admin')
 const password = ref('admin123')
@@ -191,14 +224,12 @@ async function enterWorkspace(workspaceId: string): Promise<void> {
       setToken(switched.token)
       currentWorkspaceId.value = switched.me.workspace_id
     }
-    await restore()
-    if (session.status !== 'authenticated') {
-      // restore() 失败会自行 logout，这里只补一句可读的原因（它把原始异常吞了）
-      throw new Error('无法进入该工作区，请重试或换一个身份')
-    }
+    await enter()
+    // 成功时**不复位** enteringId：退场动画期间被点的那个身份按钮保持 loading，
+    // 不该在卡片消散途中弹回可点状态；整页很快会被主界面换掉。
   } catch (cause) {
+    // enter() 失败会 logout 并把原始异常抛出来——这里直接显示真实原因
     error.value = errorMessage(cause)
-  } finally {
     enteringId.value = ''
   }
 }
@@ -213,7 +244,11 @@ function backToForm(): void {
 </script>
 
 <template>
-  <div class="login" :data-tauri-drag-region="macOverlayTitlebar ? '' : undefined">
+  <div
+    class="login"
+    :class="{ 'login--leaving': leaving }"
+    :data-tauri-drag-region="macOverlayTitlebar ? '' : undefined"
+  >
     <NeumorphismCard class="login__card" :elevation="3" :radius="24">
       <div class="login__head">
         <span class="login__logo" aria-hidden="true">E</span>
@@ -286,10 +321,10 @@ function backToForm(): void {
           type="submit"
           variant="primary"
           :size="44"
-          :loading="submitting"
-          :disabled="submitting"
+          :loading="submitting || leaving"
+          :disabled="submitting || leaving"
         >
-          {{ submitting ? '正在登录…' : '登录' }}
+          {{ submitting || leaving ? '正在登录…' : '登录' }}
         </NeumorphismButton>
       </form>
 
@@ -370,6 +405,94 @@ function backToForm(): void {
   width: min(440px, 100%);
   padding: var(--et-pad-state);
   box-sizing: border-box;
+}
+
+/* ============================================================
+ * 退场：登录成功 → 元素回归背景平面
+ *
+ * 新拟态里「离平面多高」全靠阴影画出来——把阴影收掉，卡片、输入井、
+ * 凸起按钮、Logo 块就一并贴回背景平面。所以退场不是飞走/缩小消失，
+ * 而是「收光」：
+ *   1. `.login--leaving` 把整棵卡片子树的 --nm-shadow-* 退成透明：
+ *      各组件自己的 box-shadow 过渡会把这些阴影平顺地抹掉；
+ *   2. 卡片轻微内缩（scale 1 → .985，与 ui-frame 的 hover-sink 同一手法）；
+ *   3. 内容自上而下错峰淡出（标题 → 输入框 → 登录按钮 → 服务器行）。
+ * 总长 520ms，末了 App.vue 收到 leave-end 才挂主界面（见脚本 LEAVE_MS）。
+ * ============================================================ */
+.login--leaving {
+  --nm-shadow-dark: transparent;
+  --nm-shadow-light: transparent;
+  --nm-shadow-dark-strong: transparent;
+  --nm-shadow-light-strong: transparent;
+  --nm-shadow-dark-deep: transparent;
+  --nm-shadow-light-deep: transparent;
+  --nm-shadow-ambient-subtle: transparent;
+  --nm-shadow-ambient-sm: transparent;
+  --nm-shadow-ambient-md: transparent;
+  --nm-shadow-ambient-lg: transparent;
+  --nm-shadow-ambient-xl: transparent;
+  --nm-shadow-ambient-2xl: transparent;
+  --nm-shadow-ambient-3xl: transparent;
+  --nm-shadow-light-ambient-sm: transparent;
+  --nm-shadow-light-ambient-md: transparent;
+  --nm-shadow-light-ambient-lg: transparent;
+  --nm-shadow-light-ambient-xl: transparent;
+}
+
+/* 卡片的三层阴影来自 .nm-card--elevation-3（ui-frame）：用更高特异性把它的
+   过渡收紧到与退场同一拍，并带上卡片的内缩 */
+.login .login__card {
+  transition:
+    box-shadow 440ms cubic-bezier(0.4, 0, 0.2, 1),
+    background-color 440ms cubic-bezier(0.4, 0, 0.2, 1),
+    transform 520ms cubic-bezier(0.4, 0, 0.2, 1);
+  will-change: transform;
+}
+
+.login--leaving .login__card {
+  transform: scale(0.985);
+  pointer-events: none;
+}
+
+/* 本页自绘的阴影（Logo 块、服务器托盘）没有自己的过渡，得补上，
+   否则阴影会在退场第一帧直接跳成透明 */
+.login__logo,
+.server {
+  transition: box-shadow 400ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* 内容逐块错峰淡出。子组件的根节点带着本组件的 scoped 标记，
+   但子组件内部（表单 / 选择列表）要用 :deep 才够得着 */
+.login--leaving .login__card :deep(.login__head),
+.login--leaving .login__card :deep(.server),
+.login--leaving .login__card :deep(.login__form) > *,
+.login--leaving .login__card :deep(.workspace-picker) > * {
+  opacity: 0;
+  transition: opacity 280ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.login--leaving .login__card :deep(.server) {
+  transition-delay: 150ms;
+}
+
+@for $i from 1 through 5 {
+  .login--leaving .login__card :deep(.login__form) > *:nth-child(#{$i}),
+  .login--leaving .login__card :deep(.workspace-picker) > *:nth-child(#{$i}) {
+    transition-delay: #{40 + ($i - 1) * 24}ms;
+  }
+}
+
+/* 系统开了「减弱动效」：不演了（脚本那侧同样不等 LEAVE_MS，直接报 leave-end） */
+@media (prefers-reduced-motion: reduce) {
+  .login .login__card,
+  .login__logo,
+  .server,
+  .login--leaving .login__card :deep(.login__head),
+  .login--leaving .login__card :deep(.server),
+  .login--leaving .login__card :deep(.login__form) > *,
+  .login--leaving .login__card :deep(.workspace-picker) > * {
+    transition: none;
+  }
 }
 
 .login__head {

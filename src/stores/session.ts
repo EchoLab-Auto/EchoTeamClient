@@ -66,6 +66,26 @@ export async function login(username: string, password: string): Promise<void> {
 }
 
 /**
+ * 登录成功后进入主界面（登录页用）。
+ *
+ * 与 `restore()` 的区别：不把 status 中途置成 `restoring`。那个状态在 App.vue
+ * 里对应「正在恢复会话」启动屏——登录走那里的话，登录卡片会在退场动画开始前
+ * 就被启动屏顶掉。失败时保持与 `restore()` 同样的善后（logout 清掉刚写进
+ * localStorage 的令牌），但把原始异常抛出去：登录页要拿它显示真实原因，
+ * 而不是 `restore()` 吞掉异常后留下的那句笼统文案。
+ */
+export async function enter(): Promise<void> {
+  session.error = null
+  try {
+    await loadBootstrap()
+    session.status = 'authenticated'
+  } catch (error) {
+    logout()
+    throw error
+  }
+}
+
+/**
  * 刷新页面后恢复会话。失败（token 过期 / 服务端不可达）就回到登录页，
  * 不保留半登录状态——否则会出现"有界面但没有数据"的僵尸会话。
  */

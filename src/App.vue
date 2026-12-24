@@ -9,7 +9,7 @@
  * theme/isDark；同时 useTheme 内部会把 data-theme 同步到 <html>，
  * 这样 Teleport 到 body 的 Modal / Toast 也能正确继承暗色变量。
  */
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { NeumorphismSpinner, NeumorphismToastProvider } from '@echolab-auto/ui-frame'
 import { provideTheme } from '@echolab-auto/ui-frame/composables/useTheme'
 import AppShell from './components/AppShell.vue'
@@ -19,6 +19,24 @@ import LoginView from './views/LoginView.vue'
 const { isDark } = provideTheme()
 
 const status = computed(() => session.status)
+
+/**
+ * 登录成功 → 主界面的交接。
+ *
+ * 不能一置 `authenticated` 就换掉登录页：先让登录卡片「沉回背景平面」退场
+ * （见 LoginView 的 `leaving`，时长由它掌握、演完回 `leave-end`），
+ * 然后才挂 AppShell。
+ *
+ * 只拦「从登录页进来」（anonymous → authenticated）。刷新恢复走的是
+ * restoring → authenticated，那时登录页本来就没挂载，不该白等这一拍；
+ * 其它状态（例如退场途中被登出）把交接旗标收回去即可。
+ */
+const loginLeaving = ref(false)
+
+watch(status, (next, previous) => {
+  if (next === 'authenticated' && previous === 'anonymous') loginLeaving.value = true
+  else if (next !== 'authenticated') loginLeaving.value = false
+})
 
 /**
  * 兜底禁止缩放。
@@ -67,8 +85,8 @@ onMounted(() => {
       <span>正在恢复会话…</span>
     </div>
 
-    <AppShell v-else-if="status === 'authenticated'" />
-    <LoginView v-else />
+    <AppShell v-else-if="status === 'authenticated' && !loginLeaving" />
+    <LoginView v-else :leaving="loginLeaving" @leave-end="loginLeaving = false" />
   </div>
 </template>
 
