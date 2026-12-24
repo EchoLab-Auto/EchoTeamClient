@@ -2,8 +2,7 @@
 /**
  * 登录页。
  *
- * 预填 admin/admin123 并显式标注"开发默认账号"：这是 M0 的种子数据，
- * 界面上写清楚比藏在 README 里更不容易被误当成生产账号。
+ * 预填 admin/admin123：这是 M0 的种子数据，开发期一键就能进。
  * 错误直接展示服务端返回的 message（例如"用户名或密码错误"），不做二次包装。
  *
  * ## 多工作区为什么要在登录页做选择
@@ -24,7 +23,6 @@ import {
   NeumorphismButton,
   NeumorphismCard,
   NeumorphismInput,
-  NeumorphismStatusDot,
 } from '@echolab-auto/ui-frame'
 import { errorCode, errorMessage, login as apiLogin, setToken, switchWorkspace } from '../api/http'
 import { apiBase, setApiBase } from '../api/base'
@@ -219,17 +217,8 @@ function backToForm(): void {
     <NeumorphismCard class="login__card" :elevation="3" :radius="24">
       <div class="login__head">
         <span class="login__logo" aria-hidden="true">E</span>
-        <div class="login__head-text">
-          <h1 class="login__title">EchoTeam</h1>
-          <p class="login__subtitle">把 Agent 当作一等成员的即时通讯</p>
-        </div>
+        <h1 class="login__title">EchoTeam</h1>
       </div>
-
-      <ul class="login__points">
-        <li><NeumorphismStatusDot status="online" :size="7" :pulse="false" />Agent 与人类在同一张成员表，可被 @、有在线状态</li>
-        <li><NeumorphismStatusDot status="busy" :size="7" :pulse="false" />像 QQ 一样只管收和发：只显示正文、附件与系统提示</li>
-        <li><NeumorphismStatusDot status="connecting" :size="7" :pulse="false" />WebSocket 实时链路，流式增量逐字到达</li>
-      </ul>
 
       <!-- 多工作区选择：登录成功但身份不唯一时先问一句"你要以谁的身份进来" -->
       <div v-if="choosing" class="workspace-picker">
@@ -363,11 +352,6 @@ function backToForm(): void {
           </div>
         </div>
       </div>
-
-      <p class="login__hint">
-        <strong>开发默认账号</strong>：<code>admin</code> / <code>admin123</code>
-        （服务端首次启动的种子数据）
-      </p>
     </NeumorphismCard>
   </div>
 </template>
@@ -417,45 +401,13 @@ function backToForm(): void {
     -3px -3px 10px var(--nm-shadow-light);
 }
 
-.login__head-text {
-  min-width: 0;
-}
-
 .login__title {
+  min-width: 0;
   margin: 0;
   font-size: var(--nm-heading-h3-size);
   font-weight: 700;
   color: var(--nm-text-primary);
   letter-spacing: -0.02em;
-}
-
-.login__subtitle {
-  margin: var(--et-gap-tight) 0 0;
-  font-size: var(--nm-font-sm);
-  color: var(--nm-text-secondary);
-}
-
-.login__points {
-  list-style: none;
-  margin: 0 0 var(--et-gap-section);
-  padding: var(--et-pad-row) var(--et-pad-panel);
-  display: flex;
-  flex-direction: column;
-  gap: var(--et-gap-block);
-  border-radius: var(--nm-border-radius-sm);
-  background-color: var(--nm-chat-tray-bg);
-  box-shadow:
-    inset 1px 1px 4px var(--nm-shadow-dark),
-    inset -1px -1px 3px var(--nm-shadow-light);
-
-  li {
-    display: flex;
-    align-items: flex-start;
-    gap: var(--et-gap-inline);
-    font-size: var(--nm-font-xs);
-    line-height: 1.6;
-    color: var(--nm-text-secondary);
-  }
 }
 
 .workspace-picker {
@@ -582,25 +534,6 @@ function backToForm(): void {
   justify-content: flex-end;
 }
 
-.login__hint {
-  margin: var(--et-gap-section) 0 0;
-  font-size: var(--nm-font-xs);
-  color: var(--nm-text-placeholder);
-  text-align: center;
-
-  code {
-    font-family: var(--nm-font-mono);
-    padding: 1px var(--et-pad-row);
-    border-radius: 4px;
-    background-color: var(--nm-chat-sunk-bg);
-    color: var(--nm-text-secondary);
-  }
-
-  strong {
-    color: var(--nm-text-secondary);
-  }
-}
-
 /*
  * 移动端。
  *
@@ -627,11 +560,6 @@ function backToForm(): void {
   /* 卡片的内边距在窄屏再收一档：24 + 24 两层把可用宽度压掉 96px */
   .login__card {
     padding: var(--et-pad-panel);
-  }
-
-  /* 登录页的装饰性要点列表在手机上占用过多竖向空间 */
-  .login__points {
-    display: none;
   }
 }
 
