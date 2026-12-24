@@ -49,6 +49,19 @@ export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="\
   -Clink-arg=-Wl,-platform_version,macos,11.0,15.4"
 
 echo "=== 1. 准备工作 ==="
+
+# 装 rust 标准库 target。镜像里默认的 rsproxy 镜像会偶发 504（实测 2026-12-24：
+# rust-std 下载直接 504，`set -e` 下脚本在「准备工作」后静默退出，看不出原因）。
+# 失败时打一行告警并改用官方源重试一次 —— 不让一个镜像抖动挡住整条构建。
+add_rust_target() {
+  local target="$1"
+  if ! rustup target add "$target" > /tmp/rustup-target.log 2>&1; then
+    echo "rustup target add $target 失败（镜像不可用？），改用 static.rust-lang.org 重试" >&2
+    RUSTUP_DIST_SERVER=https://static.rust-lang.org RUSTUP_UPDATE_ROOT=https://static.rust-lang.org/rustup \
+      rustup target add "$target" > /dev/null 2>&1 || { cat /tmp/rustup-target.log >&2; return 1; }
+  fi
+}
+
 # 工具链已经在镜像里了（echoteam-macos-builder 是 BuildKit 构建时装的）。
 # 每次构建都 apt-get update 是历史遗留：既慢（十秒级）又会在镜像源抖动时
 # 把整个构建卡死（实测：apt 的 http 方法挂了 8 分钟不动，CPU 0.06%）。
@@ -59,7 +72,7 @@ if ! command -v clang >/dev/null || ! command -v lld >/dev/null \
 fi
 mkdir -p "$SDK"
 [ -f "$SDK/SDKSettings.json" ] || tar -xf /sdk/MacOSX15.4.sdk.tar.xz -C "$SDK" --strip-components=1
-rustup target add "$TARGET" > /dev/null 2>&1
+add_rust_target "$TARGET"
 echo "clang: $(clang --version | head -1)"
 echo "SDK:   $(grep -o '"Version":"[^"]*"' "$SDK/SDKSettings.json" | head -1)"
 echo
@@ -105,7 +118,7 @@ WRAP
     -Clink-arg=-fuse-ld=lld \
     -Clink-arg=-Wl,-syslibroot,$SDK \
     -Clink-arg=-Wl,-platform_version,macos,11.0,15.4"
-  rustup target add x86_64-apple-darwin > /dev/null 2>&1
+  add_rust_target x86_64-apple-darwin
   cargo build --release --target "$TARGET" --target x86_64-apple-darwin \
     --features tauri/custom-protocol 2>&1 | tail -20
 else

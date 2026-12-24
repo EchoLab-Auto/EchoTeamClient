@@ -10,6 +10,19 @@ PROJ=/work/EchoTeamClient
 OUT=/work/out
 export SDKROOT="$SDK"
 
+# 装 rust 标准库 target。镜像里默认的 rsproxy 镜像会偶发 504（实测 2026-12-24：
+# rust-std 下载直接 504，`set -e` 下脚本在「准备工作」后静默退出，看不出原因）。
+# 失败时打一行告警并改用官方源重试一次 —— 不让一个镜像抖动挡住整条构建。
+add_rust_target() {
+  local target="$1"
+  if ! rustup target add "$target" > /tmp/rustup-target.log 2>&1; then
+    echo "rustup target add $target 失败（镜像不可用？），改用 static.rust-lang.org 重试" >&2
+    RUSTUP_DIST_SERVER=https://static.rust-lang.org RUSTUP_UPDATE_ROOT=https://static.rust-lang.org/rustup \
+      rustup target add "$target" > /dev/null 2>&1 || { cat /tmp/rustup-target.log >&2; return 1; }
+  fi
+}
+
+
 # 容器基镜像是 Android 的，里面没有 clang/lld。包装脚本本身可以写成 shell，
 # 但它 exec 的 clang 必须真的存在 —— 缺了会以 127 退出，而 cc-rs 只报
 # "command did not execute successfully (status code 127)"，看不出根因。
@@ -54,7 +67,7 @@ if [ "${MACOS_UNIVERSAL:-0}" = 1 ]; then
   # cargo 调用里把两个 target 都编了（cargo 会并行调度），这里不重编。
   echo "跳过：build-macos-cross.sh 已顺带编出 x86_64（MACOS_UNIVERSAL=1）"
 else
-  rustup target add x86_64-apple-darwin > /dev/null 2>&1
+  add_rust_target x86_64-apple-darwin
   cargo build --release --target x86_64-apple-darwin --features tauri/custom-protocol 2>&1 | tail -6
 fi
 
