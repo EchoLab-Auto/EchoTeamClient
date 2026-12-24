@@ -55,3 +55,9 @@ echo "=== 4. 自检 ==="
 KOLY=$(tail -c 512 "$OUT" | head -c 4)
 echo "尾部魔数：$KOLY（应为 koly）"
 [ "$KOLY" = "koly" ] || { echo "不是合法 UDIF"; exit 1; }
+
+# 容器里是 root，写出来的文件在宿主上归 nobody（600/644）——交还宿主用户，
+# 不然下次宿主侧的脚本读它会被权限挡住（见 build-macos-dmg.sh 的说明）。
+if [ -n "${HOST_UID:-}" ]; then
+  chown "$HOST_UID:${HOST_GID:-$HOST_UID}" "$OUT"
+fi

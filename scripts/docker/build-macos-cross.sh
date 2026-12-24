@@ -55,6 +55,12 @@ echo "=== 1. 准备工作 ==="
 # 失败时打一行告警并改用官方源重试一次 —— 不让一个镜像抖动挡住整条构建。
 add_rust_target() {
   local target="$1"
+  # 镜像里已经预装了两个 darwin target（见 macos.Dockerfile 第 5 节）：这里
+  # 先判是否已装，装了就直接返回——不判的话每次都要先撞一次 rsproxy 的 504
+  # （实测要等 40 秒才 rollback）再回落官方源。
+  if rustup target list --installed | grep -qx "$target"; then
+    return 0
+  fi
   if ! rustup target add "$target" > /tmp/rustup-target.log 2>&1; then
     echo "rustup target add $target 失败（镜像不可用？），改用 static.rust-lang.org 重试" >&2
     RUSTUP_DIST_SERVER=https://static.rust-lang.org RUSTUP_UPDATE_ROOT=https://static.rust-lang.org/rustup \

@@ -50,6 +50,19 @@ RUN set -eux; \
     test -f "$SDKROOT/usr/lib/libSystem.B.tbd"; \
     /root/.cargo/bin/rcodesign --version
 
+# ── 5. 预装两个 macOS 的 Rust std target ──────────────────────────────────
+# 不预装的话，镜像里没有 aarch64/x86_64-apple-darwin，每次 `docker run --rm`
+# 都要重新 `rustup target add`（各 ~25 MB）。rsproxy 对 rust-std 会 504，
+# 回落到 static.rust-lang.org 时又可能只有几十 KB/s —— 实测一次发布在这
+# 卡了 15 分钟（2026-12-24）。装进镜像后这一步是 0 秒。
+# rsproxy 在构建期也可能 504，失败就换官方源再试一次。
+RUN rustup target add aarch64-apple-darwin x86_64-apple-darwin \
+    || (export RUSTUP_DIST_SERVER=https://static.rust-lang.org \
+               RUSTUP_UPDATE_ROOT=https://static.rust-lang.org/rustup && \
+        rustup target add aarch64-apple-darwin x86_64-apple-darwin) \
+    && rustup target list --installed | grep -qx aarch64-apple-darwin \
+    && rustup target list --installed | grep -qx x86_64-apple-darwin
+
 ENV PATH=/root/.cargo/bin:$PATH
 
 WORKDIR /work

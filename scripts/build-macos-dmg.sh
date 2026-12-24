@@ -48,6 +48,9 @@ done
 mkdir -p "$OUT_DIR" "$CACHE_ROOT/cargo-registry"
 
 echo "=== 1-2. 编译并合并成 universal（arm64 + x86_64）==="
+# 容器以 root 跑：写出来的文件在宿主上是 nobody/600（实测 icon.icns 变
+# nobody 600，宿主 tar 直接读不了），所以跑完要 chown 回宿主用户 —— 与
+# build-android.sh / build-windows-cross.sh 的 trap 写法一致。
 docker run --rm --privileged \
   -v "$REPO_ROOT:/work/EchoTeamClient" \
   -v "$(dirname "$REPO_ROOT")/ui-frame:/work/ui-frame" \
@@ -55,9 +58,13 @@ docker run --rm --privileged \
   -v "$OUT_DIR:/work/out" \
   -v "$CACHE_ROOT/cargo-registry:/root/.cargo/registry" \
   -e API_BASE="$API_BASE" \
+  -e APP_VERSION="$APP_VERSION" \
+  -e HOST_UID="$(id -u)" \
+  -e HOST_GID="$(id -g)" \
   "$BUILDER" \
   bash -lc '
     set -euo pipefail
+    trap "chown -R $HOST_UID:$HOST_GID /work/out /work/EchoTeamClient/dist /work/EchoTeamClient/node_modules /work/EchoTeamClient/src-tauri/target 2>/dev/null || true" EXIT
     # MACOS_UNIVERSAL=1：让 build-macos-cross.sh 用一次 cargo 调用把 arm64 与
     # x86_64 一起编出来（cargo 共用一把构建锁 + jobserver，两个目标是并行调度
     # 的）；随后 build-macos-universal.sh 只做 lipo/签名，不再第二次 cargo。
@@ -65,6 +72,16 @@ docker run --rm --privileged \
     export MACOS_UNIVERSAL=1
     bash /work/EchoTeamClient/scripts/docker/build-macos-cross.sh
     bash /work/EchoTeamClient/scripts/docker/build-macos-universal.sh
+
+    # 自更新消费的是 .app.tar.gz（见 src-tauri/src/updater.rs）：在这里
+    # 顺手打出来 —— 容器里是 root，读得到刚产出的全部文件；放回宿主再打
+    # 会被 600 权限卡住（上一版就是这么失败的）。
+    echo
+    echo "=== 2b. 打自更新用的 .app.tar.gz ==="
+    cd /work/out
+    rm -f EchoTeam-${APP_VERSION}-macos-universal.app.tar.gz
+    tar -czf "EchoTeam-${APP_VERSION}-macos-universal.app.tar.gz" EchoTeam-universal.app
+    ls -lh "EchoTeam-${APP_VERSION}-macos-universal.app.tar.gz"
   '
 
 echo
@@ -72,8 +89,11 @@ echo "=== 3. 打成 DMG ==="
 docker run --rm --privileged \
   -v "$REPO_ROOT/scripts/docker/make-dmg.sh:/make-dmg.sh:ro" \
   -v "$OUT_DIR:/release" \
+  -e HOST_UID="$(id -u)" \
+  -e HOST_GID="$(id -g)" \
   "$DMG_BUILDER" \
   bash /make-dmg.sh /release/EchoTeam-universal.app /release/EchoTeam-${APP_VERSION}-universal.dmg
 
 echo
 echo "完成：$OUT_DIR/EchoTeam-${APP_VERSION}-universal.dmg"
+echo "      $OUT_DIR/EchoTeam-${APP_VERSION}-macos-universal.app.tar.gz"

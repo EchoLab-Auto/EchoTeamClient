@@ -226,18 +226,22 @@ disabled."）。本项目的更新源是自己的一台服务器，不想引入�
 
 #### 发布新版本的完整流程
 
-见服务端仓库的 `docs/operations.md`「客户端发行」一节。简述：
+一条命令（`scripts/release.sh`）：版本号五处同步 → 四端构建（Android 签名、
+Windows NSIS、macOS universal 的 .dmg 与自更新 .app.tar.gz、Web 同源 dist）→
+拷进 `<data_dir>/releases/files/` → 逐平台登记（含 macOS aarch64/x86_64 两条
+与 web 一条）→ 提交并推送。
 
 ```bash
-# 1. CI 出包（.github/workflows/{windows,macos}-app.yml）
-# 2. 传到服务端
-scp EchoTeam_0.2.0_x64-setup.exe me@server:<data_dir>/releases/files/
-# 3. 登记（本仓库的脚本，服务端自己算校验值）
-ECHOTEAM_TOKEN=<管理员令牌> node scripts/publish-release.mjs \
-  --server http://192.168.31.151:8788 \
-  --file ./EchoTeam_0.2.0_x64-setup.exe \
-  --version 0.2.0 --platform windows --arch x86_64 --kind nsis
+scripts/release.sh 0.3.19 --notes "登录成功退场动画"
+# 中途失败：修好后加 --skip-build 复用 dist-release/ 里已有产物
+scripts/release.sh 0.3.19 --notes "…" --skip-build
 ```
+
+令牌默认读 `ECHOTEAM_TOKEN` 或 `/tmp/token.txt`；Android 签名密码文件默认
+`$ECHOTEAM_PASSWORD_FILE` / `~/.config/echoteam/keystore-password` / `/tmp/ks-pass`。
+`--help` 有全部选项（`--only`、`--skip-publish`、`--no-push` 等）。
+单独登记某一条时仍可直接用 `scripts/publish-release.mjs`（见服务端
+`docs/operations.md`「客户端发行」一节）。
 
 Android ARM64 由 `build-android.sh` 生成未签名包。用原密钥库签名，不能用调试证书代替。
 `ECHOTEAM_KEYSTORE_FILE` 指定密钥库，`ECHOTEAM_PASSWORD_FILE` 指定仅当前用户可读的密码文件（默认 `~/.config/echoteam/keystore-password`）。签名脚本使用本机构建镜像，且不联网。
