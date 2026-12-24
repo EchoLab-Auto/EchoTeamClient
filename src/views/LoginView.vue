@@ -363,13 +363,7 @@ function backToForm(): void {
   place-items: center;
   padding: var(--et-pad-state);
   box-sizing: border-box;
-  background:
-    radial-gradient(
-      62% 48% at 50% 0%,
-      color-mix(in srgb, var(--nm-shadow-light) 55%, transparent),
-      transparent 72%
-    ),
-    var(--nm-bg-color);
+  background-color: var(--nm-bg-color);
 }
 
 .login__card {
