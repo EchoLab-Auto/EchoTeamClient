@@ -6,14 +6,16 @@
  * 明确要求"气泡样式由宿主 CSS 承担"（见 examples/pages/ChatPage.vue 的注释）。
  * 这里照搬它的配方：role → 对齐/底色/非对称圆角三类，不在库上再包一层私有壳。
  *
- * 四种形态：
- * - 自己发的 → 右对齐、极淡主色偏 + 右缘主色细线的轻浮雕气泡（不整块铺主色）；
- * - 别人/Agent → 左对齐、同色系轻浮雕气泡（Agent 带状态点与弱化角标）；
- * - 同一人 5 分钟内的连续消息 → `compact`，不重复头像/名字/时间；
+ * 形态：
+ * - 自己的消息 → 右对齐：头像在气泡右侧、淡主色偏 + 细主色描边的轻浮雕气泡；
+ * - 别人/Agent → 左对齐：头像在气泡左侧，名字行在气泡上方（Agent 带状态点与
+ *   弱化角标），气泡是同色系轻浮雕；
+ * - 同一人 5 分钟内的连续消息 → `compact`，不重复头像/名字/时间（头像只占位）；
  * - 纯 notice 消息 → 居中细线行，不套气泡（系统事件的视觉权重必须更低）；
  * - 已撤回 → 居中灰字"此消息已撤回"（正文已被服务端清空，套气泡只会是个空壳）。
  *
- * 气泡内部尽量扁平：正文、附件里都不再叠新拟物内阴影/凸起阴影。
+ * 气泡内部尽量扁平：正文、附件里都不再叠新拟物内阴影/凸起阴影；气泡里也不再
+ * 限高滚动（正文块整段展开，滚动只发生在整个消息流这一层）。
  * 思考过程、工具调用等 Agent 内部过程块不进气泡（见 visibleBlocks）。
  *
  * 操作条（回复 / 编辑 / 撤回 / 线程）为什么直接操作 store 而不是 emit：
@@ -230,119 +232,130 @@ async function submitRecall(): Promise<void> {
     @click="toggleActions"
   >
     <!--
-      头部只留给"别人"：头像 + 名字 + 在线点 + 轻量 Agent 标记。
-      自己的消息靠右对齐与主色细边已经足够表达方向，不再重复头像和名字。
+      头像在气泡外侧（对方在左、自己在右），双方都显示发送者的头像。
+      同一发送者连续消息的后续行只留同宽占位（--ghost），气泡才会对齐。
     -->
-    <div v-if="!compact && !isMine" class="chat-row__head">
-      <NeumorphismAvatar
-        v-if="sender"
-        :initials="initialsOf(sender.display_name)"
-        :size="20"
-        shape="circle"
-        class="chat-row__avatar"
-      />
-      <span class="chat-row__sender">{{ sender?.display_name ?? message.sender_id }}</span>
-      <NeumorphismStatusDot
-        v-if="isAgent"
-        :status="presenceStatus"
-        :size="6"
-        :pulse="presenceStatus === 'online'"
-      />
-      <span v-if="isAgent" class="chat-row__role">Agent</span>
-      <span v-if="stateLabel" class="chat-row__state">{{ stateLabel }}</span>
-      <span class="chat-row__spacer" />
-      <span v-if="message.edited_at" class="chat-row__edited">已编辑</span>
-      <time class="chat-row__time" :title="formatFullTime(message.created_at)">
-        {{ formatClock(message.created_at) }}
-      </time>
-    </div>
+    <NeumorphismAvatar
+      v-if="sender"
+      class="chat-row__avatar"
+      :class="{ 'chat-row__avatar--ghost': compact }"
+      :initials="initialsOf(sender.display_name)"
+      :size="32"
+      shape="circle"
+      :alt="sender.display_name"
+    />
 
-    <div class="chat-row__body">
-      <BlockView
-        v-for="(block, index) in visibleBlocks(message.blocks)"
-        :key="`${message.id}-${index}`"
-        :block="block"
-        :channel-id="message.channel_id"
-        :message-id="message.id"
-        :block-index="index"
-        :streaming="message.state === 'streaming'"
-      />
-      <!-- 流式末尾的呼吸点：告诉用户"还有内容在路上" -->
-      <span v-if="message.state === 'streaming'" class="streaming-dot" aria-hidden="true" />
-      <span v-if="delivery === 'sending'" class="delivery">发送中…</span>
-      <span v-else-if="delivery === 'failed'" class="delivery delivery--failed">发送失败</span>
-    </div>
+    <div class="chat-row__col">
+      <!--
+        名字行在气泡上方，只留给"别人"：名字 + 在线点 + Agent 角标 + 时间。
+        自己的消息靠右对齐与头像已经够表达方向，不重复名字；时间落在下方元信息行。
+      -->
+      <div v-if="!compact && !isMine" class="chat-row__head">
+        <span class="chat-row__sender">{{ sender?.display_name ?? message.sender_id }}</span>
+        <NeumorphismStatusDot
+          v-if="isAgent"
+          :status="presenceStatus"
+          :size="6"
+          :pulse="presenceStatus === 'online'"
+        />
+        <span v-if="isAgent" class="chat-row__role">Agent</span>
+        <span v-if="stateLabel" class="chat-row__state">{{ stateLabel }}</span>
+        <span class="chat-row__spacer" />
+        <span v-if="message.edited_at" class="chat-row__edited">已编辑</span>
+        <time class="chat-row__time" :title="formatFullTime(message.created_at)">
+          {{ formatClock(message.created_at) }}
+        </time>
+      </div>
 
-    <!-- 底部元信息：线程入口在左，时间（及状态）在右；一律弱化，不抢正文 -->
-    <div v-if="showMeta" class="chat-row__meta">
-      <button
-        v-if="threadRootId !== null"
-        type="button"
-        class="chat-row__thread"
-        @click="handleThread"
-      >
-        <NeumorphismIcon name="message" size="xs" />
-        {{ threadLabel }}
-      </button>
-      <span class="chat-row__spacer" />
-      <span v-if="(isMine || compact) && stateLabel" class="chat-row__state">{{ stateLabel }}</span>
-      <span v-if="(isMine || compact) && message.edited_at" class="chat-row__edited">已编辑</span>
-      <time
-        v-if="isMine && !compact"
-        class="chat-row__time"
-        :title="formatFullTime(message.created_at)"
-      >
-        {{ formatClock(message.created_at) }}
-      </time>
-    </div>
+      <div class="chat-row__bubble">
+        <div class="chat-row__body">
+          <BlockView
+            v-for="(block, index) in visibleBlocks(message.blocks)"
+            :key="`${message.id}-${index}`"
+            :block="block"
+            :channel-id="message.channel_id"
+            :message-id="message.id"
+            :block-index="index"
+            :streaming="message.state === 'streaming'"
+          />
+          <!-- 流式末尾的呼吸点：告诉用户"还有内容在路上" -->
+          <span v-if="message.state === 'streaming'" class="streaming-dot" aria-hidden="true" />
+          <span v-if="delivery === 'sending'" class="delivery">发送中…</span>
+          <span v-else-if="delivery === 'failed'" class="delivery delivery--failed">发送失败</span>
+        </div>
 
-    <!-- 操作条：hover 出现（触屏点一下气泡）。浮层不参与布局，见样式注释 -->
-    <span class="chat-row__actions">
-      <ChatCopyButton :text="messagePlainText(message)" />
-      <NeumorphismButton
-        variant="ghost"
-        shape="square"
-        :size="22"
-        title="回复"
-        aria-label="回复"
-        @click="handleReply"
-      >
-        <NeumorphismIcon name="arrow-left" size="xs" />
-      </NeumorphismButton>
-      <NeumorphismButton
-        v-if="threadRootId !== null"
-        variant="ghost"
-        shape="square"
-        :size="22"
-        :title="threadLabel"
-        :aria-label="threadLabel"
-        @click="handleThread"
-      >
-        <NeumorphismIcon name="message" size="xs" />
-      </NeumorphismButton>
-      <NeumorphismButton
-        v-if="canEdit"
-        variant="ghost"
-        shape="square"
-        :size="22"
-        title="编辑"
-        aria-label="编辑"
-        @click="handleEdit"
-      >
-        <NeumorphismIcon name="pencil" size="xs" />
-      </NeumorphismButton>
-      <NeumorphismButton
-        v-if="canRecall"
-        variant="ghost"
-        shape="square"
-        :size="22"
-        title="撤回"
-        aria-label="撤回"
-        @click="confirmingRecall = true"
-      >
-        <NeumorphismIcon name="trash" size="xs" />
-      </NeumorphismButton>
-    </span>
+        <!-- 操作条：hover 出现（触屏点一下气泡）。浮层不参与布局，见样式注释 -->
+        <span class="chat-row__actions">
+          <ChatCopyButton :text="messagePlainText(message)" />
+          <NeumorphismButton
+            variant="ghost"
+            shape="square"
+            :size="22"
+            title="回复"
+            aria-label="回复"
+            @click="handleReply"
+          >
+            <NeumorphismIcon name="arrow-left" size="xs" />
+          </NeumorphismButton>
+          <NeumorphismButton
+            v-if="threadRootId !== null"
+            variant="ghost"
+            shape="square"
+            :size="22"
+            :title="threadLabel"
+            :aria-label="threadLabel"
+            @click="handleThread"
+          >
+            <NeumorphismIcon name="message" size="xs" />
+          </NeumorphismButton>
+          <NeumorphismButton
+            v-if="canEdit"
+            variant="ghost"
+            shape="square"
+            :size="22"
+            title="编辑"
+            aria-label="编辑"
+            @click="handleEdit"
+          >
+            <NeumorphismIcon name="pencil" size="xs" />
+          </NeumorphismButton>
+          <NeumorphismButton
+            v-if="canRecall"
+            variant="ghost"
+            shape="square"
+            :size="22"
+            title="撤回"
+            aria-label="撤回"
+            @click="confirmingRecall = true"
+          >
+            <NeumorphismIcon name="trash" size="xs" />
+          </NeumorphismButton>
+        </span>
+      </div>
+
+      <!-- 底部元信息：线程入口在左，时间（及状态）在右；一律弱化，不抢正文 -->
+      <div v-if="showMeta" class="chat-row__meta">
+        <button
+          v-if="threadRootId !== null"
+          type="button"
+          class="chat-row__thread"
+          @click="handleThread"
+        >
+          <NeumorphismIcon name="message" size="xs" />
+          {{ threadLabel }}
+        </button>
+        <span class="chat-row__spacer" />
+        <span v-if="(isMine || compact) && stateLabel" class="chat-row__state">{{ stateLabel }}</span>
+        <span v-if="(isMine || compact) && message.edited_at" class="chat-row__edited">已编辑</span>
+        <time
+          v-if="isMine && !compact"
+          class="chat-row__time"
+          :title="formatFullTime(message.created_at)"
+        >
+          {{ formatClock(message.created_at) }}
+        </time>
+      </div>
+    </div>
   </div>
 
   <!-- 撤回是软删（正文不可恢复），所以必须二次确认 -->
@@ -362,70 +375,90 @@ async function submitRecall(): Promise<void> {
 </template>
 
 <style scoped lang="scss">
-// ── 宿主气泡配方（对照 ui-frame examples/pages/ChatPage.vue）──────────────
+// ── 宿主气泡配方 ────────────────────────────────────────────────────────
 /*
- * 气泡宽度上限。
+ * 一条消息 = 头像（气泡外侧）+ 内容列（名字行 / 气泡 / 元信息行）。
  *
- * 78% 是按桌面 720px 消息区定的：那时气泡 561px，留白合适。手机上消息区
- * 只有约 366px，78% 只剩 285px——长句会被压成五六行。窄屏放宽到 88%，
- * 同时放宽 system-row（它按 92% 居中，也要跟着走）。
- */
-/*
- * 气泡容器。`position: relative` 是操作条浮层化的前提（见 .chat-row__actions）。
- */
-/*
- * 气泡容器。
+ * 头像移到外侧之后，气泡只装正文与操作条；对方气泡的左上角、自己气泡的右上角
+ * 各收成一个小圆角（朝头像方向），读起来像带尾的对话框。
  *
- * 简约新拟物：气泡 = 一块与背景同色系的轻浮雕（柔和外阴影 + 极淡的左上高光），
- * 内部不再叠内阴影——正文尽量扁平，避免"盒子套盒子"。
- * `position: relative` 是操作条浮层化的前提（见 .chat-row__actions）。
+ * 材质仍是「简约新拟物」：与背景同色系的轻浮雕（柔外阴影 + 极淡高光），内部
+ * 保持扁平。自己的消息用淡主色偏 + 一圈细主色描边点睛——原来那条只贴在右缘
+ * 的 inset 细线随着头像移到右侧而不再成立。
+ *
+ * 宽度上限 82%：头像（32 + 10 间距）占去 42px，82% 里的气泡与改版前的 78%
+ * 几乎一样宽（桌面 720px 消息区：529 vs 543）。窄屏放宽到 100%，气泡宽度
+ * 只损失一个头像位（见底部 @media）。
  */
 .chat-row {
-  position: relative;
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-width: min(78%, 720px);
-  padding: 7px 12px;
-  border-radius: 18px;
-  background-color: var(--nm-surface-raised);
-  box-shadow:
-    2px 3px 7px var(--nm-shadow-dark),
-    -1px -1px 4px var(--nm-shadow-light);
-
-  /*
-   * 自己的消息：不再整块铺主色（`--nm-chat-user-bg` 在深色下是一大块橄榄绿，
-   * 喧宾夺主）。只保留三处轻提示——
-   *   ① 7% 主色的极淡色偏；② 右缘一道 2px 主色细线；③ 不对称圆角（右下收口）。
-   */
-  &--user {
-    align-self: flex-end;
-    padding-right: 14px;
-    background-color: color-mix(in srgb, var(--nm-accent-text) 7%, var(--nm-surface-raised));
-    box-shadow:
-      inset -2px 0 0 0 color-mix(in srgb, var(--nm-accent-text) 55%, transparent),
-      2px 3px 7px var(--nm-shadow-dark),
-      -1px -1px 4px var(--nm-shadow-light);
-    border-radius: 18px 18px 6px 18px;
-  }
+  align-items: flex-start;
+  gap: 10px;
+  max-width: min(82%, 760px);
 
   &--agent {
     align-self: flex-start;
-    border-radius: 18px 18px 18px 6px;
+  }
+
+  &--user {
+    align-self: flex-end;
+    flex-direction: row-reverse;
   }
 
   /* 同一人 5 分钟内的连续消息：并进上一行，只留一条很小的缝 */
   &--compact {
     margin-top: calc(4px - var(--et-gap-block));
   }
+}
 
-  &--compact.chat-row--user {
-    border-radius: 14px 18px 6px 14px;
+/*
+ * 头像：32px 圆形轻浮雕。连续消息组的后续行只占位不显示（--ghost）。
+ *
+ * 两处覆盖 ui-frame 的默认样式，都是为消息流这个场景做的：
+ * - 首字颜色用 `--nm-accent-text` 而不是 `--nm-primary-color`：浅色主题下
+ *   主色是亮黄绿，落在浅灰头像底上几乎看不见（实测像空圆）；accent-text
+ *   在浅色下是深橄榄、深色下仍是主色，两边都读得清。
+ * - 底色掺一点主色 + 阴影收轻：头像是一个「人」，在气泡旁边要有存在感，
+ *   但别比气泡还重。
+ */
+.chat-row__avatar {
+  flex: none;
+  box-shadow:
+    1px 2px 4px var(--nm-shadow-dark),
+    -1px -1px 3px var(--nm-shadow-light);
+
+  :deep(.nm-avatar__fallback) {
+    color: var(--nm-accent-text);
+    background-color: color-mix(in srgb, var(--nm-accent-text) 10%, var(--nm-surface-raised));
   }
 
-  &--compact.chat-row--agent {
-    border-radius: 18px 14px 14px 6px;
+  &--ghost {
+    visibility: hidden;
   }
+}
+
+.chat-row__col {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* 气泡本体；`position: relative` 是操作条浮层化的前提（见 .chat-row__actions） */
+.chat-row__bubble {
+  position: relative;
+  padding: 8px 13px;
+  border-radius: 6px 18px 18px 18px;
+  background-color: var(--nm-surface-raised);
+  box-shadow:
+    1px 2px 5px var(--nm-shadow-dark),
+    -1px -1px 3px var(--nm-shadow-light);
+}
+
+.chat-row--user .chat-row__bubble {
+  border-radius: 18px 6px 18px 18px;
+  background-color: color-mix(in srgb, var(--nm-accent-text) 12%, var(--nm-surface-raised));
+  border: 1px solid color-mix(in srgb, var(--nm-accent-text) 14%, transparent);
 }
 
 .system-row {
@@ -472,19 +505,7 @@ async function submitRecall(): Promise<void> {
   align-items: center;
   gap: 6px;
   min-height: 18px;
-}
-
-/* 头像去浮雕：气泡内尽量扁平；初始字也压回中性色，不再是一枚高亮主色字母 */
-.chat-row__head .chat-row__avatar {
-  flex: none;
-  box-shadow: none;
-  background-color: transparent;
-
-  :deep(.nm-avatar__fallback) {
-    background-color: transparent;
-    color: var(--nm-text-secondary);
-    font-size: 10px;
-  }
+  padding: 0 4px;
 }
 
 .chat-row__sender {
@@ -542,13 +563,13 @@ async function submitRecall(): Promise<void> {
   min-width: 0;
 }
 
-/* 底部元信息行：线程入口在左，时间在右 */
+/* 底部元信息行：线程入口在左，时间在右；左右缩进与气泡内文字对齐 */
 .chat-row__meta {
   display: flex;
   align-items: center;
   gap: 6px;
   min-height: 16px;
-  margin-top: -2px;
+  padding: 0 13px;
 }
 
 // 线程入口：贴在气泡底部的一枚弱化小按钮，不抢正文的视觉权重
@@ -735,13 +756,15 @@ async function submitRecall(): Promise<void> {
   }
 }
 
-.chat-row--flash,
+/* 气泡本体现在是 .chat-row 的子节点，高亮环画在气泡上（画在外层容器上会把
+   头像和元信息一起框进去） */
+.chat-row--flash .chat-row__bubble,
 .system-row--flash {
   animation: msg-flash 2.4s ease-out;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chat-row--flash,
+  .chat-row--flash .chat-row__bubble,
   .system-row--flash {
     animation: none;
     outline: 2px solid var(--nm-accent-text);
@@ -749,8 +772,9 @@ async function submitRecall(): Promise<void> {
 }
 
 @media (max-width: 768px) {
+  /* 窄屏：头像位（42px）算在里面，100% 时的气泡宽度与改版前的 88% 相当 */
   .chat-row {
-    max-width: 88%;
+    max-width: 100%;
   }
 
   /* 手机上正文 15px，阅读更省力（13px 在 390px 宽上偏小） */

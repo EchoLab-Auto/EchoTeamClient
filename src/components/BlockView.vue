@@ -58,7 +58,7 @@ function failureOfEncrypted(): string | undefined {
 </script>
 
 <template>
-  <!-- 正文：保留换行；超长内容在块内滚动，避免一条长回复把整个消息流撑爆 -->
+  <!-- 正文：保留换行；长消息整段展开（不设限高、块内不滚动，滚动交给整个消息流） -->
   <div v-if="block.type === 'text'" class="block block--text">{{ block.text }}</div>
 
   <!-- 系统提示：左侧细条 + 次要色，存在感弱于气泡正文 -->
@@ -99,8 +99,6 @@ function failureOfEncrypted(): string | undefined {
   white-space: pre-wrap;
   word-break: break-word;
   line-height: 1.65;
-  max-height: 420px;
-  overflow: auto;
 }
 
 .block--encrypted__error {
@@ -121,11 +119,8 @@ function failureOfEncrypted(): string | undefined {
   white-space: pre-wrap;
   word-break: break-word;
   line-height: 1.65;
-  // 长文本块内滚动：消息流保持可扫读，同时不丢内容
-  max-height: 420px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
+  // 不设 max-height / overflow：以前长消息在块内限高 420px 滚动，读一条长回复
+  // 得先在气泡里滚一遍再滚消息流（两层滚动）。现在整段展开，只有消息流这一层滚动。
 }
 
 .block--notice {
