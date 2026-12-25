@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!--
+    tauri-build 会把这个文件与它生成的 Info.plist 合并（tauri-build 2.8 的
+    codegen/context.rs 自动找 config 同目录的 Info.plist）。
+
+    语音输入（输入区的麦克风按钮，Web Speech API 的 webkitSpeechRecognition）
+    需要这两句：缺 NSMicrophoneUsageDescription，macOS 直接拒掉麦克风；
+    缺 NSSpeechRecognitionUsageDescription，识别服务返回 not-allowed。
+    同样的两句也写在 scripts/docker/build-macos-cross.sh 里（Linux 交叉编译走
+    的是那份手写 plist，这一份只对 `tauri build` 的原生 macOS 路径生效）。
+  -->
+  <key>NSMicrophoneUsageDescription</key>
+  <string>EchoTeam 需要使用麦克风，把你说的话转成文字填进输入框。</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>EchoTeam 需要语音识别，把你说的话转成文字填进输入框。</string>
+</dict>
+</plist>

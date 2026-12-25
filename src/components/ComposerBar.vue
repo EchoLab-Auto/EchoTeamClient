@@ -498,7 +498,7 @@ function voiceErrorMessage(code: string): string {
   switch (code) {
     case 'not-allowed':
     case 'service-not-allowed':
-      return '麦克风或语音识别的权限被拒绝了：到系统 / 浏览器设置里允许这个应用的麦克风权限后再试'
+      return '麦克风或语音识别被拒绝了：到「系统设置 → 隐私与安全性 → 麦克风 / 语音识别」里允许 EchoTeam（浏览器里看地址栏左侧的权限图标）后重试'
     case 'audio-capture':
       return '没有找到可用的麦克风'
     case 'network':

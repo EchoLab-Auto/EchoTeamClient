@@ -184,6 +184,16 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
        "允许访问本地网络"对话框里没有可展示的用途说明（也可能直接不问）。 -->
   <key>NSLocalNetworkUsageDescription</key>
   <string>EchoTeam 需要访问局域网内的消息服务器。</string>
+
+  <!-- 语音输入（输入区的麦克风按钮，Web Speech API 的 webkitSpeechRecognition）。
+       这两句缺一不可：没有 NSMicrophoneUsageDescription，macOS 直接拒掉
+       麦克风（TCC 无说明可展示就不弹框）；没有
+       NSSpeechRecognitionUsageDescription，音声识别服务同样是 not-allowed。
+       症状就是点麦克风后 toast「麦克风或语音识别的权限被拒绝了」。 -->
+  <key>NSMicrophoneUsageDescription</key>
+  <string>EchoTeam 需要使用麦克风，把你说的话转成文字填进输入框。</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>EchoTeam 需要语音识别，把你说的话转成文字填进输入框。</string>
 </dict>
 </plist>
 PLIST
