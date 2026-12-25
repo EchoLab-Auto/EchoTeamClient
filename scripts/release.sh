@@ -166,10 +166,14 @@ const write = (f, s) => fs.writeFileSync(f, s)
 }
 
 // package-lock.json：顶层 version + packages[""].version 都写成同一个值 → 全量替换旧值
+// 旧值从 lock 文件自己读（顶层第一个 version 就是根包版本）：不能读 package.json，
+// 上面那段已经把它改成本次的 v 了（2026-12-24 踩过一次：old===v 直接跳过）。
 {
   const file = 'package-lock.json'
-  const old = JSON.parse(read('package.json')).version
   const s = read(file)
+  const m = s.match(/"version":\s*"([^"]+)"/)
+  if (!m) throw new Error('package-lock.json 读不到顶层 version')
+  const old = m[1]
   if (old !== v) {
     const parts = s.split(`"version": "${old}"`)
     if (parts.length < 3) throw new Error(`package-lock.json 里找不到两处 ${old}`)
