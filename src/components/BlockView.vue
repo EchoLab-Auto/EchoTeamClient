@@ -7,7 +7,7 @@
  * 是 Agent 的内部过程，由 messages.ts 的 `visibleBlocks` 在进渲染前过滤掉，
  * 这里不再提供折叠视图（数据仍保留在消息里，协议不变）。
  */
-import { watchEffect } from 'vue'
+import { onBeforeUnmount, ref, watch, watchEffect } from 'vue'
 import { NeumorphismIcon } from '@echolab-auto/ui-frame'
 import type { Block } from '../api/types'
 import { formatBytes } from '../utils/format'
@@ -55,6 +55,28 @@ function failureOfEncrypted(): string | undefined {
   if (props.block.type !== 'encrypted') return undefined
   return decryptFailure(props.channelId, props.messageId, props.blockIndex)
 }
+
+/** 图片预览（应用内大图浮层）：点缩略图打开，点背景 / Esc / 关闭键收起。
+ *
+ * 为什么不用 `<a target="_blank">` 看原图：桌面壳（Tauri）与 APK 的 WebView 里
+ * 新窗口不可靠（可能什么都打不开，或把用户带走）。预览留在应用内，一个浮层
+ * 搞定；浮层底部仍给「下载原图」链接。 */
+const previewOpen = ref(false)
+
+function closePreview(): void {
+  previewOpen.value = false
+}
+
+function onPreviewKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') closePreview()
+}
+
+watch(previewOpen, open => {
+  if (open) window.addEventListener('keydown', onPreviewKeydown)
+  else window.removeEventListener('keydown', onPreviewKeydown)
+})
+
+onBeforeUnmount(() => window.removeEventListener('keydown', onPreviewKeydown))
 </script>
 
 <template>
@@ -76,17 +98,43 @@ function failureOfEncrypted(): string | undefined {
     <span v-else class="block--encrypted__pending">解密中…</span>
   </div>
 
-  <!-- 图片附件：直接显示缩略图，点击在新窗口看原图（Agent 发的图和用户发的图同一条路） -->
-  <a
-    v-else-if="block.type === 'attachment' && block.mime.startsWith('image/')"
-    class="block block--image"
-    :href="attachmentUrl(block.url)"
-    target="_blank"
-    rel="noreferrer"
-    :title="`${block.name}（${block.mime}）`"
-  >
-    <img :src="attachmentUrl(block.url)" :alt="block.name" loading="lazy" />
-  </a>
+  <!-- 图片附件：缩略图预览，点击在应用内看大图（Agent 发的图和用户发的图同一条路） -->
+  <template v-else-if="block.type === 'attachment' && block.mime.startsWith('image/')">
+    <button
+      type="button"
+      class="block block--image"
+      :title="`${block.name}（${block.mime}）— 点击查看大图`"
+      :aria-label="`查看图片 ${block.name}`"
+      @click="previewOpen = true"
+    >
+      <img :src="attachmentUrl(block.url)" :alt="block.name" loading="lazy" />
+    </button>
+    <Teleport to="body">
+      <div
+        v-if="previewOpen"
+        class="image-preview"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="block.name"
+        @click.self="closePreview"
+      >
+        <figure class="image-preview__frame">
+          <img class="image-preview__img" :src="attachmentUrl(block.url)" :alt="block.name" />
+          <figcaption class="image-preview__bar">
+            <span class="image-preview__name">{{ block.name }}</span>
+            <a
+              class="image-preview__download"
+              :href="attachmentUrl(block.url)"
+              :download="block.name"
+              target="_blank"
+              rel="noreferrer"
+            >下载原图</a>
+            <button type="button" class="image-preview__close" @click="closePreview">关闭</button>
+          </figcaption>
+        </figure>
+      </div>
+    </Teleport>
+  </template>
 
   <!-- 其他附件：文件卡片（名字 + MIME + 体积，点击下载） -->
   <a
@@ -149,17 +197,89 @@ function failureOfEncrypted(): string | undefined {
 .block--image {
   display: block;
   max-width: min(320px, 100%);
+  padding: 0;
   // 扁平：与文件卡片同一根发丝边，不抢气泡正文
   border: 1px solid var(--nm-border-color);
   border-radius: var(--nm-border-radius-sm);
+  background-color: transparent;
   overflow: hidden;
   line-height: 0;
+  cursor: zoom-in;
 
   img {
     display: block;
     max-width: 100%;
     max-height: 360px;
     object-fit: contain;
+  }
+}
+
+// 应用内大图预览：深色遮罩 + 居中图 + 一行工具条（文件名 / 下载原图 / 关闭）
+.image-preview {
+  position: fixed;
+  inset: 0;
+  z-index: var(--nm-z-overlay);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background-color: var(--nm-overlay-bg);
+  cursor: zoom-out;
+}
+
+.image-preview__frame {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: min(960px, 100%);
+  max-height: 100%;
+  margin: 0;
+  cursor: default;
+}
+
+.image-preview__img {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - 140px);
+  margin: 0 auto;
+  object-fit: contain;
+  border-radius: var(--nm-border-radius-sm);
+  background-color: var(--nm-surface-color);
+}
+
+.image-preview__bar {
+  display: flex;
+  align-items: center;
+  gap: var(--et-gap-inline);
+  padding: 8px 12px;
+  border-radius: var(--nm-border-radius-sm);
+  background-color: var(--nm-surface-color);
+  color: var(--nm-text-primary);
+  font-size: var(--nm-font-sm);
+}
+
+.image-preview__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.image-preview__download,
+.image-preview__close {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid var(--nm-border-color);
+  border-radius: var(--nm-border-radius-full);
+  background-color: transparent;
+  color: var(--nm-text-primary);
+  font-size: var(--nm-font-xs);
+  text-decoration: none;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--nm-accent-text);
   }
 }
 

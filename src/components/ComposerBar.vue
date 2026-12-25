@@ -167,6 +167,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydownCapture, true)
   mobileQuery.removeEventListener('change', syncMobile)
+  // 还有没发出去的附件：把它们的缩略图 object URL 一并释放
+  for (const item of pending.value) releasePreview(item)
 })
 
 let lastTypingAt = 0
@@ -205,6 +207,8 @@ interface PendingAttachment {
   /** 服务端附件 id：移除时要顺手删掉，不占配额 */
   attachmentId: string | null
   size: number
+  /** 图片附件的本地缩略图（object URL）；非图片为 null。等上传完成前就能预览 */
+  previewUrl: string | null
 }
 
 const pending = ref<PendingAttachment[]>([])
@@ -248,6 +252,7 @@ async function uploadFile(file: File): Promise<void> {
     block: null,
     attachmentId: null,
     size: file.size,
+    previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
   })
   pending.value = [...pending.value, item]
   try {
@@ -265,6 +270,7 @@ async function uploadFile(file: File): Promise<void> {
   } catch (cause) {
     // 失败即移除占位：留在列表里会让人以为"再点一次发送就行"
     pending.value = pending.value.filter(entry => entry.key !== item.key)
+    releasePreview(item)
     // 服务端 {code,message} 的 message 原样展示
     toast.addToast({ message: errorMessage(cause), type: 'error' })
   } finally {
@@ -272,8 +278,16 @@ async function uploadFile(file: File): Promise<void> {
   }
 }
 
+function releasePreview(item: PendingAttachment): void {
+  if (item.previewUrl !== null) {
+    URL.revokeObjectURL(item.previewUrl)
+    item.previewUrl = null
+  }
+}
+
 function removeAttachment(item: PendingAttachment): void {
   pending.value = pending.value.filter(entry => entry.key !== item.key)
+  releasePreview(item)
   // 已上传但决定不发：删掉服务端副本（失败无所谓，配额会在清理任务里回收）
   if (item.attachmentId !== null) {
     void deleteAttachment(item.attachmentId).catch(() => {
@@ -371,6 +385,7 @@ async function handleSend(text: string): Promise<void> {
 
   input.value = ''
   dismissed.value = true
+  for (const item of pending.value) releasePreview(item)
   pending.value = []
   clearReplyTo()
 }
@@ -447,13 +462,19 @@ const placeholder = computed(() => {
         </NeumorphismButton>
       </div>
 
-      <!-- 待发送附件：上传中显示 Spinner，完成后显示大小，可单独移除 -->
+      <!-- 待发送附件：图片显示缩略图预览；上传中显示 Spinner，完成后显示大小，可单独移除 -->
       <div v-if="pending.length > 0" class="composer-bar__attachments">
         <span class="composer-bar__attachments-summary">
           附件 {{ pending.length }} 个<template v-if="totalSize > 0"> · {{ formatBytes(totalSize) }}</template>
         </span>
-        <span v-for="item in pending" :key="item.key" class="attachment-chip">
-          <NeumorphismSpinner v-if="item.uploading" :size="12" />
+        <span v-for="item in pending" :key="item.key" class="attachment-chip" :class="{ 'attachment-chip--image': item.previewUrl !== null }">
+          <img
+            v-if="item.previewUrl !== null"
+            class="attachment-chip__thumb"
+            :src="item.previewUrl"
+            :alt="item.name"
+          />
+          <NeumorphismSpinner v-else-if="item.uploading" :size="12" />
           <NeumorphismIcon v-else name="file" size="xs" />
           <span class="attachment-chip__name">{{ item.name }}</span>
           <NeumorphismButton
@@ -720,6 +741,20 @@ const placeholder = computed(() => {
   font-size: var(--nm-font-xs);
   color: var(--nm-text-secondary);
   max-width: 220px;
+}
+
+.attachment-chip__thumb {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--nm-border-radius-sm);
+  object-fit: cover;
+  // 扁平：一根发丝边，不抢输入区
+  border: 1px solid var(--nm-border-color);
+}
+
+.attachment-chip--image {
+  padding-left: var(--et-gap-tight);
 }
 
 .attachment-chip__name {
