@@ -61,23 +61,23 @@ const props = withDefaults(
  *
  * 为什么必须共享：触屏上没有 hover，操作条要靠"点一下消息"展开。如果把
  * `actionsOpenId` 写成 `<script setup>` 顶层的 ref，那是**每个实例一份**的
- * 局部状态——点开 A 再点 B，A 的浮层不会收起，屏幕上会同时挂着两个操作条。
+ * 局部状态——点开 A 再点 B，A 的操作条不会收起，屏幕上会同时挂着两条。
  *
  * 背景：原实现在 `hover: none` 下让操作条常显，代价是 5 个触屏按钮
  * （ui-frame 强制 ≥44×44）把消息头从 22px 撑到 44px——每条消息顶部凭空多一
- * 行空白，短消息气泡被撑到 311px（手机满宽）。改成浮层 + 点按展开后，
- * 头部回到 22px、气泡收缩到内容宽。
+ * 行空白，短消息气泡被撑到 311px（手机满宽）。改成折叠（grid 0fr）+ 点按
+ * 展开后，头部回到 22px、气泡收缩到内容宽。
  */
 const actionsOpen = computed(() => messageUi.actionsOpenId === props.message.id)
 
 function toggleActions(event: MouseEvent): void {
   /*
-   * 鼠标设备不参与点击展开：桌面已经有 hover，再让点击"钉住"浮层只会让人
+   * 鼠标设备不参与点击展开：桌面已经有 hover，再让点击"钉住"操作条只会让人
    * 困惑（选一段文字就弹出按钮条，而且不会自己消失）。行为只在触屏上生效。
    */
   if (window.matchMedia('(hover: hover)').matches) return
 
-  // 点操作条自身（按钮）不该触发"切换"：否则点完按钮浮层立刻收起，看不到结果反馈
+  // 点操作条自身（按钮）不该触发"切换"：否则点完按钮操作条立刻收起，看不到结果反馈
   const target = event.target
   if (target instanceof Element && target.closest('.chat-row__actions') !== null) return
   messageUi.actionsOpenId = actionsOpen.value ? null : props.message.id
@@ -284,53 +284,58 @@ async function submitRecall(): Promise<void> {
           <span v-else-if="delivery === 'failed'" class="delivery delivery--failed">发送失败</span>
         </div>
 
-        <!-- 操作条：hover 出现（触屏点一下气泡）。浮层不参与布局，见样式注释 -->
-        <span class="chat-row__actions">
-          <ChatCopyButton :text="messagePlainText(message)" />
-          <NeumorphismButton
-            variant="ghost"
-            shape="square"
-            :size="22"
-            title="回复"
-            aria-label="回复"
-            @click="handleReply"
-          >
-            <NeumorphismIcon name="arrow-left" size="xs" />
-          </NeumorphismButton>
-          <NeumorphismButton
-            v-if="threadRootId !== null"
-            variant="ghost"
-            shape="square"
-            :size="22"
-            :title="threadLabel"
-            :aria-label="threadLabel"
-            @click="handleThread"
-          >
-            <NeumorphismIcon name="message" size="xs" />
-          </NeumorphismButton>
-          <NeumorphismButton
-            v-if="canEdit"
-            variant="ghost"
-            shape="square"
-            :size="22"
-            title="编辑"
-            aria-label="编辑"
-            @click="handleEdit"
-          >
-            <NeumorphismIcon name="pencil" size="xs" />
-          </NeumorphismButton>
-          <NeumorphismButton
-            v-if="canRecall"
-            variant="ghost"
-            shape="square"
-            :size="22"
-            title="撤回"
-            aria-label="撤回"
-            @click="confirmingRecall = true"
-          >
-            <NeumorphismIcon name="trash" size="xs" />
-          </NeumorphismButton>
-        </span>
+        <!--
+          操作条：气泡自己的最后一行、与正文同一张面（hover / 键盘聚焦 / 触屏点一下展开）。
+          它不再是一块浮在气泡上的独立浮层，见 .chat-row__actions 的样式注释。
+        -->
+        <div class="chat-row__actions">
+          <div class="chat-row__actions-inner">
+            <ChatCopyButton :text="messagePlainText(message)" />
+            <NeumorphismButton
+              variant="ghost"
+              shape="square"
+              :size="22"
+              title="回复"
+              aria-label="回复"
+              @click="handleReply"
+            >
+              <NeumorphismIcon name="arrow-left" size="xs" />
+            </NeumorphismButton>
+            <NeumorphismButton
+              v-if="threadRootId !== null"
+              variant="ghost"
+              shape="square"
+              :size="22"
+              :title="threadLabel"
+              :aria-label="threadLabel"
+              @click="handleThread"
+            >
+              <NeumorphismIcon name="message" size="xs" />
+            </NeumorphismButton>
+            <NeumorphismButton
+              v-if="canEdit"
+              variant="ghost"
+              shape="square"
+              :size="22"
+              title="编辑"
+              aria-label="编辑"
+              @click="handleEdit"
+            >
+              <NeumorphismIcon name="pencil" size="xs" />
+            </NeumorphismButton>
+            <NeumorphismButton
+              v-if="canRecall"
+              variant="ghost"
+              shape="square"
+              :size="22"
+              title="撤回"
+              aria-label="撤回"
+              @click="confirmingRecall = true"
+            >
+              <NeumorphismIcon name="trash" size="xs" />
+            </NeumorphismButton>
+          </div>
+        </div>
       </div>
 
       <!-- 底部元信息：线程入口在左，时间（及状态）在右；一律弱化，不抢正文 -->
@@ -444,9 +449,10 @@ async function submitRecall(): Promise<void> {
   gap: 4px;
 }
 
-/* 气泡本体；`position: relative` 是操作条浮层化的前提（见 .chat-row__actions） */
+/* 气泡本体；纵向 flex 是为了让操作条成为气泡的最后一行（见 .chat-row__actions） */
 .chat-row__bubble {
-  position: relative;
+  display: flex;
+  flex-direction: column;
   padding: 8px 13px;
   border-radius: 6px 18px 18px 18px;
   background-color: var(--nm-surface-raised);
@@ -635,95 +641,92 @@ async function submitRecall(): Promise<void> {
   }
 }
 
-// 复制按钮平时隐藏、悬停浮现；触屏常显
-.chat-row .nm-chat-copy {
-  opacity: 0;
-  transition: opacity var(--nm-transition-fast);
-
-  @media (hover: hover) {
-    .chat-row:hover & {
-      opacity: 1;
-    }
-  }
-
-  @media (hover: none) {
-    opacity: 1;
-  }
-}
-
 /*
- * 操作条：**浮层，不参与布局**。
+ * 操作条：**气泡自己的最后一行**，和正文共用同一张面（没有自己的底色/阴影/圆角）。
  *
- * 原实现只用 `opacity: 0` 隐藏，按钮仍占位。两处实测后果：
- * - 桌面：5 个 22px 按钮 ≈ 96px，把一条只有一个字的消息撑到 245px 宽；
- * - 手机：触屏按钮被 ui-frame 强制到 44×44，操作条 162px 宽 + 44px 高，
- *   于是消息头从 22px 变成 44px（每条消息顶部多一行空白），短消息气泡被
- *   撑到 311px（几乎满屏）。
+ * 之前它是 `position: absolute; top: 2px; right: 2px` 的浮层：自带一块圆角底板
+ * 和新拟物阴影，压在气泡右上角。短消息（「别管那些了」气泡 98×41）里，100×28
+ * 的操作条把整条正文盖得严严实实——看上去不是气泡的一部分，而是一张盖在气泡
+ * 上的卡片，还挡住了内容。
  *
- * 改成 `position: absolute` 后不参与宽度/高度计算，气泡收缩到内容宽，
- * 头部回到 22px。浮层贴在气泡右上角内侧。
+ * 现在它回到气泡内部、参与布局：
+ * - 平时 `grid-template-rows: 0fr` 折成 0 高 —— 气泡的宽高与浮层版完全一致
+ *   （仍然不会被 5 个按钮撑宽，也不会把消息头撑到 44px）；
+ * - hover / 键盘聚焦 / 触屏点一下（`.chat-row--actions-open`）时展开成 `1fr`，
+ *   气泡**自己长出一行**来放按钮。
+ *
+ * 列也要一起折（`grid-template-columns: 0fr`）：只折行的话，按钮行的
+ * max-content 仍会把气泡顶宽——「别管那些了」实测 98 → 124px。折了列之后
+ * 折叠态的气泡尺寸与改前逐像素一致；展开时按钮行比正文宽就横向多占一点
+ * （98 → 124），这是气泡自己长出来的那行，不再是压在正文上的浮层。
+ *
+ * 用 `0fr → 1fr` 而不是写死 max-height：桌面按钮 22px、触屏被 ui-frame 的
+ * `nm-touch-min` 撑到 44px，行高自动跟着内容走，不用维护魔法数。
  *
  * 触发方式按输入设备分两种（因为"怎么让它出现"本质不同）：
  * - 鼠标：hover / 键盘聚焦（`focus-within` 让 Tab 用户也能看到）
  * - 触屏：点一下消息（`.chat-row--actions-open`，由 MessageRow 的 toggleActions 切）
  *
- * `pointer-events: none` 在不可见时是必须的：透明按钮仍可点击，鼠标划过
- * 气泡附近就会误触「撤回」这种不可撤销的动作。
+ * 折叠时 `pointer-events: none` 仍然必须：按钮被裁成 0 高看不见，但仍可点中。
  */
 .chat-row__actions {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--et-gap-tight);
-  padding: 2px var(--et-gap-tight);
-  border-radius: var(--nm-border-radius-sm);
-  background-color: var(--nm-surface-raised);
-  box-shadow:
-    2px 2px 6px var(--nm-shadow-dark),
-    -2px -2px 6px var(--nm-shadow-light);
-  opacity: 0;
+  display: grid;
+  grid-template-rows: 0fr;
+  grid-template-columns: 0fr;
+  justify-items: end;
+  transition:
+    grid-template-rows var(--nm-transition-fast),
+    grid-template-columns var(--nm-transition-fast);
   pointer-events: none;
-  transition: opacity var(--nm-transition-fast);
+}
 
-  @media (hover: hover) {
-    .chat-row:hover &,
-    .chat-row:focus-within & {
-      opacity: 1;
-      pointer-events: auto;
-    }
+.chat-row__actions-inner {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--et-gap-tight);
+  min-height: 0;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity var(--nm-transition-fast);
+}
+
+@media (hover: hover) {
+  .chat-row:hover .chat-row__actions,
+  .chat-row:focus-within .chat-row__actions {
+    grid-template-rows: 1fr;
+    grid-template-columns: 1fr;
+    pointer-events: auto;
   }
 
-  /* 触屏：点开即常显（写在外面而不是 media 里：桌面点一下也能固定住浮层） */
-  .chat-row--actions-open & {
+  .chat-row:hover .chat-row__actions-inner,
+  .chat-row:focus-within .chat-row__actions-inner {
     opacity: 1;
-    pointer-events: auto;
   }
 }
 
+/* 触屏：点开即展开（写在外面而不是 media 里：桌面点一下也能固定住操作条） */
+.chat-row--actions-open .chat-row__actions {
+  grid-template-rows: 1fr;
+  grid-template-columns: 1fr;
+  pointer-events: auto;
+}
+
+.chat-row--actions-open .chat-row__actions-inner {
+  opacity: 1;
+}
+
 /*
- * 触屏上的操作条有两处必须单独处理——浮层化之后它们才暴露出来。
+ * 触屏上的操作条有一处必须单独处理：
  *
- * ① 复制按钮只有 24×24。
- *    NeumorphismButton 自带 `nm-touch-min`（pointer: coarse 下 44×44），但
- *    ChatCopyButton 是 ui-frame 里一个普通 <button>，没有这条规则。结果
- *    5 个操作里 4 个是 44、只有复制是 24——既点不中，也对不齐。
- *
- * ② 左对齐（对方 / Agent）的气泡上，浮层会伸出屏幕左侧。
- *    浮层贴 `right: 0`（气泡右缘）向左展开。气泡只有 141px 宽时，166px 的
- *    操作条左边会是 -13px——实测被屏幕边缘切掉。改成从气泡左缘向右展开。
+ * 复制按钮只有 24×24。NeumorphismButton 自带 `nm-touch-min`（pointer: coarse
+ * 下 44×44），但 ChatCopyButton 是 ui-frame 里一个普通 <button>，没有这条规则。
+ * 结果 4 个操作里 3 个是 44、只有复制是 24——既点不中，也对不齐。
  */
 @media (pointer: coarse) {
   .chat-row__actions :deep(.nm-chat-copy) {
     min-width: 44px;
     min-height: 44px;
-  }
-
-  .chat-row--agent .chat-row__actions {
-    right: auto;
-    left: 2px;
   }
 
   /* 线程入口保持 20px 的视觉高度，但把命中区放大到约 44px（不占布局） */

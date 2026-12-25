@@ -75,7 +75,7 @@ graph LR
 
 | 状态 | 状态量 | 说明 |
 |---|---|---|
-| 操作条展开 | `messageUi.actionsOpenId === message.id` | 触屏：点一下消息展开；桌面：hover 出现（点击不「钉住」）。点消息以外的地方由 `MessageList` 的捕获监听统一收起 |
+| 操作条展开 | `messageUi.actionsOpenId === message.id` | 触屏：点一下消息展开；桌面：hover 出现（点击不「钉住」）。操作条是**气泡自己的最后一行**（`grid-template-rows/columns: 0fr` 折叠，平时 0 高），展开时气泡长出一行放按钮，不是浮在气泡上的浮层。点消息以外的地方由 `MessageList` 的捕获监听统一收起 |
 | 可编辑 | `canEdit = isMine && state === 'final'` | 只有自己的、定稿的消息 |
 | 可撤回 | `canRecall = !deleted && (isMine \|\| owner/admin)` | 管理员可撤回他人消息 |
 | 撤回确认 | `confirmingRecall` | 点「撤回」先弹确认（popconfirm） |
