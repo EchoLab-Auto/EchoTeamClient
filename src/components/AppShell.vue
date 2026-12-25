@@ -200,6 +200,42 @@ const mobileChatOpen = ref(false)
 /** 成员抽屉：聊天页右上角点开。移动端唯一保留的覆盖层（会话已是独立页面）。 */
 const membersOpen = ref(false)
 
+/*
+ * ─────────────── 桌面端：右侧成员栏可折叠 ───────────────
+ *
+ * 三栏是常态（成员信息常驻），但 769–1100 那一档的 240px 成员栏会把消息区
+ * 压到 500px 上下——想专心读消息时应该能把这一栏收掉。折叠后第三列宽 0、
+ * 面板不参与渲染，消息区自然变宽；展开 / 折叠有两个入口：顶栏的成员按钮
+ * （`shell__members-toggle`）与成员栏头部的折叠按钮。
+ *
+ * 状态存 localStorage：这是「这个人习惯怎么看」的偏好——换频道、刷新、
+ * 重启都不该弹回去。默认展开（三栏常驻是这个界面的原始形态）。
+ */
+const MEMBERS_COLLAPSED_KEY = 'echoteam.membersCollapsed'
+
+function readMembersCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(MEMBERS_COLLAPSED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+const memberPanelCollapsed = ref(readMembersCollapsed())
+
+function setMemberPanelCollapsed(collapsed: boolean): void {
+  memberPanelCollapsed.value = collapsed
+  try {
+    window.localStorage.setItem(MEMBERS_COLLAPSED_KEY, collapsed ? '1' : '0')
+  } catch {
+    // 存不下就只留内存态：下次启动回到默认展开，可接受
+  }
+}
+
+function toggleMemberPanel(): void {
+  setMemberPanelCollapsed(!memberPanelCollapsed.value)
+}
+
 function openMobileChannel(): void {
   mobileChatOpen.value = true
   if (atBottom.value) void nextTick(markCurrentRead)
@@ -961,6 +997,23 @@ onBeforeUnmount(() => {
       >
         <NeumorphismIcon name="search" size="sm" />
       </NeumorphismButton>
+      <!--
+        桌面端：折叠 / 展开右侧成员栏。`pressed` 表示「成员栏当前是否展开」
+        （aria-pressed 也跟着走）。移动端的成员入口是下面那个抽屉按钮。
+      -->
+      <NeumorphismButton
+        v-if="!isMobile"
+        class="shell__members-toggle"
+        variant="ghost"
+        shape="square"
+        :size="32"
+        :pressed="!memberPanelCollapsed"
+        :title="memberPanelCollapsed ? '展开成员栏' : '折叠成员栏'"
+        :aria-label="memberPanelCollapsed ? '展开成员栏' : '折叠成员栏'"
+        @click="toggleMemberPanel"
+      >
+        <NeumorphismIcon name="users" size="sm" />
+      </NeumorphismButton>
       <span class="shell__agents">{{ onlineAgents }} 个 Agent 在线</span>
       <ConnectionBadge class="shell__conn" :state="connection" />
       <!-- 移动端聊天页：打开成员列表。桌面端三栏常驻，不需要这个入口。 -->
@@ -987,7 +1040,7 @@ onBeforeUnmount(() => {
     -->
     <UpdateBanner v-if="updateState.phase !== 'idle'" class="shell__update" />
 
-    <div class="shell__body">
+    <div class="shell__body" :class="{ 'shell__body--members-collapsed': !isMobile && memberPanelCollapsed }">
       <!-- 桌面三栏：整组只在非移动端渲染。移动端它们由 MobileShell 与聊天页替代。 -->
       <ChannelSidebar
         v-if="!isMobile"
@@ -1064,10 +1117,12 @@ onBeforeUnmount(() => {
 
       <MemberPanel
         @direct-message="directMessage"
+        @collapse="setMemberPanelCollapsed(true)"
         v-if="!isMobile"
         class="member-panel"
         :class="{ 'is-open': membersOpen }"
         :channel="currentChannel"
+        collapsible
       />
 
       <!--
@@ -1225,7 +1280,31 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 264px minmax(0, 1fr) 296px;
+  /*
+   * 第三列（右侧成员栏）的宽度单独提成一个变量：折叠时把它收成 0 即可
+   * （见 .shell__body--members-collapsed）。中间档媒体查询只改这个变量，
+   * 两档的折叠逻辑共用同一处，不用各写一遍 grid-template-columns。
+   */
+  --et-members-col: 296px;
+  grid-template-columns: 264px minmax(0, 1fr) var(--et-members-col);
+  transition: grid-template-columns 0.2s ease;
+}
+
+/*
+ * 折叠右侧成员栏：第三列收成 0，消息区自然变宽。
+ *
+ * 面板要 `display: none` 而不是只靠列宽 0：它自带 padding 与 border-left，
+ * 0 宽的一格里那些东西照样会溢到消息区上。
+ *
+ * 选择器带上 `.shell__body` 是为了压过中间档媒体查询里的 `--et-members-col`
+ * ——媒体查询不增加特异性，靠源码顺序赢太脆。
+ */
+.shell__body.shell__body--members-collapsed {
+  --et-members-col: 0px;
+}
+
+.shell__body.shell__body--members-collapsed :deep(.member-panel) {
+  display: none;
 }
 
 /*
@@ -1345,7 +1424,8 @@ onBeforeUnmount(() => {
  */
 @media (min-width: 769px) and (max-width: 1100px) {
   .shell__body {
-    grid-template-columns: 208px minmax(0, 1fr) 240px;
+    --et-members-col: 240px;
+    grid-template-columns: 208px minmax(0, 1fr) var(--et-members-col);
   }
 }
 
@@ -1479,6 +1559,10 @@ onBeforeUnmount(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .shell__body {
+    transition: none;
+  }
+
   .shell__body :deep(.member-panel) {
     transition: none;
   }

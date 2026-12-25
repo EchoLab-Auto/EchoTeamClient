@@ -21,10 +21,20 @@ link: ["overlay-stack | 覆盖层与返回栈"]
 | `769–1100px` | 三栏 `208 / 1fr / 240` |
 | `≤ 768px` | 页面式导航（`MobileShell` 接管） |
 
-## 桌面：三栏常驻
+## 桌面：三栏常驻（成员栏可折叠）
 
 `ChannelSidebar`（频道列表）｜`main`（`MessageList` + `ComposerBar`）｜`MemberPanel`（成员）。
-顶栏：频道名 / topic、语音 / 视频按钮（仅 `callState.current === null` 时出现）、搜索、Agent 在线数、`ConnectionBadge`。
+顶栏：频道名 / topic、语音 / 视频按钮（仅 `callState.current === null` 时出现）、搜索、成员栏开关、Agent 在线数、`ConnectionBadge`。
+
+### 成员栏折叠
+
+`memberPanelCollapsed`（`AppShell.vue`，存 localStorage 的 `echoteam.membersCollapsed`，默认展开）。
+
+- 折叠：`.shell__body--members-collapsed` → 第三列 `--et-members-col: 0px`，`.member-panel` 不显示；
+  消息区吃掉这 296px（中间档 240px）。
+- 入口：顶栏的成员按钮 `shell__members-toggle`（`aria-pressed` = 成员栏是否展开），
+  或成员栏头部的折叠按钮（`MemberPanel` 的 `collapse` 事件 → 同一份状态）。
+- 移动端不参与：那一档的成员栏本来就是抽屉，`isMobile` 为真时类名不加、折叠按钮不渲染。
 
 ### macOS：Overlay 标题栏与红绿灯让位
 

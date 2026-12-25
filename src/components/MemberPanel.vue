@@ -32,8 +32,19 @@ import { initialsOf } from '../utils/format'
 import MemberManageModal from './MemberManageModal.vue'
 import TeamManageModal from './TeamManageModal.vue'
 
-const emit = defineEmits<{ (e: 'direct-message', id: string): void }>()
-const props = defineProps<{ channel: Channel | null }>()
+const emit = defineEmits<{
+  (e: 'direct-message', id: string): void
+  /** 桌面端：用户点了成员栏头部的「折叠」按钮。由 AppShell 把这一栏收掉。 */
+  (e: 'collapse'): void
+}>()
+const props = defineProps<{
+  channel: Channel | null
+  /**
+   * 是否显示「折叠成员栏」按钮。桌面三栏才给；移动端这一栏是抽屉，
+   * 点遮罩 / 返回手势就关，不需要再放一个折叠按钮。
+   */
+  collapsible?: boolean
+}>()
 
 const channelMembers = computed(() => membersOfChannel(props.channel))
 const humans = computed(() => channelMembers.value.filter(member => member.kind === 'human'))
@@ -191,6 +202,22 @@ async function submitPassword(): Promise<void> {
       >
         <NeumorphismIcon name="users" size="xs" />
         管理成员
+      </NeumorphismButton>
+      <!--
+        桌面端：折叠这一栏（AppShell 收到 collapse 后把第三列收成 0）。
+        移动端不渲染——那边的这一栏本来就是抽屉，点遮罩就关。
+      -->
+      <NeumorphismButton
+        v-if="collapsible"
+        class="member-panel__collapse"
+        variant="ghost"
+        shape="square"
+        :size="26"
+        title="折叠成员栏"
+        aria-label="折叠成员栏"
+        @click="emit('collapse')"
+      >
+        <NeumorphismIcon name="chevrons-right" size="xs" />
       </NeumorphismButton>
     </header>
 
