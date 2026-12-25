@@ -167,6 +167,10 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydownCapture, true)
   mobileQuery.removeEventListener('change', syncMobile)
+  // 还开着的语音识别要掐掉：abort 不会吐结果，也不会再回调 onresult
+  voiceRecognition?.abort()
+  voiceRecognition = null
+  voiceActive.value = false
   // 还有没发出去的附件：把它们的缩略图 object URL 一并释放
   for (const item of pending.value) releasePreview(item)
 })
@@ -324,6 +328,8 @@ async function handleSend(text: string): Promise<void> {
     emit('error', '还有附件正在上传，请稍候再发送')
     return
   }
+  // 发送的同时还在听：先把语音停掉，免得识别结果在 input 被清空后又写回来
+  if (voiceActive.value) stopVoice()
 
   const attachments = pending.value
     .map(item => item.block)
@@ -419,12 +425,154 @@ const hasStreaming = computed(() => {
 
 const placeholder = computed(() => {
   if (!props.connected) return '正在连接实时通道…'
+  if (voiceActive.value) return '正在听…（再点一次麦克风停止）'
   if (replyTo.value !== null) return `回复 ${replyTo.value.senderName}…`
   // 手机输入槽只有一行的宽度：原来的长提示（含键盘说明）会在第一行就被裁掉，
   // 换成系统输入框式的短占位；@ 提及、粘贴图片等能力不受影响。
   if (isMobile.value) return '输入消息…'
   return '输入消息，Enter 发送，Shift+Enter 换行；@ 可提及成员，可粘贴图片'
 })
+
+// ─────────────────────────── 语音输入 ───────────────────────────
+
+/*
+ * 语音输入 = 浏览器的 Web Speech API（`SpeechRecognition` / `webkitSpeechRecognition`）。
+ *
+ * 为什么只用它、不做别的：能"说话变文字"的唯一免配置路径就是这个 API
+ * （Chrome / Edge / Safari 提供，识别在浏览器厂商的服务里做，本地不需要模型、
+ * 不需要密钥）。**限制要说在前面**：桌面壳（Tauri）的 WebView 没有这个 API ——
+ * macOS 的 WKWebView 不暴露 SpeechRecognition，Windows 的 WebView2 虽然构造
+ * 函数在，但识别被禁（依赖 Google 的私有服务，实测报 network）。所以麦克风按钮
+ * 点了没反应时，别猜是坏了：下面 `voiceUnsupportedMessage` 会直接说清楚。
+ *
+ * 结果怎么进输入框：`voiceBase` 记下"开口之前输入框里已有的文字"，之后每次
+ * `onresult` 都拿 **base + 这次的全部识别结果** 重新拼一遍 input。这样
+ * interim（还在变的中间结果）不会越叠越长，也不会把用户先打的字冲掉。
+ */
+
+/** SpeechRecognition 的最小类型（lib.dom 没有它，各浏览器又都是前缀名）。 */
+interface SpeechRecognitionResultLike {
+  0: { transcript: string }
+  isFinal: boolean
+  length: number
+}
+interface SpeechRecognitionEventLike {
+  resultIndex: number
+  results: { length: number; [index: number]: SpeechRecognitionResultLike }
+}
+interface SpeechRecognitionErrorLike {
+  error: string
+}
+interface SpeechRecognitionLike {
+  lang: string
+  continuous: boolean
+  interimResults: boolean
+  start(): void
+  stop(): void
+  abort(): void
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null
+  onerror: ((event: SpeechRecognitionErrorLike) => void) | null
+  onend: (() => void) | null
+}
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike
+
+function speechRecognitionCtor(): SpeechRecognitionCtor | null {
+  const w = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor
+    webkitSpeechRecognition?: SpeechRecognitionCtor
+  }
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null
+}
+
+const voiceActive = ref(false)
+let voiceRecognition: SpeechRecognitionLike | null = null
+/** 开口之前输入框里已有的文字（识别结果只追加在它后面） */
+let voiceBase = ''
+
+const VOICE_UNSUPPORTED =
+  '当前环境没有语音识别（桌面壳的 WebView 不提供 SpeechRecognition）。' +
+  '可用：① 浏览器打开 web 版（Chrome / Edge / Safari）；② macOS 在输入框连按两次 Fn 用系统听写。'
+
+/** SpeechRecognition 的 error 码 → 人话 */
+function voiceErrorMessage(code: string): string {
+  switch (code) {
+    case 'not-allowed':
+    case 'service-not-allowed':
+      return '麦克风或语音识别的权限被拒绝了：到系统 / 浏览器设置里允许这个应用的麦克风权限后再试'
+    case 'audio-capture':
+      return '没有找到可用的麦克风'
+    case 'network':
+      return '语音识别服务连不上（浏览器的语音识别走厂商的在线服务，离线或打不通时就会这样）'
+    case 'language-not-supported':
+      return '这个浏览器不支持当前语言的语音识别'
+    case 'no-speech':
+      return '没听到声音，再试一次'
+    default:
+      return `语音识别失败了（${code}）`
+  }
+}
+
+function stopVoice(): void {
+  // stop() 之后浏览器会先吐最后一条 result，再触发 onend → 那里把状态清掉
+  voiceRecognition?.stop()
+}
+
+function toggleVoice(): void {
+  if (voiceActive.value) {
+    stopVoice()
+    return
+  }
+  const Ctor = speechRecognitionCtor()
+  if (Ctor === null) {
+    toast.addToast({ message: VOICE_UNSUPPORTED, type: 'info' })
+    return
+  }
+
+  let recognition: SpeechRecognitionLike
+  try {
+    recognition = new Ctor()
+  } catch {
+    toast.addToast({ message: VOICE_UNSUPPORTED, type: 'info' })
+    return
+  }
+
+  // 识别语言跟着界面语言（`navigator.language`），中文环境固定 zh-CN
+  recognition.lang = navigator.language.toLowerCase().startsWith('zh') ? 'zh-CN' : navigator.language
+  recognition.continuous = true
+  recognition.interimResults = true
+
+  voiceBase = input.value
+  recognition.onresult = event => {
+    let heard = ''
+    for (let i = 0; i < event.results.length; i += 1) {
+      const result = event.results[i]
+      if (result !== undefined) heard += result[0].transcript
+    }
+    const sep = voiceBase !== '' && !/\s$/.test(voiceBase) && heard !== '' ? ' ' : ''
+    input.value = `${voiceBase}${sep}${heard}`
+  }
+  recognition.onerror = event => {
+    // aborted 是我们自己 stop() 带来的，不算错
+    if (event.error === 'aborted') return
+    toast.addToast({ message: voiceErrorMessage(event.error), type: 'error' })
+  }
+  recognition.onend = () => {
+    voiceActive.value = false
+    if (voiceRecognition === recognition) voiceRecognition = null
+  }
+
+  try {
+    recognition.start()
+  } catch (cause) {
+    toast.addToast({
+      message: cause instanceof Error ? cause.message : '语音识别启动失败',
+      type: 'error',
+    })
+    return
+  }
+  voiceRecognition = recognition
+  voiceActive.value = true
+}
 </script>
 
 <template>
@@ -523,6 +671,20 @@ const placeholder = computed(() => {
             @click="handleCancel"
           >
             <NeumorphismIcon name="close" size="sm" />
+          </NeumorphismButton>
+          <NeumorphismButton
+            class="composer-bar__mic"
+            :class="{ 'composer-bar__mic--listening': voiceActive }"
+            variant="raised"
+            shape="square"
+            :size="44"
+            :pressed="voiceActive"
+            :title="voiceActive ? '停止语音输入' : '语音输入（说一句话，转成文字填进输入框）'"
+            :aria-label="voiceActive ? '停止语音输入' : '语音输入'"
+            :disabled="!connected"
+            @click="toggleVoice"
+          >
+            <NeumorphismIcon name="mic" size="sm" />
           </NeumorphismButton>
           <NeumorphismButton
             class="composer-bar__attach"
@@ -658,6 +820,7 @@ const placeholder = computed(() => {
 
   // 附件 / 停止键：与卡片同表面色，靠双向柔影凸起（同一块面上的压键）
   .composer-bar .composer-bar__attach,
+  .composer-bar .composer-bar__mic,
   .composer-bar .composer-bar__stop {
     background-color: var(--nm-surface-raised);
   }
@@ -769,7 +932,8 @@ const placeholder = computed(() => {
 //  在样式里再写一遍高度，就会出现"改了 prop 忘了改 CSS"的漂移。
 // ---------------------------------------------------------------
 .composer-bar__stop,
-.composer-bar__attach {
+.composer-bar__attach,
+.composer-bar__mic {
   flex: none;
 }
 
@@ -808,7 +972,7 @@ const placeholder = computed(() => {
 // 第二行：附件靠左、发送靠右（margin-right:auto 吃掉中间的空位）。
 // 只限桌面窄窗 —— 手机端是单行贴底，不吃这条。
 @media (min-width: 769px) and (max-width: 1150px) {
-  .composer-bar .composer-bar__attach {
+  .composer-bar .composer-bar__mic {
     margin-right: auto;
   }
 }
@@ -965,6 +1129,7 @@ const placeholder = computed(() => {
   }
 
   .composer-bar .composer-bar__attach,
+  .composer-bar .composer-bar__mic,
   .composer-bar .composer-bar__stop {
     background: var(--nm-surface-color);
     color: var(--nm-text-secondary);
@@ -988,6 +1153,42 @@ const placeholder = computed(() => {
     background: var(--nm-surface-color);
     color: var(--nm-text-disabled);
     box-shadow: relief.$well;
+  }
+}
+
+/*
+ * 语音输入录音中：主色描边 + 呼吸。新拟态不靠颜色堆砌，这里只加一圈主色细边
+ * 和一个很轻的呼吸（与消息流里的流式呼吸点同一个节奏），让人一眼看出"还在听"。
+ */
+/*
+ * 选择器比上面那两个按钮配方都长：`NeumorphismButton` 自己的
+ * `.nm-button--raised[data-v-…]` 与 `:hover` 的 box-shadow 会按源码顺序压过后写的
+ * 单类选择器（实测第一版就输给了它），所以这里把 `.composer-bar` 也带上，
+ * 并同样覆盖 :hover —— 悬停时那一圈主色描边不能消失。
+ */
+.composer-bar .composer-bar__mic.composer-bar__mic--listening,
+.composer-bar .composer-bar__mic.composer-bar__mic--listening:hover {
+  color: var(--nm-accent-text);
+  box-shadow:
+    0 0 0 1.5px color-mix(in srgb, var(--nm-accent-text) 55%, transparent),
+    2px 2px 6px var(--nm-shadow-dark),
+    -2px -2px 6px var(--nm-shadow-light);
+  animation: composer-mic-breath 1.3s ease-in-out infinite;
+}
+
+@keyframes composer-mic-breath {
+  0%,
+  100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-bar__mic--listening {
+    animation: none;
   }
 }
 

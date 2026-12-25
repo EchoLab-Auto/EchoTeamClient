@@ -32,6 +32,7 @@ graph LR
 | 附件上传中 | `pending[*].uploading` | 选文件 / 粘贴图片 → `uploadFile(file)` | 上传完成 → 变成 chip；失败 → toast + 移除该项 |
 | 有流式消息 | `hasStreaming`（当前频道最后一条仍是 `streaming`） | Agent 开始流式输出 | 流式结束 / 点「停止」→ `cancel` |
 | 已连接 / 未连接 | `props.connected` | 见 [connection.md](./connection.md) | — |
+| 语音输入中 | `voiceActive` | 点麦克风按钮 → `toggleVoice()`（`SpeechRecognition.start()`） | 再点一次 → `stopVoice()`；识别自己 `onend`；发送时也会先停 |
 
 关键规则：
 
@@ -41,7 +42,17 @@ graph LR
 - 发送前置条件：`pending` 里不能有还在上传的（否则横幅「还有附件正在上传，请稍候再发送」）；`body === '' && attachments.length === 0` 直接不发。
 - **乐观发送**：先 `addLocalMessage(...)`（`delivery` 记 `'sending'`），再 `realtime.send(...)`；返回 `false` → `markSendFailed(clientMsgId)` → 该条消息显示「发送失败」并弹横幅。
 - 加密频道：`encryptBlocks()` 后**不带明文 `text` 字段**（服务端会拒）；本地乐观消息也用加密后的块。
-- 占位文案四态：未连接「正在连接实时通道…」/ 回复中「回复 {name}…」/ 移动端「输入消息…」/ 桌面长提示。
+- 占位文案五态：未连接「正在连接实时通道…」/ 语音输入中「正在听…（再点一次麦克风停止）」/ 回复中「回复 {name}…」/ 移动端「输入消息…」/ 桌面长提示。
+
+### 语音输入（麦克风按钮）
+
+用浏览器的 **Web Speech API**（`SpeechRecognition` / `webkitSpeechRecognition`）：点一下开始听（`continuous = true`、`interimResults = true`，`lang` 跟 `navigator.language`，中文环境固定 `zh-CN`），再说的话就实时填进输入框；再点一下停止。
+
+- `voiceBase` 记"开口之前输入框里已有的文字"，每次 `onresult` 都拿 `voiceBase + 全部识别结果` 重新拼 `input` —— interim 不会越叠越长，也不会冲掉先打的字。
+- 识别中：按钮加 `composer-bar__mic--listening`（主色描边 + 呼吸）、`aria-pressed = true`、占位换「正在听…」。
+- 出错按 `error` 码翻人话：`not-allowed`/`service-not-allowed`（权限被拒）、`audio-capture`（没麦克风）、`network`（连不上识别服务）、`language-not-supported`、`no-speech`；`aborted` 是我们自己停的，不算错。
+- **可用性边界**：`SpeechRecognition` 只有浏览器（Chrome / Edge / Safari）有；桌面壳的 WebView（macOS WKWebView、Windows WebView2、Linux WebKitGTK）不提供这个 API → 点麦克风会 toast 说明，并提示改用 web 版或 macOS 系统听写。按钮始终在（不做 `v-if` 隐藏），否则用户只会觉得"功能没做"。
+- 发送时若还在听：先 `stopVoice()` 再清空 `input`，免得识别结果写回空输入框。
 
 ### 输入区的视觉层次（桌面 ≥ 769px）
 
