@@ -292,10 +292,22 @@ async function submitPassword(): Promise<void> {
               </span>
               <span class="agent__username">@{{ agent.username }}</span>
             </div>
+            <!--
+              私聊入口放在名字行最右，不单独占一行。
+              Agent 卡片是 flex 列，按钮以前是它的直接子节点 —— 默认 stretch
+              被拉成整行宽（实测 247px），把卡片撑高、看着像个大横条。
+            -->
+            <button
+              v-if="!agent.disabled && me?.role !== 'guest'"
+              type="button"
+              class="dm-action"
+              :aria-label="`私聊 ${agent.display_name}`"
+              :title="`私聊 ${agent.display_name}`"
+              @click="emit('direct-message', agent.id)"
+            >
+              私聊
+            </button>
           </div>
-
-          <button v-if="!agent.disabled && me?.role !== 'guest'" type="button" class="dm-action"
-            :aria-label="`私聊 ${agent.display_name}`" @click="emit('direct-message', agent.id)">私聊</button>
           <p v-if="agent.agent?.description" class="agent__desc">{{ agent.agent.description }}</p>
 
           <div class="agent__caps">
@@ -639,9 +651,41 @@ async function submitPassword(): Promise<void> {
     font-weight: 600;
   }
 }
+/*
+ * 私聊入口：一枚小胶囊，跟着名字行走（人类行里在名字右边、Agent 卡片里在
+ * 名字行最右）。不再是整行宽的横条 —— 它在页面里的权重只是个快捷动作。
+ */
 .dm-action {
-  flex: none; border: 0; cursor: pointer; color: var(--nm-accent-text);
-  background: var(--nm-surface-color); border-radius: 12px; padding: 6px 10px;
-  @media (max-width: 768px) { min-height: 44px; min-width: 44px; }
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--nm-border-radius-full);
+  background-color: color-mix(in srgb, var(--nm-accent-text) 12%, transparent);
+  color: var(--nm-accent-text);
+  font-size: var(--nm-font-xs);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--nm-transition-fast);
+
+  &:hover {
+    background-color: color-mix(in srgb, var(--nm-accent-text) 22%, transparent);
+  }
+
+  /* 触屏把命中区抬到 44 —— 视觉高度不变（用 ::after 放大，不占布局） */
+  @media (pointer: coarse) {
+    position: relative;
+
+    &::after {
+      content: '';
+      position: absolute;
+      inset: -11px -8px;
+    }
+  }
 }
 </style>

@@ -36,6 +36,13 @@ link: ["overlay-stack | 覆盖层与返回栈"]
   或成员栏头部的折叠按钮（`MemberPanel` 的 `collapse` 事件 → 同一份状态）。
 - 移动端不参与：那一档的成员栏本来就是抽屉，`isMobile` 为真时类名不加、折叠按钮不渲染。
 
+### 成员行与 Agent 卡片的私聊入口
+
+- 人类成员行：`[头像] [名字/@username] …… [私聊] [在线点]`（`dm-action`，一行内）
+- Agent 卡片：`agent__head` 一行里是 `[头像] [名字 + 在线点 / @username] …… [私聊]`（`margin-left: auto` 顶到行尾）
+- `dm-action` 是小胶囊：高 22、`--nm-font-xs`、主色 12% 底 + `--nm-accent-text` 字；触屏用 `::after` 把命中区放大到 44 而不改视觉尺寸
+- 以前它是 Agent 卡片的直接子节点（flex 列 → 默认 stretch），被拉成整行宽 247px，把卡片撑高
+
 ### macOS：Overlay 标题栏与红绿灯让位
 
 `src-tauri/tauri.conf.json` 的窗口设了 `titleBarStyle: Overlay` + `hiddenTitle`：macOS 不再给独立标题栏，网页从窗口最上沿铺下来，三颗窗口按钮（红绿灯）浮在左上角（`trafficLightPosition: {x:16, y:28}`，对齐 56px 顶栏的中线）。
