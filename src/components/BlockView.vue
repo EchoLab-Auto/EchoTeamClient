@@ -76,7 +76,19 @@ function failureOfEncrypted(): string | undefined {
     <span v-else class="block--encrypted__pending">解密中…</span>
   </div>
 
-  <!-- 附件（M2 才会上传，协议已定，先渲染出来） -->
+  <!-- 图片附件：直接显示缩略图，点击在新窗口看原图（Agent 发的图和用户发的图同一条路） -->
+  <a
+    v-else-if="block.type === 'attachment' && block.mime.startsWith('image/')"
+    class="block block--image"
+    :href="attachmentUrl(block.url)"
+    target="_blank"
+    rel="noreferrer"
+    :title="`${block.name}（${block.mime}）`"
+  >
+    <img :src="attachmentUrl(block.url)" :alt="block.name" loading="lazy" />
+  </a>
+
+  <!-- 其他附件：文件卡片（名字 + MIME + 体积，点击下载） -->
   <a
     v-else-if="block.type === 'attachment'"
     class="block block--attachment"
@@ -132,6 +144,23 @@ function failureOfEncrypted(): string | undefined {
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.block--image {
+  display: block;
+  max-width: min(320px, 100%);
+  // 扁平：与文件卡片同一根发丝边，不抢气泡正文
+  border: 1px solid var(--nm-border-color);
+  border-radius: var(--nm-border-radius-sm);
+  overflow: hidden;
+  line-height: 0;
+
+  img {
+    display: block;
+    max-width: 100%;
+    max-height: 360px;
+    object-fit: contain;
+  }
 }
 
 .block--attachment {
