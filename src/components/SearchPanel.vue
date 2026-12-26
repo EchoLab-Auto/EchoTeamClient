@@ -9,8 +9,8 @@
  * 把三者混成一个空面板，用户无法判断「是我还没输够字符」还是「真的没有」。
  *
  * 面板本身不带定位、也不带外框：父组件决定它挂在浮层、弹窗还是侧栏里。
- * 现在是「搜索消息」弹窗（`NeumorphismModal`，和「成员管理」同一套）的 body：
- * 圆角 / 底色 / 阴影 / 标题 / 关闭按钮都由弹窗提供，这里只管输入 + 结果。
+ * 现在是「搜索消息」右侧抽屉（`NeumorphismDrawer`，和设置 / 线程抽屉同款）的 body：
+ * 圆角 / 底色 / 阴影 / 标题 / 关闭按钮都由抽屉提供，这里只管输入 + 结果。
  *
  * 结构类型放在普通 script 块里导出（script setup 不允许 ES 导出），
  * 否则父组件写 handler 时只能自己再抄一遍这些字段。
@@ -291,20 +291,20 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
 
 <style scoped lang="scss">
 /*
- * 弹窗 body 里的搜索面板：没有自己的底色 / 圆角 / 阴影（NeumorphismModal 已经给了）。
- * 上限和「成员管理」的 .manage 同一档（min(64vh, 620px)）——结果多时列表自己滚，
- * 输入框留在顶上不跟着滚。
+ * 抽屉 body 里的搜索面板：没有自己的底色 / 圆角 / 阴影（NeumorphismDrawer 已经给了）。
+ * 撑满抽屉 body 的可用高度（height: 100%）：结果多时只有列表自己滚，输入框留在
+ * 顶上不跟着滚。
  */
 .search-panel {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  max-height: min(64vh, 620px);
+  height: 100%;
   overflow: hidden;
   color: var(--nm-text-primary);
 }
 
-// 弹窗 body 自己已有 24（--nm-spacing-lg）的内边距：这里只留「输入 → 列表」之间的分隔
+// 抽屉 body 自己已有 24（--nm-spacing-xl）的内边距：这里只留「输入 → 列表」之间的分隔
 .search-panel__head {
   display: flex;
   align-items: center;

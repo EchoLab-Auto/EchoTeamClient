@@ -12,7 +12,7 @@
  * TypeScript 的 never 检查拦住（协议升级时编译器直接指出要补哪一支）。
  *
  * 另外这里是少量"跨组件"状态的归属地：
- * - 搜索弹窗（查询、命中、去抖）只有外壳知道怎么切频道 + 高亮消息；
+ * - 搜索抽屉（查询、命中、去抖）只有外壳知道怎么切频道 + 高亮消息；
  * - 编辑弹窗 / 线程抽屉各挂**一份**，由 `messageUi`（stores/messages.ts）驱动，
  *   而不是每条消息各挂一份（几百个 Modal 实例的 Teleport 是纯浪费）。
  */
@@ -20,9 +20,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   NeumorphismAlert,
   NeumorphismButton,
+  NeumorphismDrawer,
   NeumorphismEmpty,
   NeumorphismIcon,
-  NeumorphismModal,
   useToast,
 } from '@echolab-auto/ui-frame'
 import { createChannel, errorMessage, getToken, listAgents, searchMessages } from '../api/http'
@@ -677,7 +677,7 @@ function closeSearch(): void {
 }
 
 /**
- * 选中一条命中：切频道 → 关弹窗 → 滚动到那条消息并闪一下。
+ * 选中一条命中：切频道 → 关抽屉 → 滚动到那条消息并闪一下。
  *
  * 高亮不走 store（以前有个 `messageUi.highlightId`，写了没人读，已删）而是
  * 直接改 DOM：用 `data-message-id` 属性定位，加/摘 `chat-row--flash` /
@@ -1194,15 +1194,15 @@ onBeforeUnmount(() => {
     <NewChannelModal v-model="showNewChannel" :initial-kind="initialKind" @created="handleChannelCreated" />
 
     <!--
-      搜索：和「成员管理」同一套弹出方式——居中弹窗（NeumorphismModal 640），
-      不是右侧抽屉。输入去抖 300ms，选中后切频道并高亮。
+      搜索：从右侧滑入的抽屉（NeumorphismDrawer position="right"，和设置 / 线程抽屉同款），
+      不是居中弹窗。输入去抖 300ms，选中后切频道并高亮。
       destroy-on-close：每次打开重新挂 SearchPanel，输入框的自动聚焦才会重新跑。
     -->
-    <NeumorphismModal
+    <NeumorphismDrawer
       v-model="showSearch"
       title="搜索消息"
-      :size="640"
-      :footer="false"
+      position="right"
+      :width="460"
       destroy-on-close
       @close="closeSearch"
     >
@@ -1215,7 +1215,7 @@ onBeforeUnmount(() => {
         @select="onSearchSelect"
         @close="closeSearch"
       />
-    </NeumorphismModal>
+    </NeumorphismDrawer>
 
     <!-- 编辑：全界面只有一份实例，由 messageUi.editingId 驱动 -->
     <EditMessageModal v-model="editOpen" :message="editingMessage" />
