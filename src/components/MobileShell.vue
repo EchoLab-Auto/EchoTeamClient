@@ -106,7 +106,7 @@ const visible = computed(() => {
   }
 })
 /**
- * 列表要渲染的行。「频道」这一档在有团队挂频道时按「组织（团队）→ 频道」
+ * 列表要渲染的行。「频道」这一档在有子组织挂频道时按「组织（子组织）→ 频道」
  * 分组（与桌面侧栏同源：`stores/teams` 的 `channelTreeRows`）；其它筛选
  * 仍是平铺（未读 / 全部 里还混着单聊，没法套同一棵树）。
  */
@@ -487,7 +487,7 @@ function switchTab(tab: MobileTab): void {
   &[data-kind=private] .row__icon { background: color-mix(in srgb, #9362dc 16%, transparent); }
 }
 .thread-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-/* 「频道」筛选按团队分组时：频道行缩进一级，团队行是分组的标题 */
+/* 「频道」筛选按子组织分组时：频道行缩进一级，子组织行是分组的标题 */
 .thread { padding-left: calc(16px + var(--depth, 0) * 12px); }
 .team-head {
   appearance: none; border: 0; background: transparent; width: 100%;

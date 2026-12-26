@@ -1,24 +1,24 @@
 <script setup lang="ts">
 /**
- * 组织架构：团队（部门）树 + 团队详情。
+ * 组织架构：子组织（部门）树 + 子组织详情。
  *
  * ## 模型对照（对齐飞书）
  *
  * | 飞书 | 这里 |
  * |---|---|
  * | 部门树 | 左侧树，可无限嵌套 |
- * | 部门负责人 | 「负责人」下拉（**不要求**是本团队成员，与飞书一致） |
+ * | 部门负责人 | 「负责人」下拉（**不要求**是本子组织成员，与飞书一致） |
  * | 部门成员 | 「成员」区，多归属：一个人可以同时在多个部门 |
  *
  * ## 三个交互上的取舍
  *
- * **一、移动团队用下拉，不做拖拽。**
+ * **一、移动子组织用下拉，不做拖拽。**
  * 拖拽在树上要处理"拖到自己的后代"（非法）、"拖到滚动区域外自动滚动"、
  * "拖到折叠节点上要不要展开"——每一条都是独立的状态机，而收益只是少点两下。
  * 下拉把非法操作**从交互层面消除**（候选里根本不列自己的后代），比事后报错好。
  *
  * **二、删除前把级联后果说清楚。**
- * 删中间节点会带走整棵子树。确认框里点名"会一并删除 N 个子团队"，而不是
+ * 删中间节点会带走整棵子树。确认框里点名"会一并删除 N 个子组织"，而不是
  * 只说"确定删除吗"——后者让人以为只删这一个。
  *
  * **三、树是拍平 + 缩进渲染，不是递归组件。**
@@ -52,9 +52,9 @@ const open = computed({
 })
 
 /**
- * 当前标签：团队（部门树）与用户组是两套东西——
+ * 当前标签：子组织（部门树）与用户组是两套东西——
  *
- * | | 团队 | 用户组 |
+ * | | 子组织 | 用户组 |
  * |---|---|---|
  * | 形状 | 树，有负责人 | 扁平，无层级 |
  * | 语义 | 组织归属 | 批量授权/通知的对象 |
@@ -78,8 +78,8 @@ const {
   teams,
   loading,
   loadError,
-  rootTeamId,
-  isRootTeam,
+  orgTeamId,
+  isOrgTeam,
   childrenOf,
   collapsed,
   toggleCollapsed,
@@ -144,8 +144,8 @@ watch(
     if (isOpen) {
       draftError.value = ''
       newName.value = ''
-      // 默认挂在根组织下面（根组织是唯一的顶层，不再建平级顶层团队）
-      newParent.value = rootTeamId.value ?? ''
+      // 默认挂在组织下面（组织只有一个，子组织都挂在它下面）
+      newParent.value = orgTeamId.value ?? ''
       void reload()
       void loadSelectedMembers()
       void reloadGroups()
@@ -251,14 +251,11 @@ watch(
         <template v-else>
           <header class="org__detail-head">
             <h3 class="org__detail-title">{{ selected.name }}</h3>
-            <NeumorphismTag v-if="isRootTeam(selected.id)" variant="primary" :size="10" rounded>
-              根组织
-            </NeumorphismTag>
-            <NeumorphismTag v-else-if="selected.parent_id === null" variant="primary" :size="10" rounded>
-              顶层
+            <NeumorphismTag v-if="isOrgTeam(selected.id)" variant="primary" :size="10" rounded>
+              组织
             </NeumorphismTag>
             <NeumorphismButton
-              v-if="canManage && !isRootTeam(selected.id)"
+              v-if="canManage && !isOrgTeam(selected.id)"
               class="org__danger"
               variant="ghost"
               :size="26"
@@ -300,12 +297,13 @@ watch(
                 :model-value="selected.parent_id ?? ''"
                 :size="34"
                 :options="moveOptions"
-                :disabled="!canManage || isRootTeam(selected.id)"
+                :placeholder="isOrgTeam(selected.id) ? '无上级' : '请选择'"
+                :disabled="!canManage || isOrgTeam(selected.id)"
                 @update:model-value="moveTo"
               />
             </div>
-            <p v-if="isRootTeam(selected.id)" class="org__note">
-              根组织是组织本身：不能删除，也不能改上级。
+            <p v-if="isOrgTeam(selected.id)" class="org__note">
+              组织没有上级：不能删除，也不能改上级。
             </p>
             <p v-else-if="selected.parent_id !== null" class="org__note">
               移动的候选里不含它自己与它的下级组织——那些落点会成环。

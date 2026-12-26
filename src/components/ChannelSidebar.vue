@@ -32,7 +32,7 @@ import { countOf } from '../stores/unread'
 import {
   channelTreeRows,
   hasChannelTree,
-  rootTeam,
+  orgTeam,
   toggleTeamCollapsed,
   type ChannelTreeRow,
 } from '../stores/teams'
@@ -40,8 +40,8 @@ import { formatRelativeTime, initialsOf } from '../utils/format'
 import { channelIcon } from '../utils/channel'
 
 /**
- * 「频道」组要渲染的行：有团队挂频道时按「组织（团队）→ 频道」树形分组
- * （团队可折叠、逐级缩进）；一个团队都没挂上时退回改版前的平铺列表。
+ * 「频道」组要渲染的行：有子组织挂频道时按「组织（子组织）→ 频道」树形分组
+ * （子组织可折叠、逐级缩进）；一个子组织都没挂上时退回改版前的平铺列表。
  */
 const channelRows = computed<ChannelTreeRow[]>(() =>
   hasChannelTree.value
@@ -71,14 +71,15 @@ const workspaceName = computed(() => session.workspace?.name ?? 'EchoTeam')
 const me = computed(() => session.me)
 
 /**
- * 侧栏顶部那块显示**根组织**（团队树顶层团队）——它是这个组织的身份，
- * 不是普通团队：树里不再重复出现它，直属频道和子团队直接从它下面起步。
- * 没有团队时退回显示工作区。
+ * 侧栏顶部那块显示**组织**（子组织树里没有上级的那一个）——层级是
+ * 「组织 → 子组织 → 频道」：组织在顶部，子组织可堆叠，频道挂在子组织下面。
+ * 组织这一行不在树里重复出现，直属频道和子组织直接从它下面起步。
+ * 没有组织时退回显示工作区。
  */
-const orgName = computed(() => rootTeam.value?.name ?? workspaceName.value)
+const orgName = computed(() => orgTeam.value?.name ?? workspaceName.value)
 const orgDesc = computed(() => {
-  const root = rootTeam.value
-  if (root !== null) return root.description || '根组织'
+  const team = orgTeam.value
+  if (team !== null) return team.description || '组织'
   return session.workspace?.description || 'Agent 也是一等成员'
 })
 
@@ -146,7 +147,7 @@ function channelHint(channel: Channel): string {
       <div class="sidebar__group">
         <span class="sidebar__group-title">频道</span>
         <template v-for="row in channelRows" :key="row.kind === 'team' ? `team:${row.id}` : row.channel.id">
-          <!-- 团队行：组织层（L0）。可折叠，缩进看层级（子团队缩一级） -->
+          <!-- 子组织行：组织层（L0）。可折叠，缩进看层级（子组织缩一级） -->
           <button
             v-if="row.kind === 'team'"
             type="button"
@@ -165,7 +166,7 @@ function channelHint(channel: Channel): string {
             <span class="team-row__name">{{ row.name }}</span>
             <span class="team-row__count">{{ row.channelCount }}</span>
           </button>
-          <!-- 频道行：群聊层（L1）。挂在 team_id 指向的那个团队下面 -->
+          <!-- 频道行：群聊层（L1）。挂在 team_id 指向的那个子组织下面 -->
           <button
             v-else
             type="button"
@@ -371,7 +372,7 @@ function channelHint(channel: Channel): string {
   color: var(--nm-text-disabled);
 }
 
-/* 团队行（组织层 L0）：比频道行矮一档、字更小——它是「分组标题」不是会话。
+/* 子组织行（组织层 L0）：比频道行矮一档、字更小——它是「分组标题」不是会话。
    整行可点 = 折叠 / 展开。缩进按 depth 逐级 12px（与频道行同一套）。 */
 .team-row {
   appearance: none;
@@ -425,7 +426,7 @@ function channelHint(channel: Channel): string {
   gap: var(--et-gap-inline);
   width: 100%;
   min-height: 32px;
-  /* 缩进：depth 0 = 平铺列表 / 未分组；每深一级 +12（与团队行同一套） */
+  /* 缩进：depth 0 = 平铺列表 / 未分组；每深一级 +12（与子组织行同一套） */
   padding: 0 var(--et-pad-row) 0 calc(var(--et-pad-row) + var(--depth, 0) * 12px);
   border-radius: var(--nm-border-radius-sm);
   color: var(--nm-text-secondary);

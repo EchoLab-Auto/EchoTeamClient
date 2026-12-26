@@ -5,7 +5,7 @@ import { nextTick, ref } from 'vue'
  *
  * ## 为什么是栈
  *
- * 组织管理是三层页面（看板列表点进去 → 团队详情 → 选负责人 / 选上级 / 加成员），
+ * 组织管理是三层页面（看板列表点进去 → 子组织详情 → 选负责人 / 选上级 / 加成员），
  * 不用弹窗（手机上弹窗把 390px 再切一刀，之前那个 820px 的两栏弹窗在手机上
  * 详情栏只剩 66px 宽）。
  *
@@ -15,11 +15,11 @@ import { nextTick, ref } from 'vue'
  *
  * ## 屏幕种类
  *
- * - `team` / `group`：团队 / 用户组详情
- * - `new-team` / `new-group`：新建（new-team 带 parentId：从详情页「新建子团队」
+ * - `team` / `group`：子组织 / 用户组详情
+ * - `new-team` / `new-group`：新建（new-team 带 parentId：从详情页「新建子组织」
  *   进去时上级已定；从列表「＋」进去时 parentId 为 null，上级可以再选）
  * - `pick-lead` / `pick-parent` / `pick-team-member` / `pick-group-member`：选择器。
- *   `pick-parent` 的 teamId 为 null 表示「给新建的团队选上级」（选完写回 newParent）
+ *   `pick-parent` 的 teamId 为 null 表示「给新建的子组织选上级」（选完写回 newParent）
  */
 export type OrgScreen =
   | { name: 'team'; id: string }
@@ -44,7 +44,7 @@ export function popOrg(): void {
   orgStack.value = orgStack.value.slice(0, -1)
 }
 
-/** 把栈顶换成另一个屏幕（深度不变）——例如「新建团队」成功后换成新团队的详情。 */
+/** 把栈顶换成另一个屏幕（深度不变）——例如「新建子组织」成功后换成新子组织的详情。 */
 export function replaceOrg(screen: OrgScreen): void {
   if (orgStack.value.length === 0) {
     orgStack.value = [screen]

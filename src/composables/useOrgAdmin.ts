@@ -1,5 +1,5 @@
 /**
- * 组织架构（团队树 + 用户组）的状态与动作。
+ * 组织架构（子组织树 + 用户组）的状态与动作。
  *
  * ## 为什么抽出来
  *
@@ -9,8 +9,8 @@
  * - 手机：`OrgManagePage.vue`（三层页面：列表 → 详情 → 选择器）
  *
  * 两套布局的**形状**完全不同（一个是并排两栏，一个是逐层下钻），但底下的
- * 判断——"哪些团队能当上级（要排除自己与后代）"、"删这个团队会级联删几个"、
- * "谁还不在这个团队里"——必须只有一份。各写一份的话，过两轮就会出现
+ * 判断——"哪些子组织能当上级（要排除自己与后代）"、"删这个子组织会级联删几个"、
+ * "谁还不在这个子组织里"——必须只有一份。各写一份的话，过两轮就会出现
  * "手机上能选、桌面上选不了"这种漂移。
  *
  * ## 约定
@@ -51,30 +51,31 @@ export interface ToastSink {
 export function useOrgAdmin(toast: ToastSink) {
   const me = computed(() => session.me)
   const canManage = computed(() => me.value?.role === 'owner' || me.value?.role === 'admin')
-  /** 组织里全部成员（团队成员的候选池）。 */
+  /** 组织里全部成员（子组织成员的候选池）。 */
   const allMembers = computed<Member[]>(() => channelState.members)
 
-  // ─────────────────────────── 团队数据 ───────────────────────────
+  // ─────────────────────────── 子组织数据 ───────────────────────────
 
   const teams = ref<TeamView[]>([])
   const loading = ref(false)
   const loadError = ref('')
 
   /**
-   * 根组织：顶层团队里最早创建的那一个（与侧栏 `stores/teams.rootTeam`
-   * 同一口径）。它是组织本身，不是普通团队：不能删、不能改上级。
+   * 组织：子组织里没有上级的那一个（与侧栏 `stores/teams.orgTeam` 同一口径）。
+   * 层级是「组织 → 子组织 → 频道」：组织是顶层，下面是可堆叠的子组织。
+   * 它不能删、不能改上级。
    */
-  const rootTeamId = computed<string | null>(() => {
+  const orgTeamId = computed<string | null>(() => {
     const tops = teams.value.filter(team => team.parent_id === null)
     if (tops.length === 0) return null
     return [...tops].sort((a, b) => a.created_at - b.created_at || a.position - b.position)[0]?.id ?? null
   })
 
-  function isRootTeam(id: string | null | undefined): boolean {
-    return id != null && id === rootTeamId.value
+  function isOrgTeam(id: string | null | undefined): boolean {
+    return id != null && id === orgTeamId.value
   }
 
-  /** `id → 子团队`（已按 position 排好）。 */
+  /** `id → 子组织`（已按 position 排好）。 */
   const childrenOf = computed<Map<string | null, TeamView[]>>(() => {
     const map = new Map<string | null, TeamView[]>()
     for (const team of teams.value) {
@@ -89,7 +90,7 @@ export function useOrgAdmin(toast: ToastSink) {
     return map
   })
 
-  /** 折叠的团队 id。默认全展开——组织树通常不大，藏着反而要点开。 */
+  /** 折叠的子组织 id。默认全展开——组织树通常不大，藏着反而要点开。 */
   const collapsed = ref<Set<string>>(new Set())
 
   function toggleCollapsed(id: string): void {
@@ -117,7 +118,7 @@ export function useOrgAdmin(toast: ToastSink) {
     () => teams.value.find(team => team.id === selectedId.value) ?? null,
   )
 
-  /** 某团队的**全部**后代 id（含间接）。用于"移动"候选的排除与删除确认的计数。 */
+  /** 某子组织的**全部**后代 id（含间接）。用于"移动"候选的排除与删除确认的计数。 */
   function descendantsOf(id: string): string[] {
     const out: string[] = []
     const stack = [id]
@@ -151,8 +152,8 @@ export function useOrgAdmin(toast: ToastSink) {
     loadError.value = ''
     try {
       teams.value = await listTeams()
-      // 选中的团队可能已被别处删掉
-      // 同一份团队表同步进侧栏的 store：组织管理里改了团队（改名 / 移动 /
+      // 选中的子组织可能已被别处删掉
+      // 同一份子组织表同步进侧栏的 store：组织管理里改了子组织（改名 / 移动 /
       // 删除）后，侧栏的分组要立刻跟着变
       setTeams(teams.value)
       if (selectedId.value !== null && !teams.value.some(t => t.id === selectedId.value)) {
@@ -161,8 +162,8 @@ export function useOrgAdmin(toast: ToastSink) {
       if (selectedId.value === null && teams.value.length > 0) {
         selectedId.value = teams.value[0]!.id
       }
-      // 新建团队的默认上级：根组织（根组织是唯一的顶层，不再建平级顶层团队）
-      if (newParent.value === '' && rootTeamId.value !== null) newParent.value = rootTeamId.value
+      // 新建子组织的默认上级：组织（组织只有一个，新子组织都挂在它下面）
+      if (newParent.value === '' && orgTeamId.value !== null) newParent.value = orgTeamId.value
     } catch (cause) {
       loadError.value = errorMessage(cause)
     } finally {
@@ -170,7 +171,7 @@ export function useOrgAdmin(toast: ToastSink) {
     }
   }
 
-  // ─────────────────────────── 选中团队的成员 ───────────────────────────
+  // ─────────────────────────── 选中子组织的成员 ───────────────────────────
 
   const teamMembers = ref<Member[]>([])
   const membersLoading = ref(false)
@@ -192,7 +193,7 @@ export function useOrgAdmin(toast: ToastSink) {
     }
   }
 
-  // ─────────────────────────── 新建团队 ───────────────────────────
+  // ─────────────────────────── 新建子组织 ───────────────────────────
 
   const newName = ref('')
   const newParent = ref('')
@@ -200,10 +201,10 @@ export function useOrgAdmin(toast: ToastSink) {
   const draftError = ref('')
 
   /**
-   * 「建在哪个团队下面」的候选：全部团队。
+   * 「建在哪个组织下面」的候选：全部子组织（含组织自己）。
    *
-   * 不再有「顶层团队」这一项——根组织是唯一的顶层，新团队只能挂在某个
-   * 团队下面（不选时默认挂到根组织）。
+   * 没有「顶层」这一项——组织只有一个，新子组织只能挂在组织或某个子组织
+   * 下面（不选时默认挂到组织）。
    */
   const parentOptions = computed(() => teams.value.map(team => ({
     label: `${'　'.repeat(depthOf(team.id))}${team.name}`,
@@ -222,13 +223,13 @@ export function useOrgAdmin(toast: ToastSink) {
     try {
       const created = await createTeam({
         name,
-        // 没选上级 → 挂到根组织下面（不建第二个顶层团队）
-        parent_id: newParent.value === '' ? rootTeamId.value : newParent.value,
+        // 没选上级 → 挂到组织下面
+        parent_id: newParent.value === '' ? orgTeamId.value : newParent.value,
       })
       newName.value = ''
       await reload()
       selectedId.value = created.id
-      // 建完把上级展开，否则新团队藏在折叠节点里看不见
+      // 建完把上级展开，否则新子组织藏在折叠节点里看不见
       if (created.parent_id !== null) {
         const next = new Set(collapsed.value)
         next.delete(created.parent_id)
@@ -242,7 +243,7 @@ export function useOrgAdmin(toast: ToastSink) {
     }
   }
 
-  // ─────────────────────────── 编辑选中团队 ───────────────────────────
+  // ─────────────────────────── 编辑选中子组织 ───────────────────────────
 
   const editName = ref('')
   const editDescription = ref('')
@@ -257,11 +258,11 @@ export function useOrgAdmin(toast: ToastSink) {
   }
 
   /*
-   * 选中的团队一变（换 id、或 reload 之后拿到新对象）就重置草稿并拉成员。
+   * 选中的子组织一变（换 id、或 reload 之后拿到新对象）就重置草稿并拉成员。
    *
    * 这里盯的是 `selected`（由 teams 派生的对象）而不是 `selectedId`：手机端的
    * 详情页会先设 selectedId 再 reload()——那一刻 teams 还是空的，`selected`
-   * 仍是 null；等 reload 回来才真的变成那个团队。只盯 selectedId 的话这次变化
+   * 仍是 null；等 reload 回来才真的变成那个子组织。只盯 selectedId 的话这次变化
    * 就漏掉了，成员区会一直空着。
    */
   watch(selected, team => {
@@ -296,7 +297,7 @@ export function useOrgAdmin(toast: ToastSink) {
     }
   }
 
-  /** 负责人候选：全部成员（服务端允许负责人不在本团队，与飞书一致）。 */
+  /** 负责人候选：全部成员（服务端允许负责人不在本子组织，与飞书一致）。 */
   const leadOptions = computed(() => [
     { label: '（未指定）', value: '' },
     ...allMembers.value.map(member => ({
@@ -321,12 +322,12 @@ export function useOrgAdmin(toast: ToastSink) {
   /**
    * 移动候选：排除自己与自己的全部后代（那些落点必然成环）。
    *
-   * 根组织不能改上级（它没有上级）；其它团队也不能移成顶层——根组织是
-   * 唯一的顶层，所以候选里没有「顶层团队」这一项。
+   * 组织没有上级、也不能改上级；其它子组织必须挂在组织或某个子组织下面
+   * （没有「顶层」这一项）。
    */
   const moveOptions = computed(() => {
     const team = selected.value
-    if (team === null || isRootTeam(team.id)) return []
+    if (team === null || isOrgTeam(team.id)) return []
     const banned = new Set<string>([team.id, ...descendantsOf(team.id)])
     return teams.value
       .filter(candidate => !banned.has(candidate.id))
@@ -338,7 +339,7 @@ export function useOrgAdmin(toast: ToastSink) {
 
   async function moveTo(value: string | number | (string | number)[] | undefined): Promise<void> {
     const team = selected.value
-    if (team === null || isRootTeam(team.id)) return
+    if (team === null || isOrgTeam(team.id)) return
     const parentId = typeof value === 'string' ? value : ''
     if (parentId === '') return
     if ((team.parent_id ?? '') === parentId) return
@@ -351,9 +352,9 @@ export function useOrgAdmin(toast: ToastSink) {
     }
   }
 
-  // ─────────────────────────── 团队成员 ───────────────────────────
+  // ─────────────────────────── 子组织成员 ───────────────────────────
 
-  /** 还没在本团队里的人（候选）。 */
+  /** 还没在本子组织里的人（候选）。 */
   const addableMembers = computed(() => {
     const present = new Set(teamMembers.value.map(member => member.id))
     return allMembers.value
@@ -379,7 +380,7 @@ export function useOrgAdmin(toast: ToastSink) {
     }
   }
 
-  /** 直接把某个成员加进当前选中的团队（手机端选择器用）。 */
+  /** 直接把某个成员加进当前选中的子组织（手机端选择器用）。 */
   async function addMemberById(memberId: string): Promise<boolean> {
     const team = selected.value
     if (team === null || memberId === '') return false
@@ -408,7 +409,7 @@ export function useOrgAdmin(toast: ToastSink) {
 
   // ─────────────────────────── 用户组 ───────────────────────────
   //
-  // 与团队那一侧刻意保持结构相似（左上列表 + 右侧详情），但语义完全不同：
+  // 与子组织那一侧刻意保持结构相似（左上列表 + 右侧详情），但语义完全不同：
   // 没有层级、没有负责人、名称全组织唯一、删除不级联。共用一套 UI 只是省了
   // 一点样式，逻辑上没有任何可复用的判断。
 
@@ -598,7 +599,7 @@ export function useOrgAdmin(toast: ToastSink) {
     }
   }
 
-  // ─────────────────────────── 删除团队 ───────────────────────────
+  // ─────────────────────────── 删除子组织 ───────────────────────────
 
   const confirmingDelete = ref(false)
   const deleteBusy = ref(false)
@@ -616,8 +617,8 @@ export function useOrgAdmin(toast: ToastSink) {
   function askDelete(): void {
     const team = selected.value
     if (team === null) return
-    if (isRootTeam(team.id)) {
-      toast.addToast({ message: '根组织不能删除', type: 'error' })
+    if (isOrgTeam(team.id)) {
+      toast.addToast({ message: '组织不能删除', type: 'error' })
       return
     }
     pendingDelete.value = team
@@ -648,7 +649,7 @@ export function useOrgAdmin(toast: ToastSink) {
     }
   }
 
-  /** 某个团队当前选中的团队的子团队数（手机详情页的"删除"二次确认文案用）。 */
+  /** 某个子组织当前选中的子组织的子组织数（手机详情页的"删除"二次确认文案用）。 */
   function descendantCountOf(id: string): number {
     return descendantsOf(id).length
   }
@@ -656,12 +657,12 @@ export function useOrgAdmin(toast: ToastSink) {
   return {
     canManage,
     allMembers,
-    // 团队
+    // 子组织
     teams,
     loading,
     loadError,
-    rootTeamId,
-    isRootTeam,
+    orgTeamId,
+    isOrgTeam,
     childrenOf,
     collapsed,
     toggleCollapsed,
@@ -723,7 +724,7 @@ export function useOrgAdmin(toast: ToastSink) {
     confirmingGroupDelete,
     deleteGroupBusy,
     runDeleteGroup,
-    // 删除团队
+    // 删除子组织
     confirmingDelete,
     deleteBusy,
     pendingDelete,

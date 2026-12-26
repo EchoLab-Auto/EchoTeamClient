@@ -1,22 +1,22 @@
 <script setup lang="ts">
 /**
- * 频道设置：改名 / 改主题 / 归属团队 / 按团队同步成员。
+ * 频道设置：改名 / 改主题 / 归属子组织 / 按子组织同步成员。
  *
  * ## 为什么需要这个弹窗
  *
  * 在此之前客户端**没有任何频道编辑入口**——用户改不了频道名，也看不到频道
- * 属于哪个团队。而"频道归属团队"这件事只有在频道这一侧设置才自然：用户是在
- * "这个频道该怎么归置"的语境里做决定，不是在"这个团队有哪些频道"里。
+ * 属于哪个子组织。而"频道归属子组织"这件事只有在频道这一侧设置才自然：用户是在
+ * "这个频道该怎么归置"的语境里做决定，不是在"这个子组织有哪些频道"里。
  *
- * ## 归属团队只是标签
+ * ## 归属子组织只是标签
  *
- * 选了团队**不会**改变谁能看这个频道：私有频道仍然是"谁在成员列表里谁能看"。
- * 唯一的影响是一个**手动触发**的动作——「把团队成员加进来」，只加不删、只跑
+ * 选了子组织**不会**改变谁能看这个频道：私有频道仍然是"谁在成员列表里谁能看"。
+ * 唯一的影响是一个**手动触发**的动作——「把子组织成员加进来」，只加不删、只跑
  * 一次。这样：
  *
- * - 不会因为"把他拉进团队"就让他读到三个月前的讨论（那是权限扩大）；
- * - 不会因为"把他移出团队"就让他失去这个频道（那是权限缩小）；
- * - 也不存在"团队成员变了、频道成员该跟着变多少"这种没有正确答案的同步。
+ * - 不会因为"把他拉进子组织"就让他读到三个月前的讨论（那是权限扩大）；
+ * - 不会因为"把他移出子组织"就让他失去这个频道（那是权限缩小）；
+ * - 也不存在"子组织成员变了、频道成员该跟着变多少"这种没有正确答案的同步。
  */
 import { computed, ref, watch } from 'vue'
 import {
@@ -66,7 +66,7 @@ const canManage = computed(() => {
  *
  * `props.channel` 是父组件传给我们的那次快照。`updateChannel` 成功后
  * `upsertChannel` 会**替换 store 数组里的元素**，而 props 里那份引用还指着
- * 旧对象——不换成本地副本的话，选完团队弹窗里仍显示"不归属任何团队"，
+ * 旧对象——不换成本地副本的话，选完子组织弹窗里仍显示"不归属任何子组织"，
  * 用户会以为操作没生效。
  */
 const current = ref<Channel | null>(null)
@@ -128,7 +128,7 @@ async function save(): Promise<void> {
   }
 }
 
-// ─────────────────────────── 归属团队 ───────────────────────────
+// ─────────────────────────── 归属子组织 ───────────────────────────
 
 const teams = ref<TeamView[]>([])
 const teamsError = ref('')
@@ -144,7 +144,7 @@ async function reloadTeams(): Promise<void> {
 }
 
 const teamOptions = computed<NeumorphismSelectOption[]>(() => [
-  { label: '（不归属任何团队）', value: '' },
+  { label: '（不归属任何子组织）', value: '' },
   ...teams.value.map(team => ({ label: team.name, value: team.id })),
 ])
 
@@ -193,7 +193,7 @@ async function toggleReadonly(value: boolean): Promise<void> {
 
 // ─────────────────────────── 授权 ───────────────────────────
 //
-// 三种主体共用一套 UI：成员 / 团队 / 用户组。判定逻辑完全一样（"这个人是否
+// 三种主体共用一套 UI：成员 / 子组织 / 用户组。判定逻辑完全一样（"这个人是否
 // 属于该主体"），所以界面上也没有必要做成三块。
 //
 // 授权是**并集**：加了授权只是额外放行，"频道成员"那条老路一点没变。
@@ -234,14 +234,14 @@ watch(
   },
 )
 
-/** 主体候选：`成员 / 团队 / 用户组` 三组拼成一个扁平列表。 */
+/** 主体候选：`成员 / 子组织 / 用户组` 三组拼成一个扁平列表。 */
 const subjectOptions = computed<NeumorphismSelectOption[]>(() => [
   ...channelState.members.map(member => ({
     label: `成员 · ${member.display_name}（@${member.username}）`,
     value: `member:${member.id}`,
   })),
   ...teams.value.map(team => ({
-    label: `团队 · ${team.name}`,
+    label: `子组织 · ${team.name}`,
     value: `team:${team.id}`,
   })),
   ...groups.value.map(group => ({
@@ -297,7 +297,7 @@ async function revoke(grant: ChannelGrantView): Promise<void> {
 
 const SUBJECT_LABEL: Record<string, string> = {
   member: '成员',
-  team: '团队',
+  team: '子组织',
   group: '用户组',
 }
 
@@ -313,7 +313,7 @@ const syncing = ref(false)
 const syncMessage = ref('')
 
 /**
- * 「把团队成员加进来」是否可用。
+ * 「把子组织成员加进来」是否可用。
  *
  * 三种情况下服务端会明确拒绝，界面上先灰掉并说明原因——省一次必然失败的
  * 往返，也让用户知道**为什么**不行（而不是点了才看到一个错误）。
@@ -321,7 +321,7 @@ const syncMessage = ref('')
 const syncBlockedReason = computed<string | null>(() => {
   const channel = current.value
   if (channel === null) return null
-  if (channel.team_id == null || channel.team_id === '') return '先选一个归属团队'
+  if (channel.team_id == null || channel.team_id === '') return '先选一个归属子组织'
   if (isPublic.value) return '公开频道本来就全员可见，不需要同步'
   if (channel.encrypted) return '加密频道的成员要逐人确认，不支持批量同步'
   return null
@@ -343,8 +343,8 @@ async function syncMembers(): Promise<void> {
     }
     syncMessage.value =
       result.added === 0
-        ? '团队成员已经都在这个频道里了。'
-        : `已加入 ${result.added} 人。之后团队与频道的成员各自演化，不会自动同步。`
+        ? '子组织成员已经都在这个频道里了。'
+        : `已加入 ${result.added} 人。之后子组织与频道的成员各自演化，不会自动同步。`
   } catch (cause) {
     syncMessage.value = `同步失败：${errorMessage(cause)}`
   } finally {
@@ -405,10 +405,10 @@ async function syncMembers(): Promise<void> {
         </div>
       </section>
 
-      <!-- 归属团队 -->
+      <!-- 归属子组织 -->
       <section class="ch-set__section">
         <div class="ch-set__section-head">
-          <span class="ch-set__section-title">归属团队</span>
+          <span class="ch-set__section-title">归属子组织</span>
         </div>
 
         <NeumorphismSelect
@@ -416,20 +416,20 @@ async function syncMembers(): Promise<void> {
           :size="34"
           :options="teamOptions"
           :disabled="!canManage || tagging"
-          aria-label="频道归属的团队"
+          aria-label="频道归属的子组织"
           @update:model-value="changeTeam"
         />
 
         <NeumorphismAlert
           v-if="teamsError"
           type="error"
-          title="团队列表加载失败"
+          title="子组织列表加载失败"
           :message="teamsError"
           :closable="false"
         />
 
         <p class="ch-set__note">
-          归属团队只是<strong>标签</strong>：选了它<strong>不会</strong>改变谁能看这个频道。
+          归属子组织只是<strong>标签</strong>：选了它<strong>不会</strong>改变谁能看这个频道。
           私有频道仍然是「谁在成员列表里谁能看」。
         </p>
 
@@ -441,13 +441,13 @@ async function syncMembers(): Promise<void> {
             :disabled="!canManage || syncing || syncBlockedReason !== null"
             @click="syncMembers"
           >
-            把团队成员加进来
+            把子组织成员加进来
           </NeumorphismButton>
         </div>
         <p class="ch-set__note">
           <template v-if="syncBlockedReason">{{ syncBlockedReason }}</template>
           <template v-else>
-            一次性动作：只加不删，跑完就结束——之后团队与频道的成员各自演化。
+            一次性动作：只加不删，跑完就结束——之后子组织与频道的成员各自演化。
           </template>
         </p>
         <p v-if="syncMessage" class="ch-set__result">{{ syncMessage }}</p>
@@ -526,7 +526,7 @@ async function syncMembers(): Promise<void> {
             v-model="grantSubjectPick"
             :size="34"
             :options="subjectOptions"
-            placeholder="选择成员 / 团队 / 用户组"
+            placeholder="选择成员 / 子组织 / 用户组"
             aria-label="授权对象"
           />
           <NeumorphismSelect

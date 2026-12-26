@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 手机端组织管理：三层页面（团队 / 用户组详情 → 选择器 → 新建）。
+ * 手机端组织管理：三层页面（子组织 / 用户组详情 → 选择器 → 新建）。
  *
  * ## 为什么不用弹窗
  *
@@ -10,16 +10,16 @@
  *
  * 所以手机上换成「一屏只做一件事」的页面栈：
  *
- *   OrgBoard（组织结构 tab，列表）──点一行──▶ 团队详情 ──▶ 选负责人 / 选上级 / 加成员
- *                                              └──▶ 新建子团队
+ *   OrgBoard（组织结构 tab，列表）──点一行──▶ 子组织详情 ──▶ 选负责人 / 选上级 / 加成员
+ *                                              └──▶ 新建子组织
  *
  * 页面栈在 `stores/orgNav.ts`（模块级），因为它要跟 AppShell 里的返回手势
  * （useBackLayer）对齐——AppShell 不卸载，OrgBoard 会。
  *
  * ## 数据从哪来
  *
- * `useOrgAdmin()`：和桌面弹窗同一份状态与动作（"哪些团队能当上级"、"删这个
- * 会级联删几个"、"谁还不在这个团队里"都只有一份实现）。
+ * `useOrgAdmin()`：和桌面弹窗同一份状态与动作（"哪些子组织能当上级"、"删这个
+ * 会级联删几个"、"谁还不在这个子组织里"都只有一份实现）。
  */
 import { computed, ref, watch } from 'vue'
 import {
@@ -41,8 +41,8 @@ const {
   canManage,
   allMembers,
   teams,
-  rootTeamId,
-  isRootTeam,
+  orgTeamId,
+  isOrgTeam,
   groups,
   loadError,
   selectedId,
@@ -94,7 +94,7 @@ const {
 
 const top = computed<OrgScreen | null>(() => orgStack.value[orgStack.value.length - 1] ?? null)
 
-/** 当前屏幕对应的团队 id（详情、以及所有带 teamId 的选择器） */
+/** 当前屏幕对应的子组织 id（详情、以及所有带 teamId 的选择器） */
 const teamIdOnScreen = computed<string | null>(() => {
   const s = top.value
   if (s === null) return null
@@ -118,7 +118,7 @@ const groupIdOnScreen = computed<string | null>(() => {
  * 屏幕 → useOrgAdmin 的「选中项」。
  *
  * 先设 id 再等 reload：`selected` 是从 teams 派生的对象，teams 还是空的时候
- * 它是 null；等 reload 回来它才变成那个团队，useOrgAdmin 里 watch(selected)
+ * 它是 null；等 reload 回来它才变成那个子组织，useOrgAdmin 里 watch(selected)
  * 这时才会去拉成员。
  */
 watch(
@@ -166,22 +166,22 @@ const screenTitle = computed<string>(() => {
   }
 })
 
-/** 团队详情页的上级团队名（根组织没有上级；没设上级的老数据 = 顶层） */
+/** 详情页的上级组织名（组织自己没有上级；没设上级 = 无上级） */
 const currentParentName = computed<string>(() => {
   const team = selected.value
   if (team === null) return ''
-  if (isRootTeam(team.id)) return '根组织'
-  if (team.parent_id === null) return '顶层组织'
-  return parentOptions.value.find(opt => opt.value === team.parent_id)?.label.trim() ?? '顶层组织'
+  if (isOrgTeam(team.id)) return '无上级'
+  if (team.parent_id === null) return '无上级'
+  return parentOptions.value.find(opt => opt.value === team.parent_id)?.label.trim() ?? '无上级'
 })
 
-/** 新建团队页上「上级团队」那一行显示什么 */
+/** 新建子组织页上「上级组织」那一行显示什么 */
 const newTeamParentLabel = computed<string>(() => {
-  if (newParent.value === '') return '根组织'
-  return parentOptions.value.find(opt => opt.value === newParent.value)?.label.trim() ?? '根组织'
+  if (newParent.value === '') return '组织'
+  return parentOptions.value.find(opt => opt.value === newParent.value)?.label.trim() ?? '组织'
 })
 
-/** 删这个团队会连带删掉几个子团队（0 则确认文案不提级联） */
+/** 删这个子组织会连带删掉几个子组织（0 则确认文案不提级联） */
 const subTeamCount = computed<number>(() => {
   const team = selected.value
   if (team === null) return 0
@@ -216,7 +216,7 @@ const memberPickerMode = computed<MemberPickerMode | null>(() => {
   return null
 })
 
-/** 候选池：负责人 = 全组织；加成员 = 还没在这个团队 / 用户组里的人 */
+/** 候选池：负责人 = 全组织；加成员 = 还没在这个子组织 / 用户组里的人 */
 const memberCandidates = computed(() => {
   const mode = memberPickerMode.value
   if (mode === 'lead') return allMembers.value
@@ -266,9 +266,9 @@ async function pickNoLead(): Promise<void> {
   popOrg()
 }
 
-/* ─────────────────────────── 上级团队选择器 ─────────────────────────── */
+/* ─────────────────────────── 上级子组织选择器 ─────────────────────────── */
 
-/** 「选上级团队」：给新建的团队选（teamId=null）用全量候选；改已有团队用排除自己与后代的候选 */
+/** 「选上级子组织」：给新建的子组织选（teamId=null）用全量候选；改已有子组织用排除自己与后代的候选 */
 const pickParentForNew = computed<boolean>(() => {
   const s = top.value
   return s !== null && s.name === 'pick-parent' && s.teamId === null
@@ -299,8 +299,8 @@ const confirmDeleteGroup = ref(false)
 /*
  * 换屏幕时：清空选择器的搜索词、收起就地确认，并把「新建」页的初始值摆好。
  *
- * immediate 必须开：组件是带着栈顶（比如直接是某个团队详情）挂载的，第一次
- * 不跑的话 new-team 的「上级团队」永远是空的（newParent 是模块里跨页面存活
+ * immediate 必须开：组件是带着栈顶（比如直接是某个子组织详情）挂载的，第一次
+ * 不跑的话 new-team 的「上级子组织」永远是空的（newParent 是模块里跨页面存活
  * 的 ref，上一次的值会漏过来）。
  */
 let previousScreenName = ''
@@ -317,11 +317,11 @@ watch(
 
     /*
      * 「新建」页的初始值只在**新进来**时摆：从选择器（pick-parent）选完返回
-     * new-team 时不能重置——那样刚选好的上级会被立刻抹回「顶层团队」。
+     * new-team 时不能重置——那样刚选好的上级会被立刻抹回「组织」。
      */
     if (screen?.name === 'new-team' && cameFrom !== 'pick-parent') {
-      // 没指定上级 → 默认挂到根组织（根组织是唯一的顶层）
-      newParent.value = screen.parentId ?? rootTeamId.value ?? ''
+      // 没指定上级 → 默认挂到组织（组织只有一个，子组织都挂在它下面）
+      newParent.value = screen.parentId ?? orgTeamId.value ?? ''
       newName.value = ''
       draftError.value = ''
     }
@@ -338,7 +338,7 @@ watch(
 async function createTeamAndOpen(): Promise<void> {
   await submitCreate()
   if (draftError.value !== '') return
-  // submitCreate 成功后 selectedId 已经是新团队：把「新建」这一页换成它的详情
+  // submitCreate 成功后 selectedId 已经是新子组织：把「新建」这一页换成它的详情
   const created = selectedId.value
   if (created !== null && created !== '') replaceOrg({ name: 'team', id: created })
 }
@@ -357,7 +357,7 @@ async function doDeleteTeam(): Promise<void> {
   if (team === null) return
   pendingDelete.value = team
   await runDelete()
-  // 删除成功后该团队已不在列表里 → 逐层退回看板列表
+  // 删除成功后该子组织已不在列表里 → 逐层退回看板列表
   if (!teams.value.some(t => t.id === team.id)) await unwindOrgTo(0)
 }
 
@@ -397,7 +397,7 @@ async function doDeleteGroup(): Promise<void> {
         :closable="false"
       />
 
-      <!-- ═══════════ 团队详情 ═══════════ -->
+      <!-- ═══════════ 子组织详情 ═══════════ -->
       <template v-if="top?.name === 'team'">
         <p v-if="selected === null" class="group__empty">这个子组织不存在（可能已被删除）。</p>
 
@@ -445,7 +445,7 @@ async function doDeleteGroup(): Promise<void> {
             <button
               type="button"
               class="row"
-              :disabled="!canManage || isRootTeam(selected.id)"
+              :disabled="!canManage || isOrgTeam(selected.id)"
               @click="pushOrg({ name: 'pick-parent', teamId: selected.id })"
             >
               <span class="row__icon">
@@ -551,7 +551,7 @@ async function doDeleteGroup(): Promise<void> {
             </button>
           </div>
 
-          <div v-if="canManage && !isRootTeam(selected.id)" class="group">
+          <div v-if="canManage && !isOrgTeam(selected.id)" class="group">
             <h2 class="group__title">危险操作</h2>
 
             <NeumorphismButton
@@ -723,7 +723,7 @@ async function doDeleteGroup(): Promise<void> {
         </template>
       </template>
 
-      <!-- ═══════════ 新建团队 ═══════════ -->
+      <!-- ═══════════ 新建子组织 ═══════════ -->
       <template v-else-if="top?.name === 'new-team'">
         <div class="group">
           <h2 class="group__title">新子组织</h2>
@@ -871,7 +871,7 @@ async function doDeleteGroup(): Promise<void> {
         </div>
       </template>
 
-      <!-- ═══════════ 上级团队选择器 ═══════════ -->
+      <!-- ═══════════ 上级子组织选择器 ═══════════ -->
       <template v-else-if="top?.name === 'pick-parent'">
         <NeumorphismInput v-model="pickQuery" :size="44" placeholder="搜索子组织…" />
 
@@ -967,7 +967,7 @@ async function doDeleteGroup(): Promise<void> {
   min-height: 0;
 }
 
-/* 就地二次确认（删除团队 / 用户组）：不弹窗，确认块直接长在按钮的位置 */
+/* 就地二次确认（删除子组织 / 用户组）：不弹窗，确认块直接长在按钮的位置 */
 .confirm {
   display: flex;
   flex-direction: column;

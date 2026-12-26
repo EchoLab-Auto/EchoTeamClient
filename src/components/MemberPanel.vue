@@ -7,7 +7,7 @@
  * 用卡片形态展示能力标签，人类成员保持单行紧凑。
  *
  * M1 起这里还是两个"人员自助"入口的落点：
- * - 「组织架构」→ TeamManageModal（团队树；所有人可看，写操作要 owner/admin）；
+ * - 「组织架构」→ TeamManageModal（子组织树；所有人可看，写操作要 owner/admin）；
  * - 「管理成员」→ MemberManageModal（仅 owner/admin 可见，服务端仍会再校验）；
  * - 自己那一行的「修改密码」→ 本地弹窗（设置抽屉由 M4 负责，改密不放那边，
  *   避免两个 agent 同时改同一个文件）。
@@ -101,7 +101,7 @@ function activeTasksOf(member: Member): number {
 const me = computed(() => session.me)
 const canManageMembers = computed(() => me.value?.role === 'owner' || me.value?.role === 'admin')
 const showManage = ref(false)
-/** 组织架构弹窗（团队树）。 */
+/** 组织架构弹窗（子组织树）。 */
 const showTeams = ref(false)
 
 /**
@@ -186,7 +186,7 @@ async function submitPassword(): Promise<void> {
         variant="ghost"
         shape="square"
         :size="26"
-        title="组织架构：团队（部门）树、负责人、团队成员"
+        title="组织架构：子组织树、负责人、成员"
         aria-label="组织架构"
         @click="showTeams = true"
       >

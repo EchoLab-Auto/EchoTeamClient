@@ -28,18 +28,19 @@ link: ["overlay-stack | 覆盖层与返回栈"]
 
 ### 左侧栏：组织 → 子组织 → 频道 的分组
 
-> 界面上这套层级叫「组织 → 子组织 → 频道」：组织是根（侧栏顶部），子组织是 `Team`（原来叫「团队（部门）」，UI 文案已统一改成子组织），**可堆叠**（`parent_id` 任意层嵌套），频道挂在某个子组织下。代码里的类型名仍叫 `Team` / `team_id`。
+> 用词统一为：**组织 → 子组织 → 频道**。数据层仍用 `Team` / `team_id` 这两个名字（服务端字段，不改），界面上不再出现「团队」「根组织」这些叫法。
 
-- 数据源 `stores/teams.ts`：`teamState.teams` + `channelTreeRows`。团队表 `GET /api/teams`，WS `snapshot`（连接建立 / 切工作区）时拉一次；组织管理 `useOrgAdmin` 与频道设置 `ChannelSettingsModal` 拿到新表后调 `setTeams` 写回同一份 store。
-- **根组织** = 团队里 `parent_id === null` 的顶层团队（多个顶层时取最早创建的那个；没有团队时为 `null`）。它代表组织本身：
-  - 侧栏顶部那块（`sidebar__workspace`）显示它：名称首字母头像 + 名称 + 描述（没有描述显示「根组织」）；没有根组织时退回显示工作区。
-  - 渲染时它不再作为树里的一行重复出现：它的子组织从最外层起步，它的直属频道（`team_id` 指向它的 + `team_id` 为空 / 指向已删团队的）直接列在最外层。
-  - 组织管理里它不能删除、不能改上级；新建 / 移动子组织都没有「顶层团队」选项（新建默认挂到根组织）。
-- 层级：**子组织**（`Team.parent_id` 可嵌套/堆叠，逐级缩进 12px，整行点击折叠，折叠 = 整棵子树收起来）→ **频道**（`channel.team_id` 指向的那个子组织下面，只出现一次、不向上汇总）。
-- 没有根组织时，`team_id` 为空或指向已删子组织的频道 → 「未归属」伪分组（id `__unassigned__`，同样可折叠）。一个频道只挂一个子组织（单值 `team_id`），不做多归属。
-- 整棵子树都没有频道的子组织不出现（空分组只是噪音）；没有子组织、或没有子组织挂上频道时退回平铺的 `roomChannels`（改版前的老样子）。
+- 数据源 `stores/teams.ts`：`teamState.teams` + `channelTreeRows`。子组织表 `GET /api/teams`，WS `snapshot`（连接建立 / 切工作区）时拉一次；组织管理 `useOrgAdmin` 与频道设置 `ChannelSettingsModal` 拿到新表后调 `setTeams` 写回同一份 store。
+- **组织**：`parent_id === null` 的那个 `Team`（多个时取最早创建的那个；一个都没有时为 `null`）。
+  - 侧栏顶部那块（`sidebar__workspace`）显示它：名称首字母头像 + 名称 + 描述（没有描述显示「组织」）；没有组织时退回显示工作区。
+  - 它不再作为树里的一行重复出现：子组织从最外层起步，它的直属频道（`team_id` 指向它的 + `team_id` 为空 / 指向已删子组织的）直接列在最外层。
+  - 组织管理里它带「组织」标签、不能删除、不能改上级（上级组织显示「无上级」）；新建 / 移动子组织都没有「顶层」选项（新建默认挂到组织）。
+- **子组织**：`Team` 的其它节点，`parent_id` 可任意层嵌套（堆叠），逐级缩进 12px，整行点击折叠，折叠 = 整棵子树收起来。
+- **频道**：`channel.team_id` 指向的那个子组织下面（只出现一次、不向上汇总）。一个频道只挂一个子组织（单值 `team_id`），不做多归属。
+- 没有组织时，`team_id` 为空或指向已删子组织的频道 → 「未归属」伪分组（id `__unassigned__`，同样可折叠）。
+- 整棵子树都没有频道的子组织不出现（空分组只是噪音）；没有组织 / 子组织挂上频道时退回平铺的 `roomChannels`（改版前的老样子）。
 - 单聊（dm）不进这棵树，仍是下方单独一组。
-- 分组**只改展示**：可见性仍由 `visible_channels` / `isChannelVisible` 决定，团队不是权限边界。
+- 分组**只改展示**：可见性仍由 `visible_channels` / `isChannelVisible` 决定，组织结构不是权限边界。
 - 手机 `MobileShell` 的「频道」筛选页签复用同一份 `channelTreeRows`（子组织头 `.team-head`）；「全部 / 未读 / 单聊」仍是平铺。
 
 ### 成员栏折叠
@@ -109,16 +110,16 @@ graph LR
 
 | screen 名 | 含义 |
 |---|---|
-| `team` | 团队详情（`id`） |
+| `team` | 子组织详情（`id`） |
 | `group` | 用户组详情（`id`） |
-| `new-team` | 新建团队（`parentId` 可空：从详情页进来上级已定） |
+| `new-team` | 新建子组织（`parentId` 可空：从详情页进来上级已定） |
 | `new-group` | 新建用户组 |
 | `pick-lead` | 选负责人（`teamId`） |
-| `pick-parent` | 选上级（`teamId === null` 表示给新建团队选） |
-| `pick-team-member` | 选团队成员（`teamId`） |
+| `pick-parent` | 选上级组织（`teamId === null` 表示给新建子组织选） |
+| `pick-team-member` | 选子组织成员（`teamId`） |
 | `pick-group-member` | 选用户组成员（`groupId`） |
 
-`pushOrg` / `popOrg` / `replaceOrg`（如新建成功后换成新团队详情）/ `unwindOrgTo(level)`（逐层弹，每弹一层 `await nextTick()` 让返回层看到一次开→关）。
+`pushOrg` / `popOrg` / `replaceOrg`（如新建成功后换成新子组织详情）/ `unwindOrgTo(level)`（逐层弹，每弹一层 `await nextTick()` 让返回层看到一次开→关）。
 
 ### 设置页（手机与桌面共用同一份 `SettingsDrawer` 内容）
 

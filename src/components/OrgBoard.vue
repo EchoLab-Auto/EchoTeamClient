@@ -8,19 +8,19 @@
  *
  * | 标签 | 内容 |
  * | --- | --- |
- * | 概览 | 成员与 Agent 的数量、Agent 在线/忙碌、团队与用户组规模 |
+ * | 概览 | 成员与 Agent 的数量、Agent 在线/忙碌、子组织与用户组规模 |
  * | Agent | 增删改查的入口：创建、换令牌、改能力开关、看模型与工具数 |
- * | 组织结构 | 团队树（可折叠）与用户组列表；点一行进 `OrgManagePage`（三层页面，不弹窗） |
+ * | 组织结构 | 子组织树（可折叠）与用户组列表；点一行进 `OrgManagePage`（三层页面，不弹窗） |
  *
  * # 组织管理为什么是「页面」而不是弹窗
  *
  * 桌面的 `TeamManageModal` 是 820px 的左右两栏（树 260px + 详情）。390px 的
  * 手机上两栏并排，详情栏实测只剩 66px —— 4 个输入框全塞在 66px 里。
- * 所以手机上换成「一屏只做一件事」的页面栈：列表 → 团队详情 → 选择器 / 新建，
+ * 所以手机上换成「一屏只做一件事」的页面栈：列表 → 子组织详情 → 选择器 / 新建，
  * 组件是 `OrgManagePage.vue`，栈在 `stores/orgNav.ts`（AppShell 里登记逐层返回）。
  *
  * 这一页本身做两件它真正擅长的事：
- * 1. **看**——手机竖屏一次能列出十来个条目，扫一眼就知道谁在线、有几个团队；
+ * 1. **看**——手机竖屏一次能列出十来个条目，扫一眼就知道谁在线、有几个子组织；
  * 2. **Agent 配置**——表单是单列的，本来就适合窄屏，不需要任何改造。
  *
  * # 为什么 Agent 配置在这里重写而不搬 MemberManageModal
@@ -119,7 +119,7 @@ const agentCount = computed(() => agentMembers.value.length)
 const onlineAgents = computed(() => agentStatus.value.filter(item => item.online).length)
 const busyAgents = computed(() => agentStatus.value.filter(item => item.active_tasks > 0).length)
 
-/** 团队按父子关系摊平成"缩进的一行一项"，手机上不做折叠（层级浅，折叠反而多一次点击）。 */
+/** 子组织按父子关系摊平成"缩进的一行一项"，手机上不做折叠（层级浅，折叠反而多一次点击）。 */
 interface FlatTeam {
   team: TeamView
   depth: number
@@ -305,7 +305,7 @@ async function toggleCapability(
 // ─────────────────────────── 组织结构：树折叠 ───────────────────────────
 
 /*
- * 折叠只影响「组织结构」这个 tab 的列表；概览里的团队一览照旧全展开（flatTeams）。
+ * 折叠只影响「组织结构」这个 tab 的列表；概览里的子组织一览照旧全展开（flatTeams）。
  */
 const collapsedTeams = ref<Set<string>>(new Set())
 
@@ -320,7 +320,7 @@ function toggleTeamCollapsed(teamId: string): void {
   collapsedTeams.value = next
 }
 
-/** 折叠后的团队树（拍平 + 缩进，与 flatTeams 同一套走法） */
+/** 折叠后的子组织树（拍平 + 缩进，与 flatTeams 同一套走法） */
 const visibleTeams = computed<FlatTeam[]>(() => {
   const byParent = new Map<string, TeamView[]>()
   for (const team of teams.value) {
@@ -343,7 +343,7 @@ const visibleTeams = computed<FlatTeam[]>(() => {
 
 /*
  * 从组织管理页退回列表（orgStack 清空）时刷新一次：在详情页里改过名字 / 成员数 /
- * 删过团队，列表上的数字要跟着变。
+ * 删过子组织，列表上的数字要跟着变。
  */
 watch(
   () => orgStack.value.length,
@@ -909,7 +909,7 @@ watch(
   font-variant-numeric: tabular-nums;
 }
 
-/* 团队行：左文右数 */
+/* 子组织行：左文右数 */
 .org-line {
   display: flex;
   align-items: center;
@@ -1049,7 +1049,7 @@ watch(
 /* ── 组织结构列表 ─────────────────────────────────────────── */
 
 /*
- * 分组标题右侧的「＋」：新建团队 / 新建用户组。
+ * 分组标题右侧的「＋」：新建子组织 / 新建用户组。
  * 40px 命中区（手指），负数 margin 让图标和标题文字的左缘对齐而不是顶着字。
  */
 .group__add {
@@ -1072,7 +1072,7 @@ watch(
   }
 }
 
-/* 团队行：比普通 .row 矮一点（树行要一屏塞得下十来个），折叠箭头占 24px 宽 */
+/* 子组织行：比普通 .row 矮一点（树行要一屏塞得下十来个），折叠箭头占 24px 宽 */
 .org-row {
   min-height: 56px;
 }
@@ -1093,7 +1093,7 @@ watch(
   }
 }
 
-/* 没子团队的叶子：只占位，不显示图标（保持同一深度的行左缘对齐） */
+/* 没子组织的叶子：只占位，不显示图标（保持同一深度的行左缘对齐） */
 .org-row__twisty--empty {
   pointer-events: none;
 }
