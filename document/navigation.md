@@ -28,6 +28,14 @@ link: ["overlay-stack | 覆盖层与返回栈"]
 桌面端的「搜索」与「成员栏开关」**不在顶栏**：它们是主栏最右端的竖排工具条 `.shell__rail`（`.shell__main` 是 flex row，左列 `.shell__main-col` 放 banner / 审批 / 消息流 / 输入区，右列就是这条 44px 窄列：按钮 32 + 右侧 12 呼吸）。两颗按钮**纵向**排列（`flex-direction: column`，间距 `--et-gap-block` 12px，顶部 `--et-pad-panel` 12px），占的是自己的列 → 不压消息、不盖滚动条。成员按钮 `shell__members-toggle`（`aria-pressed` = 成员栏是否展开）就在这条里；`role="toolbar" aria-orientation="vertical"`。
 手机（≤768px）不渲染 `.shell__rail`：搜索按钮（32px）与成员抽屉按钮（40px）仍在顶栏里，DOM 顺序即「返回 / 频道名 / 搜索 / 连接点 / 成员」。
 
+桌面端**右栏（第三列）搜索 ↔ 成员 二选一，共用同一列**（宽度变量 `--et-side-col`：平时 = `--et-members-col`，搜索打开 = `--et-search-col` 420px，中间档 340px）：
+
+- 平时是 `MemberPanel`（或折叠成 0，见下「成员栏折叠」）；
+- 点 🔍（`shell__search-toggle`，`aria-pressed` / `pressed` = 搜索是否打开，`toggleSearch()`）→ `showSearch = true` → 右栏换成 `aside.search-col`（头部 56px：标题「搜索」+ 关闭 ✕；body 里是 `SearchPanel`），列宽从 0/296 伸缩到 420；再点 🔍 / ✕ / Esc → `closeSearch()`，回到成员栏；
+- 两者伸缩走**同一条** `grid-template-columns 0.2s ease`（`.shell__body`）→ 点 🔍 和点 👥 的展开效果完全一样（内容让位、没有遮罩），不是抽屉/弹窗；
+- 搜索占着右栏时点 👥（`toggleMemberPanel`）：先 `closeSearch()` 再 `setMemberPanelCollapsed(false)`，把右栏还给成员；
+- 移动端不用这一列：搜索仍是 `NeumorphismDrawer`（右侧滑入，460），见 `document/message.md`。
+
 > 用词统一为：**组织 → 子组织 → 频道**。数据层仍用 `Team` / `team_id` 这两个名字（服务端字段，不改），界面上不再出现「团队」「根组织」这些叫法。
 
 - 数据源 `stores/teams.ts`：`teamState.teams` + `channelTreeRows`。子组织表 `GET /api/teams`，WS `snapshot`（连接建立 / 切工作区）时拉一次；组织管理 `useOrgAdmin` 与频道设置 `ChannelSettingsModal` 拿到新表后调 `setTeams` 写回同一份 store。

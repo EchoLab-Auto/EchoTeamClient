@@ -234,6 +234,13 @@ function setMemberPanelCollapsed(collapsed: boolean): void {
 }
 
 function toggleMemberPanel(): void {
+  // 搜索占着右栏时，点 👥 先把搜索收起来，把右栏还给成员（而不是去翻转
+  // 一个此刻看不见的折叠状态）。
+  if (showSearch.value && !isMobile.value) {
+    closeSearch()
+    setMemberPanelCollapsed(false)
+    return
+  }
   setMemberPanelCollapsed(!memberPanelCollapsed.value)
 }
 
@@ -669,6 +676,12 @@ function openSearch(): void {
   showSearch.value = true
 }
 
+/** 桌面端工具条的 🔍：展开 / 收起右栏的搜索面板（和 👥 一样是 toggle）。 */
+function toggleSearch(): void {
+  if (showSearch.value) closeSearch()
+  else openSearch()
+}
+
 function closeSearch(): void {
   showSearch.value = false
   searchQuery.value = ''
@@ -1032,7 +1045,13 @@ onBeforeUnmount(() => {
     -->
     <UpdateBanner v-if="updateState.phase !== 'idle'" class="shell__update" />
 
-    <div class="shell__body" :class="{ 'shell__body--members-collapsed': !isMobile && memberPanelCollapsed }">
+    <div
+      class="shell__body"
+      :class="{
+        'shell__body--members-collapsed': !isMobile && memberPanelCollapsed,
+        'shell__body--search-open': !isMobile && showSearch,
+      }"
+    >
       <!-- 桌面三栏：整组只在非移动端渲染。移动端它们由 MobileShell 与聊天页替代。 -->
       <ChannelSidebar
         v-if="!isMobile"
@@ -1126,13 +1145,16 @@ onBeforeUnmount(() => {
           aria-label="搜索与成员栏"
           aria-orientation="vertical"
         >
+          <!-- `pressed` 表示「右栏当前显示的是搜索」（和 👥 的 aria-pressed 同一套）。 -->
           <NeumorphismButton
+            class="shell__search-toggle"
             variant="ghost"
             shape="square"
             :size="32"
-            title="搜索消息"
-            aria-label="搜索消息"
-            @click="openSearch"
+            :pressed="showSearch"
+            :title="showSearch ? '关闭搜索' : '搜索消息'"
+            :aria-label="showSearch ? '关闭搜索' : '搜索消息'"
+            @click="toggleSearch"
           >
             <NeumorphismIcon name="search" size="sm" />
           </NeumorphismButton>
@@ -1152,10 +1174,43 @@ onBeforeUnmount(() => {
         </div>
       </main>
 
+      <!--
+        桌面端右栏：搜索打开时这一列显示搜索结果，否则显示成员面板。
+        两者共用同一列 → 伸缩动画和成员栏完全一样（grid-template-columns
+        0.2s ease，内容让位，没有遮罩），这是用户要的「一样」。
+      -->
+      <aside v-if="!isMobile && showSearch" class="search-col" aria-label="搜索消息">
+        <header class="search-col__head">
+          <span class="search-col__title">搜索</span>
+          <span class="search-col__spacer" />
+          <NeumorphismButton
+            variant="ghost"
+            shape="square"
+            :size="26"
+            title="关闭搜索（Esc）"
+            aria-label="关闭搜索"
+            @click="closeSearch"
+          >
+            <NeumorphismIcon name="close" size="xs" />
+          </NeumorphismButton>
+        </header>
+        <div class="search-col__body">
+          <SearchPanel
+            :hits="searchHits"
+            :loading="searchLoading"
+            :query="searchQuery"
+            :member-names="memberNames"
+            @update:query="(value: string) => (searchQuery = value)"
+            @select="onSearchSelect"
+            @close="closeSearch"
+          />
+        </div>
+      </aside>
+
       <MemberPanel
         @direct-message="directMessage"
         @collapse="setMemberPanelCollapsed(true)"
-        v-if="!isMobile"
+        v-else-if="!isMobile"
         class="member-panel"
         :class="{ 'is-open': membersOpen }"
         :channel="currentChannel"
@@ -1194,11 +1249,12 @@ onBeforeUnmount(() => {
     <NewChannelModal v-model="showNewChannel" :initial-kind="initialKind" @created="handleChannelCreated" />
 
     <!--
-      搜索：从右侧滑入的抽屉（NeumorphismDrawer position="right"，和设置 / 线程抽屉同款），
-      不是居中弹窗。输入去抖 300ms，选中后切频道并高亮。
+      搜索（移动端）：抽屉从右侧滑入（桌面端是右栏那一列 .search-col，见 .shell__body）。
+      输入去抖 300ms，选中后切频道并高亮。
       destroy-on-close：每次打开重新挂 SearchPanel，输入框的自动聚焦才会重新跑。
     -->
     <NeumorphismDrawer
+      v-if="isMobile"
       v-model="showSearch"
       title="搜索消息"
       position="right"
@@ -1350,12 +1406,19 @@ onBeforeUnmount(() => {
   min-height: 0;
   display: grid;
   /*
-   * 第三列（右侧成员栏）的宽度单独提成一个变量：折叠时把它收成 0 即可
+   * 第三列（右栏）的宽度单独提成一个变量：折叠时把它收成 0 即可
    * （见 .shell__body--members-collapsed）。中间档媒体查询只改这个变量，
    * 两档的折叠逻辑共用同一处，不用各写一遍 grid-template-columns。
+   *
+   * --et-side-col 是「右栏现在该多宽」：平时跟成员栏（--et-members-col，
+   * 折叠就是 0）；搜索打开时换成搜索的宽度（--et-search-col）。两件事共用一个
+   * 宽度变量 → 伸缩动画走的是同一条 `grid-template-columns 0.2s ease`，
+   * 点 🔍 和点 👥 的展开效果完全一样（内容让位、没有遮罩）。
    */
   --et-members-col: 296px;
-  grid-template-columns: 264px minmax(0, 1fr) var(--et-members-col);
+  --et-search-col: 420px;
+  --et-side-col: var(--et-members-col);
+  grid-template-columns: 264px minmax(0, 1fr) var(--et-side-col);
   transition: grid-template-columns 0.2s ease;
 }
 
@@ -1374,6 +1437,58 @@ onBeforeUnmount(() => {
 
 .shell__body.shell__body--members-collapsed :deep(.member-panel) {
   display: none;
+}
+
+/*
+ * 搜索打开：右栏换成搜索的宽度（哪怕成员栏是折叠的）。
+ * 必须写在 --members-collapsed 之后：同特异性下靠顺序压过它。
+ */
+.shell__body.shell__body--search-open {
+  --et-side-col: var(--et-search-col);
+}
+
+/*
+ * 右栏里的搜索列（桌面端）：和 .member-panel 同一套外框——同底色、同左侧
+ * 分隔线、同 8/12 内边距，头部同样占 --et-header-height（与顶栏、左栏对齐）。
+ */
+.search-col {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 var(--et-pad-row) var(--et-pad-panel);
+  gap: var(--et-gap-block);
+  background-color: var(--nm-surface-color);
+  border-left: 1px solid var(--nm-shadow-dark);
+  box-shadow: -1px 0 0 var(--nm-shadow-light);
+  overflow: hidden;
+}
+
+.search-col__head {
+  display: flex;
+  align-items: center;
+  gap: var(--et-gap-inline);
+  flex: none;
+  height: var(--et-header-height);
+  padding: 0 var(--et-pad-gutter);
+}
+
+.search-col__title {
+  font-size: var(--nm-font-lg);
+  font-weight: 700;
+  color: var(--nm-text-primary);
+}
+
+.search-col__spacer {
+  flex: 1;
+}
+
+.search-col__body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 var(--et-pad-gutter);
+  overflow: hidden;
 }
 
 /*
@@ -1506,7 +1621,8 @@ onBeforeUnmount(() => {
 @media (min-width: 769px) and (max-width: 1100px) {
   .shell__body {
     --et-members-col: 240px;
-    grid-template-columns: 208px minmax(0, 1fr) var(--et-members-col);
+    --et-search-col: 340px;
+    grid-template-columns: 208px minmax(0, 1fr) var(--et-side-col);
   }
 }
 

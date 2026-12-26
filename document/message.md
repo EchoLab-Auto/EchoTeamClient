@@ -118,7 +118,7 @@ graph LR
 
 ## 搜索（SearchPanel）
 
-弹出方式是**从右侧滑入的抽屉** `NeumorphismDrawer`（`position="right"`、`:width="460"`、`title="搜索消息"`、`destroy-on-close`），和设置 / 线程抽屉同款——不是居中弹窗（`NeumorphismModal`）。`SearchPanel` 只管输入 + 结果（标题 / 圆角 / 关闭按钮由抽屉给），撑满抽屉 body 高度（`height: 100%`）：结果列表自己滚、输入框留在顶上。
+桌面端的弹出方式是**右栏那一列的展开**：`showSearch` 打开时 `.shell__body` 第三列（`--et-side-col`）伸缩到 `--et-search-col`（420；中间档 340），列里是 `aside.search-col`（头部 56px：标题「搜索」+ ✕；body 里是 `SearchPanel`）——和成员栏共用同一列、同一条 `grid-template-columns 0.2s ease`，内容让位、没有遮罩（点 🔍 和点 👥 的展开效果一样）。移动端仍是 `NeumorphismDrawer`（`position="right"`、`:width="460"`、`destroy-on-close`）。`SearchPanel` 只管输入 + 结果：撑满容器高度（`height: 100%`），结果列表自己滚、输入框留在顶上。
 
 | 状态 | 触发 |
 |---|---|
