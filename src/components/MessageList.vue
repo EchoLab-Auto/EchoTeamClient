@@ -21,6 +21,7 @@ import {
 } from '../stores/messages'
 import { typingMembers } from '../stores/channels'
 import { session } from '../stores/session'
+import { isFromOutsideClickIgnoredZone } from '../utils/outsideClick'
 import MessageRow from './MessageRow.vue'
 
 const props = defineProps<{ channelId: string }>()
@@ -97,6 +98,8 @@ function onDocumentClick(event: MouseEvent): void {
   const row = target.closest('.chat-row')
   // 点在行内（含操作条）→ 交给行自己的 toggleActions 处理
   if (row !== null) return
+  // 外点豁免区（截图悬浮球等浮层工具）里的点击不算「点了外面」
+  if (isFromOutsideClickIgnoredZone(event)) return
   closeMessageActions()
 }
 

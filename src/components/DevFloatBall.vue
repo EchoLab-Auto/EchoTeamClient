@@ -13,6 +13,10 @@
  * 写点字、回车才发出去。
  *
  * 它自己带 `data-shot-ignore`：截图时会被剔除，不会把自己拍进去。
+ *
+ * 还带 `data-nm-outside-click-ignore`（ui-frame 的「外点关闭」豁免标记）：
+ * 点悬浮球 / 它的菜单**不算**「点了外面」——用户先展开某个下拉（组织切换、Select、
+ * Popover、消息操作条…）再点球截图，那个下拉不会被收起来（截图里也就拍得到它）。
  */
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { NeumorphismIcon, useToast } from '@echolab-auto/ui-frame'
@@ -133,6 +137,7 @@ watch(
       ref="rootRef"
       class="dev-ball-root"
       data-shot-ignore
+      data-nm-outside-click-ignore
     >
       <!--
         菜单：球上方弹出的一枚小卡片，两个动作。带 data-shot-ignore，截图时

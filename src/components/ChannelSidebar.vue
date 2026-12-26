@@ -50,6 +50,7 @@ import {
 } from '../stores/teams'
 import { formatRelativeTime, initialsOf } from '../utils/format'
 import { channelIcon } from '../utils/channel'
+import { isFromOutsideClickIgnoredZone } from '../utils/outsideClick'
 
 /**
  * 「频道」组要渲染的行：有子组织挂频道时按「组织（子组织）→ 频道」树形分组
@@ -125,8 +126,14 @@ function pickOrg(teamId: string): void {
   orgMenuOpen.value = false
 }
 
-/** 点下拉以外的地方 / Esc 收起（下拉自己与开关按钮上有 .stop，不会误关）。 */
-function onDocClick(): void {
+/**
+ * 点下拉以外的地方 / Esc 收起（下拉自己与开关按钮上有 `.stop`，不会误关）。
+ *
+ * 点在「外点豁免区」（`data-nm-outside-click-ignore`，如截图悬浮球）不算外面——
+ * 拿着悬浮球截图时不该把展开的组织下拉收掉。
+ */
+function onDocClick(event: MouseEvent): void {
+  if (isFromOutsideClickIgnoredZone(event)) return
   closeOrgMenu()
 }
 function onDocKeydown(event: KeyboardEvent): void {
