@@ -11,7 +11,7 @@
  * 步骤：
  *   1. `document.body` clone 一份，去掉 `[data-shot-ignore]`（悬浮球自己、toast）；
  *   2. 把 `document.styleSheets` 里的 CSS 全文拼出来（同源才读得到 cssRules），
- *      `:root` 改写成 `#shot-root`（快照的根节点），CSS 变量才能生效；
+ *      `:root` 改写成 `.shot-root`（快照的根节点），CSS 变量才能生效；
  *   3. `<img>` 转 data URL（fetch → blob → FileReader）；`<canvas>` 转成 `<img>`；
  *      `textarea` / `input` 的当前值写回快照（innerHTML 里没有 value）；
  *   4. 套进 `<svg><foreignObject>`，`new Image()` 加载 → drawImage 到 canvas → toBlob。
@@ -41,10 +41,43 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   })
 }
 
-/** 同源样式表的规则文本（跨域表读 cssRules 会抛，跳过它）。 */
-function collectCss(): string {
+/**
+ * 取一份样式表的**原始文本**。
+ *
+ * 为什么不能只靠 `rule.cssText`（CSSOM 序列化）：Chromium 在「简写 + 长写覆盖」时
+ * 会把简写里的 `var()` 展开成空串——例如
+ *   padding: var(--et-pad-panel); padding-left: max(...);
+ * 经 `cssText` 变成 `padding-top: ; padding-bottom: ; padding-left: max(...)`，
+ * 放进快照后 padding-top/bottom 直接失效（消息列表整块上移 12px、.page__head 的
+ * 内边距没了…）。原始文本没有这个问题。
+ *
+ * 顺序：`<style>` 元素读 textContent（不落盘、无网络）；`<link>` 同源 fetch；
+ * 都不行（跨域 / 取不到）再退回 CSSOM 的 cssRules。
+ */
+async function sheetText(sheet: CSSStyleSheet): Promise<string | null> {
+  const owner = sheet.ownerNode
+  if (owner instanceof HTMLStyleElement) return owner.textContent ?? ''
+  const href = sheet.href
+  if (href === null) return null
+  try {
+    const response = await fetch(href)
+    if (!response.ok) return null
+    return await response.text()
+  } catch {
+    return null
+  }
+}
+
+/** 样式表的规则文本（原始文本优先；跨域表读 cssRules 会抛，跳过它）。 */
+async function collectCss(): Promise<string> {
   const chunks: string[] = []
   for (const sheet of Array.from(document.styleSheets)) {
+    const raw = await sheetText(sheet)
+    if (raw !== null) {
+      // @charset 在 <style> 里非法（会被当普通规则忽略），顺手去掉
+      chunks.push(raw.replace(/@charset\s+[^;]+;/g, ''))
+      continue
+    }
     let rules: CSSRuleList | null = null
     try {
       rules = sheet.cssRules
@@ -292,11 +325,24 @@ async function drawImageJobs(ctx: CanvasRenderingContext2D, jobs: ImageJob[]): P
   }
 }
 
-/** 快照的根节点（`#shot-root`）：CSS 里的 `:root` 都改成指向它。 */
-function buildSnapshotRoot(width: number, height: number): HTMLElement {
+/** 快照的根节点（`.shot-root`）：CSS 里的 `:root` 都改成指向它。 */
+async function buildSnapshotRoot(width: number, height: number): Promise<HTMLElement> {
   const root = document.createElement('div')
   root.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml')
-  root.id = 'shot-root'
+  root.className = 'shot-root'
+  /*
+   * 把 html 上的 data-theme 抄过来：暗色 token 是 `[data-theme=dark]{...}` 这种
+   * 属性选择器，原本靠 `<html data-theme="dark">` 命中的。快照的根是 .shot-root，
+   * 不抄的话它拿的是 :root 的亮色 token —— 页面里的 .app-root 自己有 data-theme
+   * 还能变暗，但 Teleport 到 body 的弹窗 / 抽屉 / 菜单（不在 .app-root 里）
+   * 会整块变亮。
+   */
+  const htmlTheme = document.documentElement.getAttribute('data-theme')
+  if (htmlTheme !== null) root.setAttribute('data-theme', htmlTheme)
+  /* lang 也要抄：SVG 图片是独立文档，没有 lang 时中日韩字符的字体回退会换一个
+   * （字宽一样、行高不一样 → 每行文本的高度差 1~2px，列表越往下偏得越多）。 */
+  const htmlLang = document.documentElement.getAttribute('lang')
+  if (htmlLang !== null) root.setAttribute('lang', htmlLang)
 
   const bodyStyle = getComputedStyle(document.body)
   root.setAttribute(
@@ -310,7 +356,7 @@ function buildSnapshotRoot(width: number, height: number): HTMLElement {
       `font-family:${bodyStyle.fontFamily}`,
       `font-size:${bodyStyle.fontSize}`,
       /*
-       * 把 body 上这两条也抄过来（`body` 选择器管不到 `#shot-root`）。
+       * 把 body 上这两条也抄过来（`body` 选择器管不到 `.shot-root`）。
        * 注意：SVG 图像里的文字在 Chromium 下仍比页面细一档（灰阶抗锯齿 vs 页面
        * 的抗锯齿渲染，同区域深色像素 1289 → 701）—— 这是这条路线抹不掉的差异，
        * 布局、内容都一致。
@@ -321,10 +367,42 @@ function buildSnapshotRoot(width: number, height: number): HTMLElement {
   )
 
   const style = document.createElement('style')
-  style.textContent = collectCss().replace(/:root/g, '#shot-root')
+  /*
+   * `:root` → `.shot-root` 用**类选择器**而不是 `#shot-root`：`:root` 原本的
+   * 特异性是 (0,1,0)，暗色 token 的 `[data-theme=dark]` 也是 (0,1,0)、靠"写在后
+   * 面"赢；改成 id 选择器 (1,0,0) 后亮色 token 会反压过暗色。类选择器让两者回到
+   * 同一档，暗色才能压过它。
+   */
+  style.textContent = (await collectCss()).replace(/:root/g, '.shot-root')
   root.appendChild(style)
 
+  /*
+   * overlay 滚动条（macOS / 移动端：不滚动时不显示、不占布局宽度）在快照里要藏掉：
+   * foreignObject 栅格化会把每个 overflow 容器画成一根常驻的粗滚动条（实测：
+   * 成员的滚动列表右缘多出一根 176 灰的竖条，页面里根本没有）。
+   * 经典滚动条（Windows / Linux：本来就一直显示、占着 8px 槽）不能藏——
+   * 藏了内容会变宽 8px。滚动位置仍由 syncScroll 的负 margin 表达。
+   */
+  if (usesOverlayScrollbars()) {
+    const noScrollbar = document.createElement('style')
+    noScrollbar.textContent =
+      '.shot-root * { scrollbar-width: none !important; }' +
+      '.shot-root *::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }'
+    root.appendChild(noScrollbar)
+  }
+
   return root
+}
+
+/** 当前环境的滚动条是不是 overlay（不占布局宽度）。探针：overflow:scroll 的差值为 0 就是。 */
+function usesOverlayScrollbars(): boolean {
+  const probe = document.createElement('div')
+  probe.style.cssText =
+    'position:absolute;top:-9999px;left:-9999px;width:100px;height:100px;overflow:scroll;scrollbar-width:thin'
+  document.body.appendChild(probe)
+  const gutter = probe.offsetWidth - probe.clientWidth
+  probe.remove()
+  return gutter === 0
 }
 
 /**
@@ -346,7 +424,7 @@ export async function capturePage(): Promise<PageShot> {
   replaceCanvases(clone)
   const imageJobs = await prepareImages(clone, { w: width, h: height })
 
-  const root = buildSnapshotRoot(width, height)
+  const root = await buildSnapshotRoot(width, height)
   while (clone.firstChild !== null) root.appendChild(clone.firstChild)
 
   const markup = new XMLSerializer().serializeToString(root)
