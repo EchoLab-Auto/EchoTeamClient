@@ -112,10 +112,10 @@ graph LR
 
 | 件 | 状态 / 位置 | 说明 |
 |---|---|---|
-| 截图悬浮球 | `devToolsState.ballEnabled`（localStorage `echoteam.devFloatBall`，默认关） | `DevFloatBall.vue` 挂在 `AppShell`，`Teleport to="body"`，`z-index` 压过抽屉遮罩（`--nm-z-overlay + 20`）。点一下 → `captureToGallery()` |
+| 截图悬浮球 | `devToolsState.ballEnabled`（localStorage `echoteam.devFloatBall`，默认关） | `DevFloatBall.vue` 挂在 `AppShell`，`Teleport to="body"`，`z-index` 压过抽屉遮罩（`--nm-z-overlay + 20`）。点一下 → `captureToGallery()` → 同时 `stageComposerAttachment()`（放进输入框待发区） |
 | 页面截图 | `utils/screenshot.ts` 的 `capturePage()` | DOM 快照 → SVG `foreignObject` → canvas → PNG（data: URL，blob: 会把 canvas 弄脏）。`[data-shot-ignore]` / `.nm-toast-container` 不进快照；滚动容器用 wrapper `translateY(-scrollTop)`；`textarea` / `input` 的值与 `<canvas>` 转 `<img>` |
 | 内置图库 | IndexedDB `echoteam-shot-gallery` / `shots`（`stores/devTools.ts`） | 一张一条 `{id, blob, width, height, createdAt}`；不写系统相册。`shotGallery.shots` 按时间倒序 |
-| 发送 | `SettingsDrawer.sendShot()` | `uploadAttachment` → `addLocalMessage` → `realtime.send`（与 ComposerBar 的附件发送同一条路），发到 `currentChannel` |
+| 发到输入框 | `StageComposerAttachment`（`stores/composerDraft.ts`）→ `ComposerBar` 的 `watch` → `uploadFile` | 不再直接发消息：截图（及图库里的任意一张）先放进输入框的待发区（同选文件那条 chip），可写正文 / 移除 / 回车发送 |
 
 ## 没有频道的空态
 

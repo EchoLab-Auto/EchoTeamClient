@@ -54,6 +54,10 @@ graph LR
 - **可用性边界**：`SpeechRecognition` 只有浏览器（Chrome / Edge / Safari）有；桌面壳的 WebView（macOS WKWebView、Windows WebView2、Linux WebKitGTK）不提供这个 API → 点麦克风会 toast 说明，并提示改用 web 版或 macOS 系统听写。按钮始终在（不做 `v-if` 隐藏），否则用户只会觉得"功能没做"。
 - 发送时若还在听：先 `stopVoice()` 再清空 `input`，免得识别结果写回空输入框。
 
+### 外部送进来的待发附件（`stores/composerDraft.ts`）
+
+截图悬浮球 / 设置 → 开发辅助工具的「发到输入框」不走自己的发送逻辑：`stageComposerAttachment(file)` 往 `composerDraftState.files` 里放一个 `File`，`ComposerBar` 的 `watch` 取走队列并调 `uploadFile(file)`——与 file input 的 `change` 同一段代码，于是输入框上方出现的待发 chip、上传中 Spinner、移除、随正文一起发送全都复用现成那套。`immediate: true` 兜住"文件在 ComposerBar 挂载前就放进来"（手机在设置页截的图）。
+
 ### 输入区的视觉层次（桌面 ≥ 769px）
 
 整个输入区只有**一张**圆角卡片：ChatComposer 的 `__row` 里装着文字槽、附件、发送三样，外面直接是对话区的凹陷井底。

@@ -38,10 +38,9 @@ import {
   sendTest as sendTestNotification,
   setEnabled as setDesktopNotifyEnabled,
 } from '../stores/desktop-notify'
-import type { AttachmentBlock, WorkspaceMembership } from '../api/types'
-import { realtime } from '../api/ws'
+import type { WorkspaceMembership } from '../api/types'
 import { currentChannel } from '../stores/channels'
-import { addLocalMessage, markSendFailed, newClientMsgId } from '../stores/messages'
+import { stageComposerAttachment } from '../stores/composerDraft'
 import {
   captureToGallery,
   clearShots,
@@ -49,6 +48,7 @@ import {
   loadShots,
   removeShot,
   setBallEnabled,
+  shotFileName,
   shotGallery,
   type Shot,
 } from '../stores/devTools'
@@ -626,8 +626,6 @@ function clearAllShots(): void {
   void clearShots()
 }
 
-/** 正在发送的那张截图的 id（逐张禁用，避免连点发出两条）。 */
-const sendingShotId = ref('')
 /** 预览中的截图（null = 没开） */
 const previewShot = ref<Shot | null>(null)
 const previewOpen = computed({
@@ -637,66 +635,23 @@ const previewOpen = computed({
   },
 })
 
-function shotFileName(shot: Shot): string {
-  const date = new Date(shot.createdAt)
-  const pad = (value: number): string => (value < 10 ? `0${value}` : String(value))
-  return (
-    `screenshot-${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}` +
-    `-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}.png`
-  )
-}
-
-/** 把图库里的一张截图作为图片消息发到当前频道（与 ComposerBar 的附件发送同一条路）。 */
-async function sendShot(shot: Shot): Promise<void> {
-  const channel = currentChannel.value
-  const me = session.me
-  if (channel === null) {
-    toast.addToast({ message: '先在左侧选一个频道，再发送截图', type: 'warning' })
+/**
+ * 把图库里的一张截图放进输入框的**待发区**，而不是直接发出去。
+ *
+ * 之前这里是「发送」：点一下就绕过输入框发一条没有正文的消息 —— 不知道发去了
+ * 哪个频道、也没机会补一句话或反悔。现在走 ComposerBar 的附件路径（与选文件
+ * 完全一样）：输入框上方出现带缩略图的 chip，用户可以写正文、移除、回车发送。
+ * 桌面抽屉收起来让位给输入框；手机在设置页里，等回到聊天页就能看到 chip。
+ */
+function stageShot(shot: Shot): void {
+  if (currentChannel.value === null) {
+    toast.addToast({ message: '先在左侧选一个频道，再把截图放进输入框', type: 'warning' })
     return
   }
-  if (me === null) {
-    toast.addToast({ message: '登录状态已失效，请重新登录', type: 'error' })
-    return
-  }
-  if (sendingShotId.value !== '') return
-  sendingShotId.value = shot.id
-  try {
-    const file = new File([shot.blob], shotFileName(shot), { type: 'image/png' })
-    const result = await http.uploadAttachment(file, channel.id)
-    const block: AttachmentBlock = {
-      type: 'attachment',
-      name: result.attachment.filename,
-      url: result.url,
-      mime: result.attachment.mime,
-      size: result.attachment.size,
-    }
-    // 只有附件块、没有正文：加密频道也只加密 text 块（见 stores/e2ee.ts），所以原样发
-    const clientMsgId = newClientMsgId()
-    addLocalMessage({
-      channelId: channel.id,
-      senderId: me.id,
-      text: '',
-      blocks: [block],
-      clientMsgId,
-    })
-    const sent = realtime.send({
-      type: 'send',
-      channel_id: channel.id,
-      blocks: [block],
-      client_msg_id: clientMsgId,
-    })
-    if (!sent) {
-      markSendFailed(clientMsgId)
-      toast.addToast({ message: '实时连接未建立，这条消息没有发出去', type: 'error' })
-      return
-    }
-    toast.addToast({ message: `已发送到「${channel.name}」`, type: 'success' })
-    previewShot.value = null
-  } catch (cause) {
-    toast.addToast({ message: errorMessage(cause), type: 'error' })
-  } finally {
-    sendingShotId.value = ''
-  }
+  stageComposerAttachment(new File([shot.blob], shotFileName(shot), { type: 'image/png' }))
+  toast.addToast({ message: '已放进输入框的待发区，写点字后回车发送', type: 'success' })
+  previewShot.value = null
+  if (props.inline !== true) open.value = false
 }
 </script>
 
@@ -1238,14 +1193,8 @@ async function sendShot(shot: Shot): Promise<void> {
               <span>{{ shot.width }}×{{ shot.height }}</span>
             </figcaption>
             <div class="shot__actions">
-              <NeumorphismButton
-                :size="26"
-                variant="primary"
-                :loading="sendingShotId === shot.id"
-                :disabled="sendingShotId !== ''"
-                @click="sendShot(shot)"
-              >
-                发送
+              <NeumorphismButton :size="26" variant="primary" @click="stageShot(shot)">
+                发到输入框
               </NeumorphismButton>
               <NeumorphismButton :size="26" variant="ghost" @click="removeShot(shot.id)">
                 删除
@@ -1255,7 +1204,8 @@ async function sendShot(shot: Shot): Promise<void> {
         </div>
 
         <p class="panel__hint">
-          「发送」把这张图作为一条图片消息发到当前频道（{{ currentChannel?.name ?? '未选择频道' }}）。
+          「发到输入框」把这张图放进输入框上方的待发区（当前频道：{{ currentChannel?.name ?? '未选择频道' }}）——
+          写点字再回车发送；想反悔就在输入框那儿点 ×。
         </p>
 
         <NeumorphismModal
@@ -1267,13 +1217,8 @@ async function sendShot(shot: Shot): Promise<void> {
           <div v-if="previewShot" class="shot-preview">
             <img class="shot-preview__img" :src="previewShot.url" alt="截图预览" />
             <div class="panel__actions">
-              <NeumorphismButton
-                :size="32"
-                variant="primary"
-                :loading="sendingShotId === previewShot.id"
-                @click="sendShot(previewShot)"
-              >
-                发送到当前频道
+              <NeumorphismButton :size="32" variant="primary" @click="stageShot(previewShot)">
+                发到输入框
               </NeumorphismButton>
               <NeumorphismButton :size="32" variant="ghost" @click="previewShot = null">
                 关闭

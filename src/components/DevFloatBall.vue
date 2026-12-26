@@ -4,13 +4,16 @@
  *
  * 开着的时候浮在页面右下角（Teleport 到 body，层级压过抽屉 / 弹窗的遮罩——
  * 这样打开设置抽屉时也点得到它）。点一下 → 抓一张当前页面 → 存进内置图库
- * （IndexedDB，`stores/devTools.ts`），不写系统相册 / 文件。
+ * （IndexedDB，`stores/devTools.ts`）**并立刻放进输入框的待发区**
+ * （`stores/composerDraft.ts`）—— 截完就能写点字、回车发出去，不用再去设置里找。
+ * 不写系统相册 / 文件。
  *
  * 它自己带 `data-shot-ignore`：截图时会被剔除，不会把自己拍进去。
  */
 import { ref } from 'vue'
 import { NeumorphismIcon, useToast } from '@echolab-auto/ui-frame'
-import { captureToGallery, devToolsState, shotGallery } from '../stores/devTools'
+import { stageComposerAttachment } from '../stores/composerDraft'
+import { captureToGallery, devToolsState, shotFileName, shotGallery } from '../stores/devTools'
 
 const toast = useToast({ maxCount: 4 })
 const busy = ref(false)
@@ -24,8 +27,10 @@ async function take(): Promise<void> {
       toast.addToast({ message: devToolsState.error || '截图失败', type: 'error' })
       return
     }
+    // 截图 → 待发附件：输入框上方出现 chip，写点字回车就发出去
+    stageComposerAttachment(new File([shot.blob], shotFileName(shot), { type: 'image/png' }))
     toast.addToast({
-      message: `已存入内置图库（设置 → 开发辅助工具）· ${shotGallery.shots.length} 张`,
+      message: '截图已放进输入框，写点字后回车发送（也存进了内置图库）',
       type: 'success',
     })
   } finally {

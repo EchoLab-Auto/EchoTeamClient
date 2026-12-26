@@ -25,6 +25,7 @@ import { deleteAttachment, errorMessage, uploadAttachment } from '../api/http'
 import type { AttachmentBlock, Block, Channel, Member } from '../api/types'
 import { realtime } from '../api/ws'
 import { currentChannel, membersOfChannel, channelState } from '../stores/channels'
+import { composerDraftState, takeStagedAttachments } from '../stores/composerDraft'
 import { e2eeAvailable, encryptBlocks } from '../stores/e2ee'
 import {
   addLocalMessage,
@@ -281,6 +282,24 @@ async function uploadFile(file: File): Promise<void> {
     item.uploading = false
   }
 }
+
+/*
+ * 外部送进来的待发附件（截图悬浮球、内置图库的「放到输入框」）。
+ *
+ * 与 file input 的 change 走同一条 uploadFile 路径 —— 上传完成后变成输入框上方
+ * 的 chip，用户能写正文、能移除、按回车才发出去。`immediate: true` 兜住
+ * 「文件在 ComposerBar 挂载之前就放进来」的情况（手机在设置页截的图）。
+ */
+watch(
+  () => composerDraftState.files.length,
+  () => {
+    const files = takeStagedAttachments()
+    if (files.length === 0) return
+    for (const file of files) void uploadFile(file)
+    focusComposer()
+  },
+  { immediate: true }
+)
 
 function releasePreview(item: PendingAttachment): void {
   if (item.previewUrl !== null) {
