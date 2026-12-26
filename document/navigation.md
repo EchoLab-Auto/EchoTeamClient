@@ -24,8 +24,9 @@ link: ["overlay-stack | 覆盖层与返回栈"]
 ## 桌面：三栏常驻（成员栏可折叠）
 
 `ChannelSidebar`（频道列表）｜`main`（`MessageList` + `ComposerBar`）｜`MemberPanel`（成员）。
-顶栏：频道名 / topic、语音 / 视频按钮（仅 `callState.current === null` 时出现）、搜索、成员栏开关、Agent 在线数、`ConnectionBadge`。
-
+顶栏从左到右：频道名 / topic ｜ 语音 / 视频按钮（仅 `callState.current === null` 时出现）｜ Agent 在线数 ｜ `ConnectionBadge` ｜ 竖线 ｜ `.shell__top-actions`（搜索、成员栏开关）。
+`.shell__top-actions` 是顶栏最右端**独立的一组**（`gap: --et-gap-inline` 8px，左侧 `--et-gap-block` 12px + 1px 竖线与状态信息分开，右边缘贴 `--et-pad-panel` 12px）：搜索 `search` 图标、成员栏开关 `shell__members-toggle`（`aria-pressed` = 成员栏是否展开）。
+手机（≤768px）不用这组的桌面位置：`order` 把它们摆回「返回 / 频道名 / 搜索 / 连接点 / 成员」的老顺序（见 `@media (max-width: 768px)` 里的 `.shell__top-actions` / `.shell__conn` / `.shell__top > .shell__members-toggle`）。
 ### 左侧栏：组织 → 子组织 → 频道 的分组
 
 > 用词统一为：**组织 → 子组织 → 频道**。数据层仍用 `Team` / `team_id` 这两个名字（服务端字段，不改），界面上不再出现「团队」「根组织」这些叫法。
@@ -55,7 +56,7 @@ link: ["overlay-stack | 覆盖层与返回栈"]
 
 - 折叠：`.shell__body--members-collapsed` → 第三列 `--et-members-col: 0px`，`.member-panel` 不显示；
   消息区吃掉这 296px（中间档 240px）。
-- 入口：顶栏的成员按钮 `shell__members-toggle`（`aria-pressed` = 成员栏是否展开），
+- 入口：顶栏最右端 `.shell__top-actions` 里的成员按钮 `shell__members-toggle`（`aria-pressed` = 成员栏是否展开），
   或成员栏头部的折叠按钮（`MemberPanel` 的 `collapse` 事件 → 同一份状态）。
 - 移动端不参与：那一档的成员栏本来就是抽屉，`isMobile` 为真时类名不加、折叠按钮不渲染。
 

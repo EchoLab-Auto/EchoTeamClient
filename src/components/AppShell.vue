@@ -991,35 +991,43 @@ onBeforeUnmount(() => {
       >
         视频
       </NeumorphismButton>
-      <NeumorphismButton
-        variant="ghost"
-        shape="square"
-        :size="32"
-        title="搜索消息"
-        aria-label="搜索消息"
-        @click="openSearch"
-      >
-        <NeumorphismIcon name="search" size="sm" />
-      </NeumorphismButton>
-      <!--
-        桌面端：折叠 / 展开右侧成员栏。`pressed` 表示「成员栏当前是否展开」
-        （aria-pressed 也跟着走）。移动端的成员入口是下面那个抽屉按钮。
-      -->
-      <NeumorphismButton
-        v-if="!isMobile"
-        class="shell__members-toggle"
-        variant="ghost"
-        shape="square"
-        :size="32"
-        :pressed="!memberPanelCollapsed"
-        :title="memberPanelCollapsed ? '展开成员栏' : '折叠成员栏'"
-        :aria-label="memberPanelCollapsed ? '展开成员栏' : '折叠成员栏'"
-        @click="toggleMemberPanel"
-      >
-        <NeumorphismIcon name="users" size="sm" />
-      </NeumorphismButton>
       <span class="shell__agents">{{ onlineAgents }} 个 Agent 在线</span>
       <ConnectionBadge class="shell__conn" :state="connection" />
+      <!--
+        顶栏最右端独立的一组：搜索 / 成员栏开关。
+        左边那条竖线把它们和前面的「在线数 + 连接状态」隔开——前面是状态信息，
+        这里是页面操作，不同类的东西不挤在同一个团里（也顺手把它们从
+        「语音 / 视频」旁边解放出来）。
+      -->
+      <div class="shell__top-actions">
+        <NeumorphismButton
+          variant="ghost"
+          shape="square"
+          :size="32"
+          title="搜索消息"
+          aria-label="搜索消息"
+          @click="openSearch"
+        >
+          <NeumorphismIcon name="search" size="sm" />
+        </NeumorphismButton>
+        <!--
+          桌面端：折叠 / 展开右侧成员栏。`pressed` 表示「成员栏当前是否展开」
+          （aria-pressed 也跟着走）。移动端的成员入口是下面那个抽屉按钮。
+        -->
+        <NeumorphismButton
+          v-if="!isMobile"
+          class="shell__members-toggle"
+          variant="ghost"
+          shape="square"
+          :size="32"
+          :pressed="!memberPanelCollapsed"
+          :title="memberPanelCollapsed ? '展开成员栏' : '折叠成员栏'"
+          :aria-label="memberPanelCollapsed ? '展开成员栏' : '折叠成员栏'"
+          @click="toggleMemberPanel"
+        >
+          <NeumorphismIcon name="users" size="sm" />
+        </NeumorphismButton>
+      </div>
       <!-- 移动端聊天页：打开成员列表。桌面端三栏常驻，不需要这个入口。 -->
       <NeumorphismButton
         v-if="isMobile"
@@ -1284,6 +1292,22 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
+/*
+ * 顶栏最右端的一组工具按钮（搜索 / 成员栏开关）。
+ *
+ * 和左边的在线数、连接状态之间隔一条竖线（.shell__channel 那条的分隔线同款）：
+ * 前者是状态信息，这里是页面操作。两颗按钮自己用 --et-gap-inline（8）靠紧，
+ * 是「同一组」；与状态信息之间用 --et-gap-block（12）+ 竖线拉开，是「不同组」。
+ */
+.shell__top-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--et-gap-inline);
+  flex: none;
+  padding-left: var(--et-gap-block);
+  border-left: 1px solid var(--nm-shadow-dark);
+}
+
 .shell__body {
   flex: 1;
   min-height: 0;
@@ -1491,6 +1515,23 @@ onBeforeUnmount(() => {
   .shell__conn {
     padding: 0;
     min-width: 0;
+    order: 2;
+  }
+
+  /*
+   * 移动端顶栏顺序保持原样：返回 / 频道名 / 搜索 / 连接点 / 成员。
+   * 桌面端「搜索 + 成员栏开关」在最右端独立成组（DOM 里排在连接状态之后），
+   * 手机上没有成员栏可折叠（那是个抽屉，入口是下面那颗 40px 的按钮），
+   * 用 order 把它们摆回原位，免得连接点跑到搜索前面去。
+   */
+  .shell__top-actions {
+    order: 1;
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .shell__top > .shell__members-toggle {
+    order: 3;
   }
 
   /*
