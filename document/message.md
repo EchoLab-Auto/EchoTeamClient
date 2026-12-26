@@ -30,6 +30,7 @@ graph LR
 | @ 补全展开 | `mentionVisible = !dismissed && candidates.length > 0` | 最后一个 `@` 之后无空白且 ≤24 字符 | 选定（`dismissed = true`）/ Esc / 出现空白 |
 | 回复目标 | `messageUi.replyTo !== null` | 消息行「回复」→ `setReplyTo()` | `clearReplyTo()` / 发送 / 切频道 |
 | 附件上传中 | `pending[*].uploading` | 选文件 / 粘贴图片 → `uploadFile(file)` | 上传完成 → 变成 chip；失败 → toast + 移除该项 |
+| 待发图片预览 | `previewItem !== null` | 点待发图片的缩略图（`.attachment-tile__open`） | Esc / 点背景 / 「关闭」；移除该附件时也自动关 |
 | 有流式消息 | `hasStreaming`（当前频道最后一条仍是 `streaming`） | Agent 开始流式输出 | 流式结束 / 点「停止」→ `cancel` |
 | 已连接 / 未连接 | `props.connected` | 见 [connection.md](./connection.md) | — |
 | 语音输入中 | `voiceActive` | 点麦克风按钮 → `toggleVoice()`（`SpeechRecognition.start()`） | 再点一次 → `stopVoice()`；识别自己 `onend`；发送时也会先停 |
@@ -40,6 +41,7 @@ graph LR
 - 选中后插入的是 `@username `（服务端按 username 解析唤醒，显示名里可能有空格）。
 - 输入中提示：`watch(input)` 节流 3s 发一帧 `typing`。
 - 发送前置条件：`pending` 里不能有还在上传的（否则横幅「还有附件正在上传，请稍候再发送」）；`body === '' && attachments.length === 0` 直接不发。
+- **待发附件的样子**：图片是 56×56 的缩略图方块（`.attachment-tile`，**不显示文件名**，文件名只在 title / alt / 预览条里），点它开应用内大图预览（与消息里 `BlockView` 的 `.image-preview` 同一套：深色遮罩 + 居中图 + 文件名 / 下载 / 关闭）；右上角 × 角标移除（手机命中区 24×24 再 `::after` 外扩 10px）。非图片附件仍是 `file` 图标 + 名称的 chip（`.attachment-chip`）——没有缩略图可看，名字得留着。
 - **乐观发送**：先 `addLocalMessage(...)`（`delivery` 记 `'sending'`），再 `realtime.send(...)`；返回 `false` → `markSendFailed(clientMsgId)` → 该条消息显示「发送失败」并弹横幅。
 - 加密频道：`encryptBlocks()` 后**不带明文 `text` 字段**（服务端会拒）；本地乐观消息也用加密后的块。
 - 占位文案五态：未连接「正在连接实时通道…」/ 语音输入中「正在听…（再点一次麦克风停止）」/ 回复中「回复 {name}…」/ 移动端「输入消息…」/ 桌面长提示。

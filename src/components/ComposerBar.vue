@@ -309,6 +309,7 @@ function releasePreview(item: PendingAttachment): void {
 }
 
 function removeAttachment(item: PendingAttachment): void {
+  if (previewItem.value?.key === item.key) previewItem.value = null
   pending.value = pending.value.filter(entry => entry.key !== item.key)
   releasePreview(item)
   // 已上传但决定不发：删掉服务端副本（失败无所谓，配额会在清理任务里回收）
@@ -318,6 +319,34 @@ function removeAttachment(item: PendingAttachment): void {
     })
   }
 }
+
+/**
+ * 待发图片的预览：点缩略图在应用内看大图（与消息里 BlockView 的大图浮层同款）。
+ *
+ * 用本地 object URL（`previewUrl`）而不是服务端地址：图还在待发区，可能还没
+ * 上传完；同一个 URL 也省掉一次网络往返。Esc / 点背景 / 「关闭」收起。
+ */
+const previewItem = ref<PendingAttachment | null>(null)
+
+function openPreview(item: PendingAttachment): void {
+  if (item.previewUrl === null) return
+  previewItem.value = item
+}
+
+function closePreview(): void {
+  previewItem.value = null
+}
+
+function onPreviewKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') closePreview()
+}
+
+watch(previewItem, item => {
+  if (item !== null) window.addEventListener('keydown', onPreviewKeydown)
+  else window.removeEventListener('keydown', onPreviewKeydown)
+})
+
+onBeforeUnmount(() => window.removeEventListener('keydown', onPreviewKeydown))
 
 /** 粘贴图片走与选文件同一条路径：剪贴板里的图片是 File 对象。 */
 function handlePaste(event: ClipboardEvent): void {
@@ -629,34 +658,83 @@ function toggleVoice(): void {
         </NeumorphismButton>
       </div>
 
-      <!-- 待发送附件：图片显示缩略图预览；上传中显示 Spinner，完成后显示大小，可单独移除 -->
+      <!-- 待发送附件：图片只显示缩略图块（不显示文件名，点开看大图）；其它文件仍是
+           图标 + 名称的 chip。上传中 / 移除照旧。 -->
       <div v-if="pending.length > 0" class="composer-bar__attachments">
         <span class="composer-bar__attachments-summary">
           附件 {{ pending.length }} 个<template v-if="totalSize > 0"> · {{ formatBytes(totalSize) }}</template>
         </span>
-        <span v-for="item in pending" :key="item.key" class="attachment-chip" :class="{ 'attachment-chip--image': item.previewUrl !== null }">
-          <img
-            v-if="item.previewUrl !== null"
-            class="attachment-chip__thumb"
-            :src="item.previewUrl"
-            :alt="item.name"
-          />
-          <NeumorphismSpinner v-else-if="item.uploading" :size="12" />
-          <NeumorphismIcon v-else name="file" size="xs" />
-          <span class="attachment-chip__name">{{ item.name }}</span>
-          <NeumorphismButton
-            class="attachment-chip__remove"
-            variant="ghost"
-            shape="square"
-            :size="18"
-            :title="`移除 ${item.name}`"
-            :aria-label="`移除 ${item.name}`"
-            @click="removeAttachment(item)"
-          >
-            <NeumorphismIcon name="close" size="xs" />
-          </NeumorphismButton>
-        </span>
+        <template v-for="item in pending" :key="item.key">
+          <!-- 图片：缩略图方块（56×56），点它开大图；× 角标移除 -->
+          <span v-if="item.previewUrl !== null" class="attachment-tile">
+            <button
+              type="button"
+              class="attachment-tile__open"
+              :title="`${item.name} — 点击查看大图`"
+              :aria-label="`查看图片 ${item.name}`"
+              @click="openPreview(item)"
+            >
+              <img class="attachment-tile__img" :src="item.previewUrl" :alt="item.name" />
+            </button>
+            <NeumorphismSpinner v-if="item.uploading" :size="16" class="attachment-tile__spinner" />
+            <NeumorphismButton
+              class="attachment-tile__remove"
+              variant="ghost"
+              shape="square"
+              :size="18"
+              :title="`移除 ${item.name}`"
+              :aria-label="`移除 ${item.name}`"
+              @click="removeAttachment(item)"
+            >
+              <NeumorphismIcon name="close" size="xs" />
+            </NeumorphismButton>
+          </span>
+          <!-- 非图片：icon + 名称（没有缩略图可看，名字才需要留着） -->
+          <span v-else class="attachment-chip">
+            <NeumorphismSpinner v-if="item.uploading" :size="12" />
+            <NeumorphismIcon v-else name="file" size="xs" />
+            <span class="attachment-chip__name">{{ item.name }}</span>
+            <NeumorphismButton
+              class="attachment-chip__remove"
+              variant="ghost"
+              shape="square"
+              :size="18"
+              :title="`移除 ${item.name}`"
+              :aria-label="`移除 ${item.name}`"
+              @click="removeAttachment(item)"
+            >
+              <NeumorphismIcon name="close" size="xs" />
+            </NeumorphismButton>
+          </span>
+        </template>
       </div>
+
+      <!-- 待发图片的大图预览（与消息里 BlockView 的浮层同一套） -->
+      <Teleport to="body">
+        <div
+          v-if="previewItem !== null"
+          class="image-preview"
+          role="dialog"
+          aria-modal="true"
+          :aria-label="previewItem.name"
+          @click.self="closePreview"
+        >
+          <figure class="image-preview__frame">
+            <img class="image-preview__img" :src="previewItem.previewUrl ?? ''" :alt="previewItem.name" />
+            <figcaption class="image-preview__bar">
+              <span class="image-preview__name">{{ previewItem.name }}</span>
+              <a
+                class="image-preview__download"
+                :href="previewItem.previewUrl ?? ''"
+                :download="previewItem.name"
+                target="_blank"
+                rel="noreferrer"
+              >下载</a>
+              <button type="button" class="image-preview__close" @click="closePreview">关闭</button>
+            </figcaption>
+          </figure>
+        </div>
+      </Teleport>
 
       <input ref="fileInputRef" type="file" class="composer-bar__file" multiple @change="onFileChange" />
 
@@ -925,18 +1003,119 @@ function toggleVoice(): void {
   max-width: 220px;
 }
 
-.attachment-chip__thumb {
+/*
+ * 图片待发件：只要缩略图（56×56 方块），不再把 43 字符的文件名铺成一条。
+ * 点击缩略图 → 大图预览；右上角 × 移除（角标会伸出方块 6px）。
+ */
+.attachment-tile {
+  position: relative;
   flex: none;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--nm-border-radius-sm);
-  object-fit: cover;
-  // 扁平：一根发丝边，不抢输入区
-  border: 1px solid var(--nm-border-color);
+  width: 56px;
+  height: 56px;
 }
 
-.attachment-chip--image {
-  padding-left: var(--et-gap-tight);
+.attachment-tile__open {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 1px solid var(--nm-border-color);
+  border-radius: var(--nm-border-radius-sm);
+  overflow: hidden;
+  background-color: var(--nm-surface-color);
+  cursor: zoom-in;
+}
+
+.attachment-tile__img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* 上传中：盖一层半透明白 + 中间一个 Spinner（缩略图本身立刻可见） */
+.attachment-tile__spinner {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  pointer-events: none;
+}
+
+.attachment-tile__remove {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  border-radius: 50% !important;
+}
+
+/* 待发图片的大图预览（与 BlockView 的 image-preview 同一套样式） */
+.image-preview {
+  position: fixed;
+  inset: 0;
+  z-index: var(--nm-z-overlay);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background-color: var(--nm-overlay-bg);
+  cursor: zoom-out;
+}
+
+.image-preview__frame {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: min(960px, 100%);
+  max-height: 100%;
+  margin: 0;
+  cursor: default;
+}
+
+.image-preview__img {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - 140px);
+  margin: 0 auto;
+  object-fit: contain;
+  border-radius: var(--nm-border-radius-sm);
+  background-color: var(--nm-surface-color);
+}
+
+.image-preview__bar {
+  display: flex;
+  align-items: center;
+  gap: var(--et-gap-inline);
+  padding: 8px 12px;
+  border-radius: var(--nm-border-radius-sm);
+  background-color: var(--nm-surface-color);
+  color: var(--nm-text-primary);
+  font-size: var(--nm-font-sm);
+}
+
+.image-preview__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.image-preview__download,
+.image-preview__close {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid var(--nm-border-color);
+  border-radius: var(--nm-border-radius-full);
+  background-color: transparent;
+  color: var(--nm-text-primary);
+  font-size: var(--nm-font-xs);
+  text-decoration: none;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--nm-accent-text);
+  }
 }
 
 .attachment-chip__name {
@@ -1108,6 +1287,21 @@ function toggleVoice(): void {
     min-height: 44px;
     padding-block: 0;
     padding-right: 0;
+  }
+
+  /* 手机：缩略图 56 够大；× 角标的命中区按 44 的惯例用 ::after 朝外扩 */
+  .composer-bar .attachment-tile__remove {
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    min-width: 24px;
+    min-height: 24px;
+
+    &::after {
+      content: '';
+      position: absolute;
+      inset: -10px;
+    }
   }
 
   .attachment-chip__name {
