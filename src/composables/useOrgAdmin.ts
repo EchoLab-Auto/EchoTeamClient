@@ -42,6 +42,7 @@ import {
 import type { GroupView, Member, TeamView } from '../api/types'
 import { channelState } from '../stores/channels'
 import { session } from '../stores/session'
+import { setTeams } from '../stores/teams'
 
 export interface ToastSink {
   addToast: (input: { message: string; type: 'success' | 'error' | 'warning' | 'info' }) => void
@@ -137,6 +138,9 @@ export function useOrgAdmin(toast: ToastSink) {
     try {
       teams.value = await listTeams()
       // 选中的团队可能已被别处删掉
+      // 同一份团队表同步进侧栏的 store：组织管理里改了团队（改名 / 移动 /
+      // 删除）后，侧栏的分组要立刻跟着变
+      setTeams(teams.value)
       if (selectedId.value !== null && !teams.value.some(t => t.id === selectedId.value)) {
         selectedId.value = teams.value[0]?.id ?? null
       }

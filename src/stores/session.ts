@@ -15,6 +15,7 @@ import * as http from '../api/http'
 import type { Member, ServerInfo, Workspace } from '../api/types'
 import { applySnapshot as applyChannelSnapshot, resetChannels } from './channels'
 import { resetMessages } from './messages'
+import { resetTeams } from './teams'
 
 export type SessionStatus = 'anonymous' | 'restoring' | 'authenticating' | 'authenticated'
 
@@ -114,6 +115,7 @@ export function logout(): void {
   session.error = null
   resetChannels()
   resetMessages()
+  resetTeams()
 }
 
 /** WS `hello`：服务端身份/版本可能和 bootstrap 时不同（例如改了版本号）。 */

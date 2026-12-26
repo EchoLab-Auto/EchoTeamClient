@@ -77,6 +77,7 @@ import {
   upsert as upsertApproval,
 } from '../stores/approvals'
 import { applyHello, applySnapshot, session } from '../stores/session'
+import { loadTeams } from '../stores/teams'
 import {
   identity as clientIdentity,
   isDesktop,
@@ -380,6 +381,9 @@ function handleFrame(frame: ServerFrame): void {
     case 'snapshot': {
       applySnapshot(frame.workspace, frame.me)
       applyChannelSnapshot(frame.channels, frame.members)
+      // 侧栏的「组织（团队）→ 频道」分组要读团队树；snapshot 是连接建立 /
+      // 切工作区的全量刷新点，在这里拉一次
+      void loadTeams()
       subscribeKnownChannels()
       // 重连 / 切工作区后补拉待审批：不补的话"我不在线时产生的审批"永远不出现
       void loadPending()

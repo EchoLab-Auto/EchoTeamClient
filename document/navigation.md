@@ -25,6 +25,17 @@ link: ["overlay-stack | 覆盖层与返回栈"]
 
 `ChannelSidebar`（频道列表）｜`main`（`MessageList` + `ComposerBar`）｜`MemberPanel`（成员）。
 顶栏：频道名 / topic、语音 / 视频按钮（仅 `callState.current === null` 时出现）、搜索、成员栏开关、Agent 在线数、`ConnectionBadge`。
+顶栏：频道名 / topic、语音 / 视频按钮（仅 `callState.current === null` 时出现）、搜索、成员栏开关、Agent 在线数、`ConnectionBadge`。
+
+### 左侧栏：组织（团队）→ 频道 的分组
+
+- 数据源 `stores/teams.ts`：`teamState.teams` + `channelTreeRows`。团队表 `GET /api/teams`，WS `snapshot`（连接建立 / 切工作区）时拉一次；组织管理 `useOrgAdmin` 与频道设置 `ChannelSettingsModal` 拿到新表后调 `setTeams` 写回同一份 store。
+- 层级：**L0 团队**（`Team.parent_id` 可嵌套，逐级缩进 12px，整行点击折叠，折叠 = 整棵子树收起来）→ **L1 频道**（`channel.team_id` 指向的那个团队下面，只出现一次、不向上汇总）。
+- `team_id` 为空或指向已删团队的频道 → 末尾的「未归属」伪分组（id `__unassigned__`，同样可折叠）。一个频道只挂一个团队（单值 `team_id`），不做多归属。
+- 整棵子树都没有频道的团队不出现（空分组只是噪音）；没有团队、或没有团队挂上频道时退回平铺的 `roomChannels`（改版前的老样子）。
+- 单聊（dm）不进这棵树，仍是下方单独一组。
+- 分组**只改展示**：可见性仍由 `visible_channels` / `isChannelVisible` 决定，团队不是权限边界。
+- 手机 `MobileShell` 的「频道」筛选页签复用同一份 `channelTreeRows`（团队头 `.team-head`）；「全部 / 未读 / 单聊」仍是平铺。
 
 ### 成员栏折叠
 

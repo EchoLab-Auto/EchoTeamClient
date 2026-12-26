@@ -32,6 +32,12 @@ import { logout, session } from '../stores/session'
 import OrgBoard from './OrgBoard.vue'
 import SettingsDrawer from './SettingsDrawer.vue'
 import { countOf } from '../stores/unread'
+import {
+  channelTreeRows,
+  hasChannelTree,
+  toggleTeamCollapsed,
+  type ChannelTreeRow,
+} from '../stores/teams'
 import { formatRelativeTime, initialsOf } from '../utils/format'
 import { channelIcon } from '../utils/channel'
 
@@ -98,6 +104,15 @@ const visible = computed(() => {
     case '单聊': return recent.value.filter(c => c.kind === 'dm')
     default: return recent.value
   }
+})
+/**
+ * 列表要渲染的行。「频道」这一档在有团队挂频道时按「组织（团队）→ 频道」
+ * 分组（与桌面侧栏同源：`stores/teams` 的 `channelTreeRows`）；其它筛选
+ * 仍是平铺（未读 / 全部 里还混着单聊，没法套同一棵树）。
+ */
+const visibleRows = computed<ChannelTreeRow[]>(() => {
+  if (filter.value === '频道' && hasChannelTree.value) return channelTreeRows.value
+  return visible.value.map(channel => ({ kind: 'channel' as const, channel, depth: 0 }))
 })
 function subtitle(channel: Channel): string {
   if (channel.kind === 'dm') {
@@ -224,23 +239,33 @@ function switchTab(tab: MobileTab): void {
           :aria-pressed="filter === item" @click="filter = item">{{ item }}</button>
       </div>
       <div :key="filter" class="page__scroll inbox">
-        <button v-for="channel in visible" :key="channel.id" type="button" class="row thread"
-          :data-kind="channel.kind" @click="openChannel(channel)">
-          <span class="row__icon" aria-hidden="true">
-            <template v-if="channel.kind === 'dm'">{{ initialsOf(channelTitle(channel, me?.id ?? '')) }}</template>
-            <NeumorphismIcon v-else :name="channelIcon(channel)" size="sm" tone="accent" />
-          </span>
-          <span class="row__body">
-            <span class="thread-line">
-              <span class="row__title">{{ channelTitle(channel, me?.id ?? '') }}</span>
-              <span v-if="channel.last_message_at" class="row__time">{{ formatRelativeTime(channel.last_message_at) }}</span>
+        <template v-for="row in visibleRows" :key="row.kind === 'team' ? `team:${row.id}` : row.channel.id">
+          <button v-if="row.kind === 'team'" type="button" class="team-head"
+            :style="{ '--depth': row.depth }" :aria-expanded="!row.collapsed"
+            @click="toggleTeamCollapsed(row.id)">
+            <NeumorphismIcon :name="row.collapsed ? 'chevron-right' : 'chevron-down'" size="xs" />
+            <span class="team-head__name">{{ row.name }}</span>
+            <span class="team-head__count">{{ row.channelCount }}</span>
+          </button>
+          <button v-else type="button" class="row thread"
+            :data-kind="row.channel.kind" :style="{ '--depth': row.depth }"
+            @click="openChannel(row.channel)">
+            <span class="row__icon" aria-hidden="true">
+              <template v-if="row.channel.kind === 'dm'">{{ initialsOf(channelTitle(row.channel, me?.id ?? '')) }}</template>
+              <NeumorphismIcon v-else :name="channelIcon(row.channel)" size="sm" tone="accent" />
             </span>
-            <span class="thread-line">
-              <span class="row__sub">{{ channel.pinned ? '置顶 · ' : '' }}{{ subtitle(channel) }}</span>
-              <span v-if="countOf(channel.id)" class="row__badge" :aria-label="`${countOf(channel.id)} 条未读`">{{ badgeOf(channel) }}</span>
+            <span class="row__body">
+              <span class="thread-line">
+                <span class="row__title">{{ channelTitle(row.channel, me?.id ?? '') }}</span>
+                <span v-if="row.channel.last_message_at" class="row__time">{{ formatRelativeTime(row.channel.last_message_at) }}</span>
+              </span>
+              <span class="thread-line">
+                <span class="row__sub">{{ row.channel.pinned ? '置顶 · ' : '' }}{{ subtitle(row.channel) }}</span>
+                <span v-if="countOf(row.channel.id)" class="row__badge" :aria-label="`${countOf(row.channel.id)} 条未读`">{{ badgeOf(row.channel) }}</span>
+              </span>
             </span>
-          </span>
-        </button>
+          </button>
+        </template>
         <div v-if="!visible.length" class="empty">
           <p role="status">{{ emptyText[filter] }}</p>
           <button v-if="filter === '单聊' && me?.role !== 'guest'" @click="emit('new-channel', 'dm')">发起私聊</button>
@@ -462,6 +487,18 @@ function switchTab(tab: MobileTab): void {
   &[data-kind=private] .row__icon { background: color-mix(in srgb, #9362dc 16%, transparent); }
 }
 .thread-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+/* 「频道」筛选按团队分组时：频道行缩进一级，团队行是分组的标题 */
+.thread { padding-left: calc(16px + var(--depth, 0) * 12px); }
+.team-head {
+  appearance: none; border: 0; background: transparent; width: 100%;
+  min-height: 44px; display: flex; align-items: center; gap: 6px;
+  padding: 0 16px 0 calc(16px + var(--depth, 0) * 12px);
+  font-size: 13px; font-weight: 600; color: var(--nm-text-placeholder);
+  text-align: left; cursor: pointer;
+  &:active { background: var(--soft); }
+}
+.team-head__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-head__count { flex: none; font-variant-numeric: tabular-nums; }
 .empty { text-align: center; padding: 12vh 16px 0; color: var(--secondary); }
 .empty button { border: 0; background: none; color: var(--nm-accent-text); font-size: 15px; min-height: 44px; }
 .tabbar {

@@ -29,9 +29,24 @@ import {
 } from '../stores/channels'
 import { logout, session } from '../stores/session'
 import { countOf } from '../stores/unread'
+import {
+  channelTreeRows,
+  hasChannelTree,
+  toggleTeamCollapsed,
+  type ChannelTreeRow,
+} from '../stores/teams'
 import { formatRelativeTime, initialsOf } from '../utils/format'
 import { channelIcon } from '../utils/channel'
 
+/**
+ * 「频道」组要渲染的行：有团队挂频道时按「组织（团队）→ 频道」树形分组
+ * （团队可折叠、逐级缩进）；一个团队都没挂上时退回改版前的平铺列表。
+ */
+const channelRows = computed<ChannelTreeRow[]>(() =>
+  hasChannelTree.value
+    ? channelTreeRows.value
+    : roomChannels.value.map(channel => ({ kind: 'channel' as const, channel, depth: 0 }))
+)
 /**
  * 频道设置弹窗的目标频道。
  *
@@ -119,42 +134,64 @@ function channelHint(channel: Channel): string {
     <nav class="sidebar__nav" aria-label="频道列表">
       <div class="sidebar__group">
         <span class="sidebar__group-title">频道</span>
-        <button
-          v-for="channel in roomChannels"
-          :key="channel.id"
-          type="button"
-          class="channel"
-          :class="{ 'channel--active': channel.id === channelState.currentChannelId }"
-          :title="channelHint(channel)"
-          @click="selectChannel(channel)"
-        >
-          <NeumorphismIcon
-            :name="channelIcon(channel)"
-            size="sm"
-            class="channel__icon"
-            :tone="channel.id === channelState.currentChannelId ? 'accent' : 'muted'"
-          />
-          <span class="channel__name">{{ channelTitle(channel, me?.id ?? '') }}</span>
-          <span v-if="channel.last_seq === 0" class="channel__badge">新</span>
-          <span v-if="unreadLabel(channel)" class="channel__unread" :aria-label="`${unreadLabel(channel)} 条未读`">
-            {{ unreadLabel(channel) }}
-          </span>
-          <span v-else class="channel__time">{{ formatRelativeTime(channel.last_message_at) }}</span>
-          <!-- 设置按钮：hover / 聚焦时出现。放在行内而不是右键菜单——
-               右键在这个应用里没有先例，hover 按钮与已有交互一致。单聊不显示
-               （名字由双方决定，也没有归属团队可言）。 -->
-          <span
-            class="channel__gear"
-            role="button"
-            tabindex="0"
-            title="频道设置"
-            aria-label="频道设置"
-            @click.stop="settingsTarget = channel"
-            @keydown.enter.stop="settingsTarget = channel"
+        <template v-for="row in channelRows" :key="row.kind === 'team' ? `team:${row.id}` : row.channel.id">
+          <!-- 团队行：组织层（L0）。可折叠，缩进看层级（子团队缩一级） -->
+          <button
+            v-if="row.kind === 'team'"
+            type="button"
+            class="team-row"
+            :class="{ 'team-row--collapsed': row.collapsed }"
+            :style="{ '--depth': row.depth }"
+            :aria-expanded="!row.collapsed"
+            :title="row.name"
+            @click="toggleTeamCollapsed(row.id)"
           >
-            <NeumorphismIcon name="gear" size="xs" />
-          </span>
-        </button>
+            <NeumorphismIcon
+              :name="row.collapsed ? 'chevron-right' : 'chevron-down'"
+              size="xs"
+              class="team-row__chevron"
+            />
+            <span class="team-row__name">{{ row.name }}</span>
+            <span class="team-row__count">{{ row.channelCount }}</span>
+          </button>
+          <!-- 频道行：群聊层（L1）。挂在 team_id 指向的那个团队下面 -->
+          <button
+            v-else
+            type="button"
+            class="channel"
+            :class="{ 'channel--active': row.channel.id === channelState.currentChannelId }"
+            :style="{ '--depth': row.depth }"
+            :title="channelHint(row.channel)"
+            @click="selectChannel(row.channel)"
+          >
+            <NeumorphismIcon
+              :name="channelIcon(row.channel)"
+              size="sm"
+              class="channel__icon"
+              :tone="row.channel.id === channelState.currentChannelId ? 'accent' : 'muted'"
+            />
+            <span class="channel__name">{{ channelTitle(row.channel, me?.id ?? '') }}</span>
+            <span v-if="row.channel.last_seq === 0" class="channel__badge">新</span>
+            <span v-if="unreadLabel(row.channel)" class="channel__unread" :aria-label="`${unreadLabel(row.channel)} 条未读`">
+              {{ unreadLabel(row.channel) }}
+            </span>
+            <span v-else class="channel__time">{{ formatRelativeTime(row.channel.last_message_at) }}</span>
+            <!-- 设置按钮：hover / 聚焦时出现。放在行内而不是右键菜单——
+                 右键在这个应用里没有先例，hover 按钮与已有交互一致。单聊不显示
+                 （名字由双方决定，也没有归属团队可言）。 -->
+            <span
+              class="channel__gear"
+              role="button"
+              tabindex="0"
+              title="频道设置"
+              aria-label="频道设置"
+              @click.stop="settingsTarget = row.channel"
+              @keydown.enter.stop="settingsTarget = row.channel"
+            >
+              <NeumorphismIcon name="gear" size="xs" />
+            </span>
+          </button>
+        </template>
         <p v-if="roomChannels.length === 0" class="sidebar__empty">还没有频道</p>
       </div>
 
@@ -323,6 +360,49 @@ function channelHint(channel: Channel): string {
   color: var(--nm-text-disabled);
 }
 
+/* 团队行（组织层 L0）：比频道行矮一档、字更小——它是「分组标题」不是会话。
+   整行可点 = 折叠 / 展开。缩进按 depth 逐级 12px（与频道行同一套）。 */
+.team-row {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: var(--et-gap-stack);
+  width: 100%;
+  min-height: 24px;
+  padding: 0 var(--et-pad-row) 0 calc(var(--et-pad-row) + var(--depth, 0) * 12px);
+  border-radius: var(--nm-border-radius-sm);
+  color: var(--nm-text-placeholder);
+  font-size: var(--nm-font-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--nm-text-secondary);
+  }
+}
+
+.team-row__chevron {
+  flex: none;
+}
+
+.team-row__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-row__count {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--nm-text-disabled);
+}
+
 .channel {
   appearance: none;
   border: 0;
@@ -334,7 +414,8 @@ function channelHint(channel: Channel): string {
   gap: var(--et-gap-inline);
   width: 100%;
   min-height: 32px;
-  padding: 0 var(--et-pad-row);
+  /* 缩进：depth 0 = 平铺列表 / 未分组；每深一级 +12（与团队行同一套） */
+  padding: 0 var(--et-pad-row) 0 calc(var(--et-pad-row) + var(--depth, 0) * 12px);
   border-radius: var(--nm-border-radius-sm);
   color: var(--nm-text-secondary);
   font-size: var(--nm-font-base);

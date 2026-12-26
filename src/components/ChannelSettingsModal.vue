@@ -44,6 +44,7 @@ import type { Channel, ChannelGrantView, GroupView, TeamView } from '../api/type
 import { channelState } from '../stores/channels'
 import { upsertChannel } from '../stores/channels'
 import { session } from '../stores/session'
+import { setTeams } from '../stores/teams'
 
 const props = defineProps<{ modelValue: boolean; channel: Channel | null }>()
 const emit = defineEmits<{ (e: 'update:modelValue', value: boolean): void }>()
@@ -136,6 +137,7 @@ async function reloadTeams(): Promise<void> {
   teamsError.value = ''
   try {
     teams.value = await listTeams()
+    setTeams(teams.value)
   } catch (cause) {
     teamsError.value = errorMessage(cause)
   }
