@@ -42,7 +42,9 @@ graph LR
 - 输入中提示：`watch(input)` 节流 3s 发一帧 `typing`。
 - 发送前置条件：`pending` 里不能有还在上传的（否则横幅「还有附件正在上传，请稍候再发送」）；`body === '' && attachments.length === 0` 直接不发。
 - **待发附件的样子**：图片是 56×56 的缩略图方块（`.attachment-tile`，**不显示文件名**，文件名只在 title / alt / 预览条里），点它开应用内大图预览（`ImagePreview`：深色遮罩 + 居中画布 + 标注工具 + 文件名 / 下载 / 关闭 / 完成）；右上角 × 角标移除（手机命中区 24×24 再 `::after` 外扩 10px）。非图片附件仍是 `file` 图标 + 名称的 chip（`.attachment-chip`）——没有缩略图可看，名字得留着。
-- **预览里的标注（`ImagePreview.vue`）**：工具条有画笔 / 矩形 / 箭头 + 3 色（红黄蓝）+ 撤销（Ctrl+Z）/ 清空。标注存在「相对图片的 0..1」坐标里，canvas 像素尺寸 = 图片原始尺寸（导出是全分辨率），CSS 用 max-width/max-height 缩放。`完成`（只在 ComposerBar 传 `apply-label`）→ `emit('apply', blob)` → 换成一张新的待发附件（先等新图上传成功再删旧的；没画东西时只关闭）。`下载` 有标注时导出 PNG、没标注时下载原图。Esc / 点背景 / 关闭 都收起。
+- **预览里的标注（`ImagePreview.vue`）**：工具条有画笔 / 矩形 / 箭头 / 移动 + 3 色（红黄蓝）+ 撤销（Ctrl+Z）/ 清空。标注存在「相对图片的 0..1」坐标里，canvas 像素尺寸 = 图片原始尺寸（导出是全分辨率）。`完成`（只在 ComposerBar 传 `apply-label`）→ `emit('apply', blob)` → 换成一张新的待发附件（先等新图上传成功再删旧的；没画东西时只关闭）。`下载` 有标注时导出 PNG、没标注时下载原图。Esc / 点背景 / 关闭 都收起。
+- **预览的遮罩**：半透明深色 + `backdrop-filter: blur(14px) saturate(1.08)`（毛玻璃，背景透出来是糊的）。
+- **预览的缩放**：`scale` = 显示像素 / 图片像素，初始 `scale = 0` 表示还没量（canvas 走 CSS 的 `max-width/max-height: 100%` 自适应）；图加载完量一次 `min(clientWidth/naturalW, clientHeight/naturalH)` 得到 `fitScale`，随后 canvas 用显式 px 宽高。滚轮（`@wheel` 在 stage 上，指数 `exp(-deltaY*0.0015)`，以指针为锚点）、底栏的 − / + （1.25 倍）/ 适应 都改它；上限 16×、下限 0.05×。放大后 `.image-editor__stage` 出滚动条，也可以切「移动」工具直接拖（拖 = 改 scrollLeft/Top）。底栏显示百分比（相对原始像素）。帧 `.image-preview__frame` 恒为 `height: 100%`，缩放时工具条 / 底栏不跳。
 - **乐观发送**：先 `addLocalMessage(...)`（`delivery` 记 `'sending'`），再 `realtime.send(...)`；返回 `false` → `markSendFailed(clientMsgId)` → 该条消息显示「发送失败」并弹横幅。
 - 加密频道：`encryptBlocks()` 后**不带明文 `text` 字段**（服务端会拒）；本地乐观消息也用加密后的块。
 - 占位文案五态：未连接「正在连接实时通道…」/ 语音输入中「正在听…（再点一次麦克风停止）」/ 回复中「回复 {name}…」/ 移动端「输入消息…」/ 桌面长提示。
@@ -87,7 +89,7 @@ graph LR
 | 名字行 `.chat-row__head` | 只给「别人」、且在气泡上方：名字 + 在线点 + Agent 角标 + 时间（自己的消息不重复名字，时间在下方元信息行） |
 | 气泡 `.chat-row__bubble` | 只装正文与操作条。对方气泡左上一角收小、自己气泡右上一角收小（朝头像方向）；自己的底色是 12% 主色偏 + 14% 主色细边，对方的同色系轻浮雕 |
 | 正文 `.block--text` | **不再限高滚动**：长消息整段展开，滚动只发生在消息流（`role="log"`）这一层 |
-| 附件块 `.block--image` / `.block--attachment` | `image/*` 直接显示缩略图（最大 320×360，点击在应用内打开大图浮层 `ImagePreview`：带画笔 / 矩形 / 箭头标注，Esc / 点背景 / 「关闭」收起，底部有「下载」——有标注时导出编辑后的 PNG）；其他文件是文件卡片（名字 + MIME + 体积）。用户与 Agent 发的一样渲染 |
+| 附件块 `.block--image` / `.block--attachment` | `image/*` 直接显示缩略图（最大 320×360，点击在应用内打开大图浮层 `ImagePreview`：毛玻璃遮罩 + 滚轮/按钮缩放 + 画笔 / 矩形 / 箭头标注，Esc / 点背景 / 「关闭」收起，底部有「下载」——有标注时导出编辑后的 PNG）；其他文件是文件卡片（名字 + MIME + 体积）。用户与 Agent 发的一样渲染 |
 | 待发送图片 `.attachment-chip__thumb` | 选好 / 粘贴图片后 chip 左侧显示 28px 本地缩略图（object URL，发送或移除时释放），上传中也能先看到 |
 | 元信息 `.chat-row__meta` | 在气泡下方：线程入口在左、状态/已编辑/时间在右，左右缩进与气泡内文字对齐 |
 
