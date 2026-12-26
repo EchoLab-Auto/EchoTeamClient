@@ -1,6 +1,6 @@
 [package]
 name = "echoteam-client"
-version = "0.3.40"
+version = "0.3.41"
 description = "EchoTeam 桌面与移动客户端外壳"
 authors = ["EchoLab-Auto"]
 edition = "2021"
