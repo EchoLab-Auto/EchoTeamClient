@@ -470,6 +470,14 @@ watch(
               class="card card--row org-line"
               :style="{ marginLeft: `${Math.min(node.depth, 4) * 12}px` }"
             >
+              <NeumorphismAvatar
+                v-if="node.team.avatar"
+                :src="node.team.avatar"
+                :alt="node.team.name"
+                :size="24"
+                shape="rounded"
+                class="org-line__avatar"
+              />
               <div class="org-line__text">
                 <span class="card__title">{{ node.team.name }}</span>
                 <span class="card__sub">
@@ -613,6 +621,15 @@ watch(
                 />
               </span>
               <span v-else class="org-row__twisty org-row__twisty--empty" />
+
+              <NeumorphismAvatar
+                v-if="node.team.avatar"
+                :src="node.team.avatar"
+                :alt="node.team.name"
+                :size="24"
+                shape="rounded"
+                class="org-row__avatar"
+              />
 
               <span class="row__body">
                 <span class="row__title">{{ node.team.name }}</span>
@@ -894,6 +911,11 @@ watch(
 }
 
 /* 子组织行：左文右数 */
+.org-line__avatar,
+.org-row__avatar {
+  flex: none;
+}
+
 .org-line {
   display: flex;
   align-items: center;

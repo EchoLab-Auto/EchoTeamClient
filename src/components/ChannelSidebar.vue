@@ -117,8 +117,11 @@ function channelHint(channel: Channel): string {
 <template>
   <aside class="sidebar">
     <header class="sidebar__workspace" :title="orgName">
+      <!-- 组织头像：组织（顶层那个团队）设过头像就显示图片，没设就退回名字首字母 -->
       <NeumorphismAvatar
+        :src="orgTeam?.avatar ?? undefined"
         :initials="initialsOf(orgName)"
+        :alt="orgName"
         :size="34"
         shape="rounded"
         class="sidebar__workspace-avatar"

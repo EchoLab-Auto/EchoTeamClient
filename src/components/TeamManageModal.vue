@@ -43,6 +43,7 @@ import type { Channel } from '../api/types'
 import { useOrgAdmin } from '../composables/useOrgAdmin'
 import { upsertChannel } from '../stores/channels'
 import { session } from '../stores/session'
+import { squareImageDataUrl } from '../utils/avatar'
 import { initialsOf } from '../utils/format'
 import NewChannelModal from './NewChannelModal.vue'
 
@@ -108,6 +109,7 @@ const {
   submitCreate,
   editName,
   editDescription,
+  changeTeamAvatar,
   saving,
   editError,
   saveBasic,
@@ -231,6 +233,46 @@ async function onChannelCreated(channel: Channel): Promise<void> {
   upsertChannel(created)
   emit('channel-created', created)
   open.value = false
+}
+
+// ─────────────────────────── 头像 ───────────────────────────
+//
+// 选一张图 → `squareImageDataUrl` 裁成正方形缩到 128×128 PNG data URL →
+// `PATCH /api/teams/{id} { avatar }`。不直接传原图：头像随 `/api/teams` 发给
+// 每个客户端、也进库，原图几 MB 会把所有人都拖慢（服务端上限 256KB）。
+
+const avatarInputRef = ref<HTMLInputElement | null>(null)
+const avatarBusy = ref(false)
+
+function pickAvatar(): void {
+  avatarInputRef.value?.click()
+}
+
+async function onAvatarFile(event: Event): Promise<void> {
+  const input = event.target
+  if (!(input instanceof HTMLInputElement)) return
+  const file = input.files?.[0]
+  input.value = '' // 连续选同一个文件也要能触发 change
+  if (file === undefined || avatarBusy.value) return
+  avatarBusy.value = true
+  try {
+    const dataUrl = await squareImageDataUrl(file)
+    await changeTeamAvatar(dataUrl)
+  } catch (cause) {
+    toast.addToast({ message: errorMessage(cause), type: 'error' })
+  } finally {
+    avatarBusy.value = false
+  }
+}
+
+async function clearAvatar(): Promise<void> {
+  if (avatarBusy.value) return
+  avatarBusy.value = true
+  try {
+    await changeTeamAvatar('')
+  } finally {
+    avatarBusy.value = false
+  }
 }
 
 watch(
@@ -424,6 +466,51 @@ watch(
 
           <!-- 基本信息 -->
           <div class="org__section">
+            <div class="org__field">
+              <span class="org__label">头像</span>
+              <div class="org__avatar-row">
+                <NeumorphismAvatar
+                  :src="selected.avatar ?? undefined"
+                  :initials="initialsOf(selected.name)"
+                  :alt="selected.name"
+                  :size="48"
+                  shape="rounded"
+                  class="org__avatar"
+                />
+                <div class="org__avatar-actions">
+                  <NeumorphismButton
+                    v-if="canManage"
+                    :size="30"
+                    variant="raised"
+                    :loading="avatarBusy"
+                    @click="pickAvatar"
+                  >
+                    换头像
+                  </NeumorphismButton>
+                  <NeumorphismButton
+                    v-if="canManage && selected.avatar"
+                    :size="30"
+                    variant="ghost"
+                    :disabled="avatarBusy"
+                    @click="clearAvatar"
+                  >
+                    移除
+                  </NeumorphismButton>
+                  <span class="org__note org__note--inline">
+                    {{ selected.avatar ? '已设置' : '未设置（用名字首字母）' }}
+                  </span>
+                </div>
+              </div>
+              <input
+                ref="avatarInputRef"
+                type="file"
+                accept="image/*"
+                class="org__avatar-file"
+                aria-label="选择子组织头像图片"
+                @change="onAvatarFile"
+              />
+            </div>
+
             <div class="org__field">
               <span class="org__label">名称</span>
               <NeumorphismInput v-model="editName" :size="34" :disabled="!canManage" />
@@ -972,6 +1059,31 @@ watch(
   display: flex;
   align-items: center;
   gap: var(--et-gap-inline);
+}
+
+/* 头像那一行：标签 + [头像 48] + 按钮组；输入框只是隐藏的原生 file input */
+.org__avatar-row {
+  display: flex;
+  align-items: center;
+  gap: var(--et-gap-block);
+  flex: 1;
+  min-width: 0;
+}
+
+.org__avatar {
+  flex: none;
+}
+
+.org__avatar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--et-gap-inline);
+  min-width: 0;
+}
+
+.org__avatar-file {
+  display: none;
 }
 
 .org__label {

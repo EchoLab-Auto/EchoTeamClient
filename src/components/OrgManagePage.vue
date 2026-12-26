@@ -31,8 +31,10 @@ import {
   NeumorphismTag,
   useToast,
 } from '@echolab-auto/ui-frame'
+import { errorMessage } from '../api/http'
 import { useOrgAdmin } from '../composables/useOrgAdmin'
 import { orgStack, popOrg, pushOrg, replaceOrg, unwindOrgTo, type OrgScreen } from '../stores/orgNav'
+import { squareImageDataUrl } from '../utils/avatar'
 import { initialsOf } from '../utils/format'
 
 const toast = useToast({ maxCount: 4 })
@@ -51,6 +53,7 @@ const {
   membersLoading,
   editName,
   editDescription,
+  changeTeamAvatar,
   saving,
   editError,
   saveBasic,
@@ -141,6 +144,43 @@ watch(
 // 进管理页先拉一遍（回到看板列表时那边也会 refresh）
 void reload()
 void reloadGroups()
+
+/* ─────────────────────────── 头像 ─────────────────────────── */
+
+/** 与桌面弹窗同一个流程：裁成 128×128 方图 → `PATCH /api/teams/{id} { avatar }`。 */
+const avatarInputRef = ref<HTMLInputElement | null>(null)
+const avatarBusy = ref(false)
+
+function pickAvatar(): void {
+  avatarInputRef.value?.click()
+}
+
+async function onAvatarFile(event: Event): Promise<void> {
+  const input = event.target
+  if (!(input instanceof HTMLInputElement)) return
+  const file = input.files?.[0]
+  input.value = ''
+  if (file === undefined || avatarBusy.value) return
+  avatarBusy.value = true
+  try {
+    const dataUrl = await squareImageDataUrl(file)
+    await changeTeamAvatar(dataUrl)
+  } catch (cause) {
+    toast.addToast({ message: errorMessage(cause), type: 'error' })
+  } finally {
+    avatarBusy.value = false
+  }
+}
+
+async function clearAvatar(): Promise<void> {
+  if (avatarBusy.value) return
+  avatarBusy.value = true
+  try {
+    await changeTeamAvatar('')
+  } finally {
+    avatarBusy.value = false
+  }
+}
 
 /* ─────────────────────────── 头部文案 ─────────────────────────── */
 
@@ -405,6 +445,44 @@ async function doDeleteGroup(): Promise<void> {
           <div class="group">
             <h2 class="group__title">基本信息</h2>
             <div class="card">
+              <div class="field">
+                <span class="field__label">头像</span>
+                <div class="avatar-row">
+                  <NeumorphismAvatar
+                    :src="selected.avatar ?? undefined"
+                    :initials="initialsOf(selected.name)"
+                    :alt="selected.name"
+                    :size="56"
+                    shape="rounded"
+                  />
+                  <NeumorphismButton
+                    v-if="canManage"
+                    :size="44"
+                    variant="raised"
+                    :loading="avatarBusy"
+                    @click="pickAvatar"
+                  >
+                    换头像
+                  </NeumorphismButton>
+                  <NeumorphismButton
+                    v-if="canManage && selected.avatar"
+                    :size="44"
+                    variant="ghost"
+                    :disabled="avatarBusy"
+                    @click="clearAvatar"
+                  >
+                    移除
+                  </NeumorphismButton>
+                  <input
+                    ref="avatarInputRef"
+                    type="file"
+                    accept="image/*"
+                    hidden
+                    aria-label="选择子组织头像图片"
+                    @change="onAvatarFile"
+                  />
+                </div>
+              </div>
               <label class="field">
                 <span class="field__label">名称</span>
                 <NeumorphismInput v-model="editName" :size="44" :disabled="!canManage" />
@@ -909,6 +987,14 @@ async function doDeleteGroup(): Promise<void> {
   display: flex;
   flex-direction: column;
   gap: var(--et-gap-tight);
+}
+
+/* 头像那一行：头像 + 换头像 / 移除（按钮 44 高，跟页面里其它按钮一个档） */
+.avatar-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--et-gap-inline);
 }
 
 .field__label {

@@ -501,6 +501,8 @@ export function updateTeam(
   input: {
     name?: string
     description?: string
+    /** 头像：省略 = 不改；空字符串 = 清掉；其它 = 设成它（data URL 或图片地址）。 */
+    avatar?: string
     lead_id?: string | null
     parent_id?: string | null
   },

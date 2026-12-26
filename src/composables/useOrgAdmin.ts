@@ -284,6 +284,22 @@ export function useOrgAdmin(toast: ToastSink) {
     }
   }
 
+  /**
+   * 换 / 清子组织头像。`dataUrl === ''` = 清掉（服务端约定：空串 = 清空）。
+   * 成功后 `reload()`：侧栏顶部（组织头像）与列表都读同一份 teams，立刻跟着变。
+   */
+  async function changeTeamAvatar(dataUrl: string): Promise<void> {
+    const team = selected.value
+    if (team === null) return
+    try {
+      await updateTeam(team.id, { avatar: dataUrl })
+      await reload()
+      toast.addToast({ message: dataUrl === '' ? '已移除头像' : '头像已更新', type: 'success' })
+    } catch (cause) {
+      toast.addToast({ message: errorMessage(cause), type: 'error' })
+    }
+  }
+
   /** 负责人候选：全部成员（服务端允许负责人不在本子组织，与飞书一致）。 */
   const leadOptions = computed(() => [
     { label: '（未指定）', value: '' },
@@ -672,6 +688,7 @@ export function useOrgAdmin(toast: ToastSink) {
     submitCreate,
     editName,
     editDescription,
+    changeTeamAvatar,
     saving,
     editError,
     resetDraft,

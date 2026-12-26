@@ -87,6 +87,8 @@ export interface TeamView {
   parent_id: string | null
   name: string
   description: string
+  /** 头像（data URL / 图片地址）；`undefined` = 没有，界面用名字首字母。 */
+  avatar?: string | null
   /** 同级排序（小的在前）。 */
   position: number
   /** 负责人（已解析成成员档案）；`null` = 没设。 */
