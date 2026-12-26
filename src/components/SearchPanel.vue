@@ -245,10 +245,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
   <section class="search-panel" role="search" aria-label="搜索消息">
     <header class="search-panel__head">
       <div ref="searchHostRef" class="search-panel__field">
+        <!-- placeholder 说「最少几个字符」是规则，不是占位文案：那个留在空态的说明里 -->
         <NeumorphismInput
           :model-value="query"
           :size="40"
-          placeholder="搜索消息（至少 2 个字符）"
+          placeholder="搜索消息"
           aria-label="搜索消息"
           @update:model-value="onQueryChange"
         />
@@ -258,7 +259,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
 
     <div class="search-panel__body">
       <div v-if="viewState === 'initial'" class="search-panel__state">
-        <NeumorphismEmpty :size="72" description="输入至少 2 个字符开始搜索" />
+        <NeumorphismEmpty :size="64" description="输入关键词搜索消息（至少 2 个字符）" />
       </div>
 
       <div v-else-if="viewState === 'loading'" class="search-panel__state">
@@ -267,24 +268,27 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
       </div>
 
       <div v-else-if="viewState === 'empty'" class="search-panel__state">
-        <NeumorphismEmpty :size="72" :description="`没有找到包含「${trimmedQuery}」的消息`" />
+        <NeumorphismEmpty :size="64" :description="`没有找到包含「${trimmedQuery}」的消息`" />
       </div>
 
-      <ul v-else class="search-panel__list">
-        <li v-for="row in rows" :key="row.hit.message.id">
-          <button type="button" class="hit" @click="emit('select', row.hit)">
-            <span class="hit__head">
-              <span class="hit__channel" :title="row.channel">{{ row.channel }}</span>
-              <span class="hit__kind">{{ row.channelKind }}</span>
-              <span class="hit__spacer" />
-              <span class="hit__time">{{ row.time }}</span>
-            </span>
-            <span class="hit__sender">{{ row.sender }}</span>
-            <!-- 内容是 highlight() 产出的已转义 HTML；用户输入不会以未转义形式进入这里 -->
-            <span class="hit__snippet" v-html="row.snippetHtml" />
-          </button>
-        </li>
-      </ul>
+      <template v-else>
+        <p class="search-panel__count">找到 {{ rows.length }} 条消息</p>
+        <ul class="search-panel__list">
+          <li v-for="row in rows" :key="row.hit.message.id">
+            <button type="button" class="hit" @click="emit('select', row.hit)">
+              <span class="hit__head">
+                <span class="hit__channel" :title="row.channel">{{ row.channel }}</span>
+                <span class="hit__kind">{{ row.channelKind }}</span>
+                <span class="hit__spacer" />
+                <span class="hit__time">{{ row.time }}</span>
+              </span>
+              <span class="hit__sender">{{ row.sender }}</span>
+              <!-- 内容是 highlight() 产出的已转义 HTML；用户输入不会以未转义形式进入这里 -->
+              <span class="hit__snippet" v-html="row.snippetHtml" />
+            </button>
+          </li>
+        </ul>
+      </template>
     </div>
   </section>
 </template>
@@ -318,6 +322,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
   min-width: 0;
 }
 
+/*
+ * 搜索框要「看得见」：`NeumorphismInput` 平时只有 inset 阴影（无边框，底色 =
+ * 表面色 `--nm-surface-color`，和搜索列/抽屉的底色同一档）——暗色下那条阴影
+ * 淡到几乎看不出来，WebKit 里还会被 `overflow` + 圆角整块裁掉（macOS 实测：
+ * 输入框区域是一片平的，只剩一行占位文字，看着不像输入框）。
+ * 这里给它一条实线边 + 比底色亮一档的 `--nm-surface-raised`，一眼就是输入框；
+ * 聚焦时组件自己的主色外圈照旧（`box-shadow: … 0 0 0 3px var(--nm-primary-color)`）。
+ */
+.search-panel__field :deep(.nm-input) {
+  border: 1px solid var(--nm-border-medium);
+  background-color: var(--nm-surface-raised);
+}
+
 .search-panel__hint {
   flex: none;
   font-size: var(--nm-font-xs);
@@ -334,15 +351,27 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
   scrollbar-width: thin;
 }
 
+/*
+ * 空态贴着输入框下面放（不是飘在整列的垂直正中）：搜索列有 600+ 高，
+ * 居中会让提示离输入框 300px 远，看起来像「下面全空」。
+ */
 .search-panel__state {
-  flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: var(--et-gap-block);
-  padding: var(--et-pad-state);
+  padding: var(--et-pad-state) var(--et-pad-state) var(--et-gap-block);
   color: var(--nm-text-placeholder);
+}
+
+// 结果计数：和成员栏的「成员 · N」同一个位置语义（列表头顶的小字）
+.search-panel__count {
+  margin: 0;
+  padding: var(--et-gap-block) 0 0;
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-placeholder);
+  font-variant-numeric: tabular-nums;
 }
 
 .search-panel__state-text {
@@ -351,7 +380,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
 
 .search-panel__list {
   margin: 0;
-  padding: var(--et-gap-block) 0 0;
+  padding: var(--et-pad-gutter) 0 0;
   list-style: none;
   display: flex;
   flex-direction: column;

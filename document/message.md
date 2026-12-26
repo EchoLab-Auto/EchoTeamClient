@@ -128,6 +128,13 @@ graph LR
 | 命中 | `searchHits = hits`（最多 30 条）；用 `searchToken` 丢弃过期响应 |
 | 失败 | 横幅「搜索失败」 |
 
+`SearchPanel` 的几条内容规则（0.3.54 整理）：
+
+- **搜索框要看得见**：`.search-panel__field :deep(.nm-input)` 加 `border: 1px solid var(--nm-border-medium)` + `background-color: var(--nm-surface-raised)`。`NeumorphismInput` 平时只有 inset 阴影、无边框，暗色下和表面色同色，在 WKWebView 里阴影还会被 `overflow`+圆角裁掉（macOS 截图里搜索框是一行平的占位文字）。
+- placeholder 只写「搜索消息」——「至少 2 个字符」是规则，写在空态的说明里。
+- 空态（初始 / 加载中 / 无结果）**贴着输入框下面**（`.search-panel__state` 不再 `flex:1` 居中，`padding-top: 24`），不飘在整列正中。
+- 有命中时列表头顶多一行 `.search-panel__count`「找到 N 条消息」（`--nm-font-xs`、占位色、`tabular-nums`）。
+
 选中一条命中：`setCurrentChannel(channel_id)` → `closeSearch()` → `flashMessage(id)` → 滚动到 `[data-message-id]` 并闪 2.4s。
 
 ## 未读（atBottom）
