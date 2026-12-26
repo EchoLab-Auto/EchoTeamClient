@@ -118,6 +118,8 @@ graph LR
 
 ## 搜索（SearchPanel）
 
+弹出方式是**居中弹窗** `NeumorphismModal`（`title="搜索消息"`、`size=640`、`footer=false`、`destroy-on-close`），和「成员管理」同一套——不是右侧抽屉。`SearchPanel` 只管输入 + 结果（标题 / 圆角 / 关闭按钮由弹窗给），上限 `min(64vh, 620px)` 与成员管理的 `.manage` 同档，结果列表自己滚、输入框留在顶上。
+
 | 状态 | 触发 |
 |---|---|
 | 空 | `query.trim().length < 2` → 清空 `searchHits`、不打请求 |

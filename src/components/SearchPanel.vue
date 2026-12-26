@@ -8,7 +8,9 @@
  * 三种空态分得很细（初始 / 加载中 / 无结果）：搜索框是「输入中」的连续交互，
  * 把三者混成一个空面板，用户无法判断「是我还没输够字符」还是「真的没有」。
  *
- * 面板本身不带定位：父组件决定它挂在浮层、弹窗还是侧栏里。
+ * 面板本身不带定位、也不带外框：父组件决定它挂在浮层、弹窗还是侧栏里。
+ * 现在是「搜索消息」弹窗（`NeumorphismModal`，和「成员管理」同一套）的 body：
+ * 圆角 / 底色 / 阴影 / 标题 / 关闭按钮都由弹窗提供，这里只管输入 + 结果。
  *
  * 结构类型放在普通 script 块里导出（script setup 不允许 ES 导出），
  * 否则父组件写 handler 时只能自己再抄一遍这些字段。
@@ -27,7 +29,6 @@ import type { SearchHit } from '../api/types'
 
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
-  NeumorphismButton,
   NeumorphismEmpty,
   NeumorphismInput,
   NeumorphismSpinner,
@@ -253,15 +254,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
         />
       </div>
       <span v-if="loading" class="search-panel__hint">搜索中…</span>
-      <NeumorphismButton
-        variant="ghost"
-        shape="square"
-        :size="32"
-        aria-label="关闭搜索（Esc）"
-        @click="emit('close')"
-      >
-        ✕
-      </NeumorphismButton>
     </header>
 
     <div class="search-panel__body">
@@ -298,26 +290,26 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
 </template>
 
 <style scoped lang="scss">
+/*
+ * 弹窗 body 里的搜索面板：没有自己的底色 / 圆角 / 阴影（NeumorphismModal 已经给了）。
+ * 上限和「成员管理」的 .manage 同一档（min(64vh, 620px)）——结果多时列表自己滚，
+ * 输入框留在顶上不跟着滚。
+ */
 .search-panel {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  // 结果列表自己滚，面板整体不超过一屏的 70%：搜索是「顺手看一眼」的浮层
-  max-height: min(70vh, 560px);
+  max-height: min(64vh, 620px);
   overflow: hidden;
-  border-radius: var(--nm-border-radius-lg);
-  background-color: var(--nm-surface-color);
-  box-shadow:
-    6px 6px 18px var(--nm-shadow-ambient-2xl),
-    -4px -4px 14px var(--nm-shadow-light);
   color: var(--nm-text-primary);
 }
 
+// 弹窗 body 自己已有 24（--nm-spacing-lg）的内边距：这里只留「输入 → 列表」之间的分隔
 .search-panel__head {
   display: flex;
   align-items: center;
   gap: var(--et-gap-inline);
-  padding: var(--et-pad-panel);
+  padding: 0 0 var(--et-gap-block);
   border-bottom: 1px solid var(--nm-border-subtle);
 }
 
@@ -359,7 +351,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
 
 .search-panel__list {
   margin: 0;
-  padding: var(--et-pad-gutter);
+  padding: var(--et-gap-block) 0 0;
   list-style: none;
   display: flex;
   flex-direction: column;
