@@ -13,14 +13,19 @@
  * 侧栏不自己发请求，红点永远只有一个数据来源，切频道时不会出现
  * "侧栏还显示 3、点进去已经 0"的两份真相。
  */
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
+  NeumorphismAlert,
   NeumorphismAvatar,
   NeumorphismButton,
   NeumorphismIcon,
+  NeumorphismInput,
+  NeumorphismModal,
   NeumorphismThemeToggle,
+  useToast,
 } from '@echolab-auto/ui-frame'
 import { useTheme } from '@echolab-auto/ui-frame/composables/useTheme'
+import { createTeam, errorMessage } from '../api/http'
 import type { Channel } from '../api/types'
 import ChannelSettingsModal from './ChannelSettingsModal.vue'
 import TeamManageModal from './TeamManageModal.vue'
@@ -31,12 +36,15 @@ import {
   setCurrentChannel,
   channelState,
 } from '../stores/channels'
-import { logout, session } from '../stores/session'
+import { isAdminRole, logout, session } from '../stores/session'
 import { countOf } from '../stores/unread'
 import {
   channelTreeRows,
   hasChannelTree,
+  loadTeams,
   orgTeam,
+  orgTeams,
+  setCurrentOrg,
   toggleTeamCollapsed,
   type ChannelTreeRow,
 } from '../stores/teams'
@@ -86,11 +94,96 @@ const me = computed(() => session.me)
  * 没有组织时退回显示工作区。
  */
 const orgName = computed(() => orgTeam.value?.name ?? workspaceName.value)
+/**
+ * 名字下面那行：有描述就显示描述，没有就**不显示**（以前写死一个「组织」占位，
+ * 用户要求去掉）。
+ */
 const orgDesc = computed(() => {
   const team = orgTeam.value
-  if (team !== null) return team.description || '组织'
-  return session.workspace?.description || 'Agent 也是一等成员'
+  if (team !== null) return team.description
+  return session.workspace?.description ?? ''
 })
+
+// ─────────────────────────── 切换组织（下拉） ───────────────────────────
+
+const toast = useToast({ maxCount: 3 })
+const orgMenuOpen = ref(false)
+/** 只有 owner / admin 能新建组织（服务端 `ManageTeams` 权限） */
+const canManageOrgs = computed<boolean>(() => isAdminRole(me.value?.role))
+
+function toggleOrgMenu(): void {
+  orgMenuOpen.value = !orgMenuOpen.value
+}
+
+function closeOrgMenu(): void {
+  orgMenuOpen.value = false
+}
+
+/** 选中一个组织：切过去（`currentOrgId` 决定侧栏那棵树画谁），收起下拉。 */
+function pickOrg(teamId: string): void {
+  setCurrentOrg(teamId)
+  orgMenuOpen.value = false
+}
+
+/** 点下拉以外的地方 / Esc 收起（下拉自己与开关按钮上有 .stop，不会误关）。 */
+function onDocClick(): void {
+  closeOrgMenu()
+}
+function onDocKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') closeOrgMenu()
+}
+
+watch(orgMenuOpen, open => {
+  if (open) {
+    document.addEventListener('click', onDocClick)
+    document.addEventListener('keydown', onDocKeydown)
+  } else {
+    document.removeEventListener('click', onDocClick)
+    document.removeEventListener('keydown', onDocKeydown)
+  }
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('click', onDocClick)
+  document.removeEventListener('keydown', onDocKeydown)
+})
+
+// ─────────────────────────── 新建组织 ───────────────────────────
+
+const newOrgOpen = ref(false)
+const newOrgName = ref('')
+const newOrgError = ref('')
+const newOrgBusy = ref(false)
+
+function openNewOrg(): void {
+  orgMenuOpen.value = false
+  newOrgName.value = ''
+  newOrgError.value = ''
+  newOrgOpen.value = true
+}
+
+async function createOrg(): Promise<void> {
+  if (newOrgBusy.value) return
+  const name = newOrgName.value.trim()
+  if (name === '') {
+    newOrgError.value = '请输入组织名称'
+    return
+  }
+  newOrgBusy.value = true
+  newOrgError.value = ''
+  try {
+    // 组织 = 顶层团队（parent_id 为 null）
+    const created = await createTeam({ name, parent_id: null })
+    await loadTeams()
+    setCurrentOrg(created.id)
+    newOrgOpen.value = false
+    toast.addToast({ message: `已创建组织「${created.name}」`, type: 'success' })
+  } catch (cause) {
+    newOrgError.value = errorMessage(cause)
+  } finally {
+    newOrgBusy.value = false
+  }
+}
 
 function selectChannel(channel: Channel): void {
   setCurrentChannel(channel.id)
@@ -117,19 +210,74 @@ function channelHint(channel: Channel): string {
 <template>
   <aside class="sidebar">
     <header class="sidebar__workspace" :title="orgName">
-      <!-- 组织头像：组织（顶层那个团队）设过头像就显示图片，没设就退回名字首字母 -->
-      <NeumorphismAvatar
-        :src="orgTeam?.avatar ?? undefined"
-        :initials="initialsOf(orgName)"
-        :alt="orgName"
-        :size="34"
-        shape="rounded"
-        class="sidebar__workspace-avatar"
-      />
-      <div class="sidebar__workspace-text">
-        <span class="sidebar__workspace-name">{{ orgName }}</span>
-        <span class="sidebar__workspace-desc">{{ orgDesc }}</span>
+      <!-- 组织块 = 切换组织的下拉开关：头像 + 名字（没描述就只一行）+ 小箭头 -->
+      <div class="sidebar__org">
+        <button
+          type="button"
+          class="sidebar__org-switch"
+          aria-haspopup="menu"
+          :aria-expanded="orgMenuOpen"
+          :aria-label="`切换组织（当前：${orgName}）`"
+          @click.stop="toggleOrgMenu"
+        >
+          <NeumorphismAvatar
+            :src="orgTeam?.avatar ?? undefined"
+            :initials="initialsOf(orgName)"
+            :alt="orgName"
+            :size="34"
+            shape="rounded"
+            class="sidebar__workspace-avatar"
+          />
+          <span class="sidebar__workspace-text">
+            <span class="sidebar__workspace-name">{{ orgName }}</span>
+            <!-- 没描述就不占那一行（以前写死一个「组织」占位） -->
+            <span v-if="orgDesc !== ''" class="sidebar__workspace-desc">{{ orgDesc }}</span>
+          </span>
+          <NeumorphismIcon
+            name="chevron-down"
+            size="xs"
+            class="sidebar__org-caret"
+            :class="{ 'sidebar__org-caret--open': orgMenuOpen }"
+          />
+        </button>
+
+        <!-- 切换组织：顶层团队（组织）列表；当前那个打勾 -->
+        <div v-if="orgMenuOpen" class="sidebar__org-menu" role="menu" aria-label="切换组织" @click.stop>
+          <button
+            v-for="team in orgTeams"
+            :key="team.id"
+            type="button"
+            role="menuitemradio"
+            :aria-checked="team.id === orgTeam?.id"
+            class="sidebar__org-option"
+            :class="{ 'sidebar__org-option--active': team.id === orgTeam?.id }"
+            @click="pickOrg(team.id)"
+          >
+            <NeumorphismAvatar
+              :src="team.avatar ?? undefined"
+              :initials="initialsOf(team.name)"
+              :alt="team.name"
+              :size="22"
+              shape="rounded"
+            />
+            <span class="sidebar__org-option-name">{{ team.name }}</span>
+            <NeumorphismIcon v-if="team.id === orgTeam?.id" name="check" size="xs" />
+          </button>
+          <p v-if="orgTeams.length === 0" class="sidebar__org-menu-empty">还没有组织</p>
+
+          <button
+            v-if="canManageOrgs"
+            type="button"
+            role="menuitem"
+            class="sidebar__org-option sidebar__org-option--new"
+            @click="openNewOrg"
+          >
+            <NeumorphismIcon name="plus" size="xs" />
+            <span class="sidebar__org-option-name">新建组织</span>
+          </button>
+        </div>
       </div>
+
       <!-- 搜索：并进页头那一行。以前它和「新建频道」共占一整行（`sidebar__actions`），
            频道的新建搬进组织设置后，那一行只剩一个按钮，白占 32px 高度。 -->
       <NeumorphismButton
@@ -206,7 +354,7 @@ function channelHint(channel: Channel): string {
             </span>
           </button>
         </template>
-        <p v-if="roomChannels.length === 0" class="sidebar__empty">还没有频道</p>
+        <p v-if="channelRows.length === 0" class="sidebar__empty">还没有频道</p>
       </div>
 
       <div class="sidebar__group">
@@ -285,6 +433,44 @@ function channelHint(channel: Channel): string {
       :channel="settingsTarget"
       @update:model-value="value => { if (!value) settingsTarget = null }"
     />
+
+    <!-- 新建组织：名字一栏（组织 = 顶层团队，建完自动切过去） -->
+    <NeumorphismModal v-model="newOrgOpen" title="新建组织" :size="420" :footer="true">
+      <div class="org-new">
+        <NeumorphismInput
+          v-model="newOrgName"
+          label="组织名称"
+          placeholder="例如：新业务线"
+          :size="40"
+          :maxlength="48"
+          @keydown.enter="createOrg"
+        />
+        <p class="org-new__hint">新组织是一个空的顶层组织：建完切过去，可在「组织设置」里添加子组织与频道。</p>
+        <NeumorphismAlert
+          v-if="newOrgError !== ''"
+          type="error"
+          title="创建失败"
+          :message="newOrgError"
+          :closable="false"
+        />
+      </div>
+      <template #footer>
+        <div class="org-new__actions">
+          <NeumorphismButton :size="34" variant="ghost" :disabled="newOrgBusy" @click="newOrgOpen = false">
+            取消
+          </NeumorphismButton>
+          <NeumorphismButton
+            :size="34"
+            variant="primary"
+            :loading="newOrgBusy"
+            :disabled="newOrgBusy"
+            @click="createOrg"
+          >
+            创建
+          </NeumorphismButton>
+        </div>
+      </template>
+    </NeumorphismModal>
     <TeamManageModal v-model="showOrgSettings" @channel-created="emit('channel-created', $event)" />
   </aside>
 </template>
@@ -313,6 +499,115 @@ function channelHint(channel: Channel): string {
   height: var(--et-header-height);
   padding: 0 var(--et-pad-gutter);
   min-width: 0;
+}
+
+/* 组织块（头像 + 名字 + 箭头）：整块是一个按钮，点开切换组织的下拉 */
+.sidebar__org {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.sidebar__org-switch {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: var(--et-gap-inline);
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  padding: 0 2px 0 0;
+  border: 0;
+  border-radius: var(--nm-border-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background-color: color-mix(in srgb, var(--nm-shadow-ambient-md) 55%, transparent);
+  }
+}
+
+.sidebar__org-caret {
+  flex: none;
+  color: var(--nm-text-placeholder);
+  transition: transform var(--nm-transition-fast);
+
+  &--open {
+    transform: rotate(180deg);
+  }
+}
+
+/* 切换组织的下拉：绝对定位在组织块下面，压过频道列表 */
+.sidebar__org-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: min(320px, 50vh);
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--nm-border-color);
+  border-radius: var(--nm-border-radius-md);
+  background-color: var(--nm-surface-color);
+  box-shadow:
+    0 10px 24px var(--nm-shadow-dark),
+    0 2px 6px var(--nm-shadow-ambient-md);
+  scrollbar-width: thin;
+}
+
+.sidebar__org-option {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: var(--et-gap-inline);
+  width: 100%;
+  min-height: 34px;
+  padding: 0 var(--et-pad-row);
+  border: 0;
+  border-radius: var(--nm-border-radius-sm);
+  background: transparent;
+  color: var(--nm-text-secondary);
+  font: inherit;
+  font-size: var(--nm-font-sm);
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--nm-text-primary);
+    background-color: color-mix(in srgb, var(--nm-shadow-ambient-md) 60%, transparent);
+  }
+
+  &--active {
+    color: var(--nm-accent-text);
+    font-weight: 600;
+  }
+
+  &--new {
+    color: var(--nm-text-placeholder);
+    font-size: var(--nm-font-xs);
+  }
+}
+
+.sidebar__org-option-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar__org-menu-empty {
+  margin: 0;
+  padding: var(--et-pad-row);
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-disabled);
 }
 
 .sidebar__workspace-avatar {
@@ -575,6 +870,25 @@ function channelHint(channel: Channel): string {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ── 新建组织弹窗 ── */
+.org-new {
+  display: flex;
+  flex-direction: column;
+  gap: var(--et-gap-block);
+}
+
+.org-new__hint {
+  margin: 0;
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-placeholder);
+}
+
+.org-new__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--et-gap-inline);
 }
 
 .sidebar__me {

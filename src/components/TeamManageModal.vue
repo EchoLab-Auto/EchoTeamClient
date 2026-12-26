@@ -90,6 +90,7 @@ const {
   loadError,
   orgTeamId,
   isOrgTeam,
+  canDeleteTeam,
   childrenOf,
   collapsed,
   toggleCollapsed,
@@ -453,7 +454,7 @@ watch(
               组织
             </NeumorphismTag>
             <NeumorphismButton
-              v-if="canManage && !isOrgTeam(selected.id)"
+              v-if="canManage && canDeleteTeam(selected.id)"
               class="org__danger"
               variant="ghost"
               :size="26"

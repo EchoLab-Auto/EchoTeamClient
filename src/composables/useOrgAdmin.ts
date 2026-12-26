@@ -42,7 +42,7 @@ import {
 import type { GroupView, Member, TeamView } from '../api/types'
 import { channelState } from '../stores/channels'
 import { isAdminRole, session } from '../stores/session'
-import { groupTeamsByParent, resolveOrgTeam, setTeams } from '../stores/teams'
+import { groupTeamsByParent, orgTeam as currentOrgTeam, setTeams } from '../stores/teams'
 
 export interface ToastSink {
   addToast: (input: { message: string; type: 'success' | 'error' | 'warning' | 'info' }) => void
@@ -61,14 +61,28 @@ export function useOrgAdmin(toast: ToastSink) {
   const loadError = ref('')
 
   /**
-   * 组织：子组织里没有上级的那一个（与侧栏同一个纯函数 `resolveOrgTeam`）。
-   * 层级是「组织 → 子组织 → 频道」：组织是顶层，下面是可堆叠的子组织。
-   * 它不能删、不能改上级。
+   * 组织：`parent_id === null` 的顶层团队（可以有多个；侧栏顶部的下拉切换「当前
+   * 组织」）。层级是「组织 → 子组织 → 频道」：组织是顶层，下面是可堆叠的子组织。
+   *
+   * `orgTeamId` = **当前查看**的那个组织（与侧栏同一份 `orgTeam`）——新建子组织
+   * 时默认挂在它下面。
    */
-  const orgTeamId = computed<string | null>(() => resolveOrgTeam(teams.value)?.id ?? null)
+  const orgTeamId = computed<string | null>(() => currentOrgTeam.value?.id ?? null)
 
+  /** 是不是组织（顶层团队）——不是"当前组织"：别的组织同样是组织。 */
   function isOrgTeam(id: string | null | undefined): boolean {
-    return id != null && id === orgTeamId.value
+    if (id == null) return false
+    return teams.value.find(team => team.id === id)?.parent_id === null
+  }
+
+  /**
+   * 能不能删：子组织都能删；组织（顶层）只有**不止一个组织**时才能删——
+   * 最后一个组织就是这个工作区的组织本身，删掉就什么都不剩了。
+   */
+  function canDeleteTeam(id: string | null | undefined): boolean {
+    if (id == null) return false
+    if (!isOrgTeam(id)) return true
+    return teams.value.filter(team => team.parent_id === null).length > 1
   }
 
   /** `id → 子组织`（已按 position 排好；分组逻辑与侧栏共用 `groupTeamsByParent`）。 */
@@ -620,8 +634,8 @@ export function useOrgAdmin(toast: ToastSink) {
   function askDelete(): void {
     const team = selected.value
     if (team === null) return
-    if (isOrgTeam(team.id)) {
-      toast.addToast({ message: '组织不能删除', type: 'error' })
+    if (!canDeleteTeam(team.id)) {
+      toast.addToast({ message: '这是唯一的组织，不能删除', type: 'error' })
       return
     }
     pendingDelete.value = team
@@ -666,6 +680,7 @@ export function useOrgAdmin(toast: ToastSink) {
     loadError,
     orgTeamId,
     isOrgTeam,
+    canDeleteTeam,
     childrenOf,
     collapsed,
     toggleCollapsed,

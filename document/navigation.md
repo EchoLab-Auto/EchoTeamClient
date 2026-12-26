@@ -31,10 +31,12 @@ link: ["overlay-stack | 覆盖层与返回栈"]
 > 用词统一为：**组织 → 子组织 → 频道**。数据层仍用 `Team` / `team_id` 这两个名字（服务端字段，不改），界面上不再出现「团队」「根组织」这些叫法。
 
 - 数据源 `stores/teams.ts`：`teamState.teams` + `channelTreeRows`。子组织表 `GET /api/teams`，WS `snapshot`（连接建立 / 切工作区）时拉一次；组织管理 `useOrgAdmin` 与频道设置 `ChannelSettingsModal` 拿到新表后调 `setTeams` 写回同一份 store。
-- **组织**：`parent_id === null` 的那个 `Team`（多个时取最早创建的那个；一个都没有时为 `null`）。
-  - 侧栏顶部那块（`sidebar__workspace`）显示它：名称首字母头像 + 名称 + 描述（没有描述显示「组织」）；没有组织时退回显示工作区。
-  - 它不再作为树里的一行重复出现：子组织从最外层起步，它的直属频道（`team_id` 指向它的 + `team_id` 为空 / 指向已删子组织的）直接列在最外层。
-  - 组织管理里它带「组织」标签、不能删除、不能改上级（上级组织显示「无上级」）；新建 / 移动子组织都没有「顶层」选项（新建默认挂到组织）。
+- **组织**：`parent_id === null` 的顶层 `Team` —— **可以有多个**（`orgTeams`，同级按 position / created_at 排）；一个都没有时为 `null`（退回显示工作区）。
+  - 侧栏顶部那块（`sidebar__workspace`）显示**当前组织**（`orgTeam` = `orgTeams` 里 `currentOrgId` 选中的那个，没选过 / 已删 → 第一个）：头像（`avatar`，没设退回首字母）+ 名称；名字下面**只在有描述时**才显示描述（不再写死「组织」占位）。
+  - **切换组织**：整个组织块是按钮（`.sidebar__org-switch`，带 `chevron-down` 小箭头）→ 点开 `.sidebar__org-menu` 下拉：`orgTeams` 列表（头像 + 名称，当前那个打勾，`role=menuitemradio`）+（owner / admin 才有）「＋ 新建组织」（`NeumorphismModal` 填名字 → `createTeam({name, parent_id:null})` → `loadTeams()` → `setCurrentOrg(新 id)`）。点外面 / Esc 收起。选的 id 存 localStorage `echoteam.currentOrgId`。
+  - `channelTreeRows` **只画当前组织的子树**（`channelTree` 里 id === orgTeam.id 的节点：其子组织从最外层起步、其直属频道直接列在最外层）；别的组织要切过去才看得到。
+  - 直属频道 = `team_id === 当前组织.id`；没挂子组织（`team_id` 空 / 指向已删子组织）的频道算**第一个组织**（默认组织）直属——多组织之后不会在每个组织下都出现。
+  - 组织管理里顶层团队都带「组织」标签、不能改上级（上级组织显示「无上级」）；新建 / 移动子组织都没有「顶层」选项（新建默认挂到**当前组织**）。删除：子组织都能删；组织只有**不止一个组织**时才能删（`canDeleteTeam`，最后一个组织不能删）。
 - **子组织**：`Team` 的其它节点，`parent_id` 可任意层嵌套（堆叠），逐级缩进 12px，整行点击折叠，折叠 = 整棵子树收起来。
 - **频道**：`channel.team_id` 指向的那个子组织下面（只出现一次、不向上汇总）。一个频道只挂一个子组织（单值 `team_id`），不做多归属。
 - 没有组织时，`team_id` 为空或指向已删子组织的频道 → 「未归属」伪分组（id `__unassigned__`，同样可折叠）。

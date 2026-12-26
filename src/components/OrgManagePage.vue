@@ -45,6 +45,7 @@ const {
   teams,
   orgTeamId,
   isOrgTeam,
+  canDeleteTeam,
   groups,
   loadError,
   selectedId,
@@ -629,7 +630,7 @@ async function doDeleteGroup(): Promise<void> {
             </button>
           </div>
 
-          <div v-if="canManage && !isOrgTeam(selected.id)" class="group">
+          <div v-if="canManage && canDeleteTeam(selected.id)" class="group">
             <h2 class="group__title">危险操作</h2>
 
             <NeumorphismButton

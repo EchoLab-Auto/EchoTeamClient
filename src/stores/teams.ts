@@ -25,6 +25,25 @@ interface TeamsState {
   loading: boolean
   /** 折叠的子组织 id → true。默认全展开（同 useOrgAdmin 的组织树） */
   collapsed: Record<string, boolean>
+  /**
+   * 当前查看的组织（顶层团队的 id）；`''` = 还没选 → 用第一个顶层团队。
+   *
+   * 顶层团队可以有好几个（「组织」= parent_id 为 null 的团队）——侧栏顶部
+   * 的下拉在它们之间切。选过的存 localStorage，刷新后还停在上次看的那一个。
+   */
+  currentOrgId: string
+}
+
+/** localStorage 里的键：上次选的组织 id。 */
+const CURRENT_ORG_KEY = 'echoteam.currentOrgId'
+
+function readStoredOrgId(): string {
+  try {
+    return window.localStorage.getItem(CURRENT_ORG_KEY) ?? ''
+  } catch {
+    // 隐私模式 / 沙箱里 localStorage 可能抛：当作没选过
+    return ''
+  }
 }
 
 export const teamState = reactive<TeamsState>({
@@ -32,6 +51,7 @@ export const teamState = reactive<TeamsState>({
   loaded: false,
   loading: false,
   collapsed: {},
+  currentOrgId: readStoredOrgId(),
 })
 
 /** 拉取子组织列表（幂等：并发调用只发一次请求）。 */
@@ -107,21 +127,16 @@ export function groupTeamsByParent(teams: TeamView[]): Map<string | null, TeamVi
   return map
 }
 
-/**
- * 组织：`parent_id === null` 里最早创建的那一个（多个时按 created_at、position 取第一）。
- *
- * 数据里没有「组织」标记，所以只能这么认；一个都没有时返回 `null`（侧栏顶部
- * 退回显示工作区，组织管理里就没有"不可删"的那个节点）。
- */
-export function resolveOrgTeam(teams: TeamView[]): TeamView | null {
-  const tops = teams.filter(team => team.parent_id === null)
-  if (tops.length === 0) return null
-  return [...tops].sort((a, b) => a.created_at - b.created_at || a.position - b.position)[0] ?? null
-}
-
 const childrenByParent = computed<Map<string | null, TeamView[]>>(() =>
   groupTeamsByParent(teamState.teams)
 )
+
+/**
+ * 全部**组织**：`parent_id === null` 的顶层团队（同级按 position、created_at 排）。
+ *
+ * 「组织」不是单独的实体，就是顶层团队。可以有多个，侧栏顶部的下拉在它们之间切。
+ */
+export const orgTeams = computed<TeamView[]>(() => childrenByParent.value.get(null) ?? [])
 
 /** 子组织 id → 直属频道（保持侧栏的频道顺序：置顶 → 最近消息时间 → 名字）。 */
 const channelsByTeam = computed<Map<string, Channel[]>>(() => {
@@ -138,13 +153,27 @@ const channelsByTeam = computed<Map<string, Channel[]>>(() => {
 })
 
 /**
- * 组织：层级是「组织 → 子组织 → 频道」，组织就是子组织树里没有上级的那一个
- * （`parent_id === null`）。下面是它的子组织（可堆叠），再下面是频道。
- *
- * 数据里没有「组织」标记，所以「有多个没有上级的子组织」时取最早创建的那个；
- * 一个都没有时是 `null`（侧栏顶部退回显示工作区，树形分组也回到普通样子）。
+ * 当前查看的组织（侧栏顶部那块 + 频道树的范围）：
+ * 选过的那一个（`currentOrgId`），没选过 / 那个组织已不存在 → 第一个顶层团队。
+ * 一个组织都没有时是 `null`（侧栏顶部退回显示工作区，树形分组也回到普通样子）。
  */
-export const orgTeam = computed<TeamView | null>(() => resolveOrgTeam(teamState.teams))
+export const orgTeam = computed<TeamView | null>(() => {
+  const list = orgTeams.value
+  if (list.length === 0) return null
+  return list.find(team => team.id === teamState.currentOrgId) ?? list[0] ?? null
+})
+
+/** 切到另一个组织（只认顶层团队；不存在 / 已经是它 → 不动）。 */
+export function setCurrentOrg(teamId: string): void {
+  if (!orgTeams.value.some(team => team.id === teamId)) return
+  if (teamState.currentOrgId === teamId) return
+  teamState.currentOrgId = teamId
+  try {
+    window.localStorage.setItem(CURRENT_ORG_KEY, teamId)
+  } catch {
+    // 存不下也只是刷新后回到第一个组织，不影响本次切换
+  }
+}
 
 /** 子组织树（只含「子树里有频道」的：空子组织在侧栏里只是噪音）。 */
 export const channelTree = computed<ChannelTreeNode[]>(() => {
@@ -206,17 +235,22 @@ export type ChannelTreeRow =
 export const UNASSIGNED_GROUP_ID = '__unassigned__'
 
 /**
- * 组织的直属频道：`team_id` 指向组织的，加上没挂子组织（`team_id` 空 /
- * 指向已删子组织）的——它们都算组织直属。只有存在组织时才有意义。
+ * 当前组织的直属频道：`team_id` 正好指向它的那些频道。
+ *
+ * 没挂子组织（`team_id` 空 / 指向已删子组织）的频道算**第一个组织**（默认组织）
+ * 直属——多组织之后它们不该在每个组织下都冒出来。
  */
 const orgDirectChannels = computed<Channel[]>(() => {
-  const orgId = orgTeam.value?.id
-  if (orgId === undefined) return []
+  const org = orgTeam.value
+  if (org === null) return []
   const known = new Set(teamState.teams.map(team => team.id))
+  const isDefaultOrg = orgTeams.value[0]?.id === org.id
   return sortedChannels.value.filter(channel => {
     if (channel.kind === 'dm') return false
     const teamId = channel.team_id ?? ''
-    return teamId === orgId || teamId === '' || !known.has(teamId)
+    if (teamId === org.id) return true
+    if (!isDefaultOrg) return false
+    return teamId === '' || !known.has(teamId)
   })
 })
 
@@ -251,17 +285,12 @@ export const channelTreeRows = computed<ChannelTreeRow[]>(() => {
 
   const orgId = orgTeam.value?.id ?? null
 
-  for (const node of channelTree.value) {
-    if (node.team.id === orgId) {
-      // 组织在顶部：不重复渲染它这一行，它的子组织从最外层起步
-      for (const child of node.children) walk(child, 0)
-      continue
-    }
-    walk(node, 0)
-  }
-
   if (orgId !== null) {
-    // 组织的直属频道（含没挂子组织的）直接列在最外层
+    // 只画**当前组织**的子树：组织在顶部不重复出现，它的子组织从最外层起步。
+    // 别的组织（顶层团队）不进这个列表——它们要切过去才看得到。
+    const orgNode = channelTree.value.find(node => node.team.id === orgId)
+    for (const child of orgNode?.children ?? []) walk(child, 0)
+    // 组织的直属频道（默认组织还包括没挂子组织的）直接列在最外层
     for (const channel of orgDirectChannels.value) {
       rows.push({ kind: 'channel', channel, depth: 0 })
     }
