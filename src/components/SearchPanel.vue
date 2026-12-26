@@ -298,13 +298,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
  * 抽屉 body 里的搜索面板：没有自己的底色 / 圆角 / 阴影（NeumorphismDrawer 已经给了）。
  * 撑满抽屉 body 的可用高度（height: 100%）：结果多时只有列表自己滚，输入框留在
  * 顶上不跟着滚。
+ *
+ * `overflow: visible`（以前是 hidden）：聚焦时 `NeumorphismInput` 的 ring 是
+ * `box-shadow: … 0 0 0 3px var(--nm-primary-color)` —— 画在盒子**外面** 3px。
+ * 输入框和面板同宽同顶，hidden 会把 ring 的上 / 左 / 右三边全裁掉（只剩底边一条
+ * 绿线，看着像被截断）。滚动由里面的 `.search-panel__body` 自己管（overflow-y: auto），
+ * 面板本身不需要裁。
  */
 .search-panel {
   display: flex;
   flex-direction: column;
   min-height: 0;
   height: 100%;
-  overflow: hidden;
+  overflow: visible;
   color: var(--nm-text-primary);
 }
 

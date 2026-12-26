@@ -1482,13 +1482,18 @@ onBeforeUnmount(() => {
   flex: 1;
 }
 
+/*
+ * 滚动由里面的 `.search-panel__body` 管；这里不裁（overflow: visible）——
+ * 搜索框聚焦时 3px 的主色 ring 会画到输入框外面，裁了就会只剩底边一条线。
+ * 左右各有 4px（--et-pad-gutter）的内边距正好放下这 3px。
+ */
 .search-col__body {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
   padding: 0 var(--et-pad-gutter);
-  overflow: hidden;
+  overflow: visible;
 }
 
 /*
