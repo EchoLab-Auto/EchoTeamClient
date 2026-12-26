@@ -65,7 +65,7 @@ const open = computed({
 const tab = ref('teams')
 
 const ORG_TABS = [
-  { key: 'teams', label: '团队（部门）' },
+  { key: 'teams', label: '子组织' },
   { key: 'groups', label: '用户组' },
 ]
 
@@ -165,9 +165,9 @@ watch(
 
       <div v-if="tab === 'teams'" class="org">
       <!-- ─── 左：树 ─── -->
-      <aside class="org__tree" aria-label="团队树">
+      <aside class="org__tree" aria-label="子组织树">
         <div class="org__tree-head">
-          <span class="org__tree-title">团队</span>
+          <span class="org__tree-title">子组织</span>
           <span class="org__tree-count">{{ teams.length }}</span>
         </div>
 
@@ -182,8 +182,8 @@ watch(
         <p v-else-if="loading && teams.length === 0" class="org__hint">加载中…</p>
 
         <p v-else-if="teams.length === 0" class="org__hint">
-          还没有团队。用左下的输入框建第一个——团队是组织的基本单位，成员可以
-          同时属于多个团队。
+          还没有子组织。用左下的输入框建第一个——子组织是组织的一层，成员可以
+          同时属于多个子组织。
         </p>
 
         <ul v-else class="org__tree-list">
@@ -220,14 +220,14 @@ watch(
           <NeumorphismInput
             v-model="newName"
             :size="34"
-            placeholder="新团队名"
+            placeholder="新子组织名"
             @keydown.enter="submitCreate"
           />
           <NeumorphismSelect
             v-model="newParent"
             :size="34"
             :options="parentOptions"
-            aria-label="建在哪个团队下面"
+            aria-label="建在哪个组织下面"
           />
           <NeumorphismButton
             variant="primary"
@@ -243,9 +243,9 @@ watch(
       </aside>
 
       <!-- ─── 右：详情 ─── -->
-      <section class="org__detail" aria-label="团队详情">
+      <section class="org__detail" aria-label="子组织详情">
         <p v-if="selected === null" class="org__hint">
-          从左边选一个团队查看详情；或者直接建一个新的。
+          从左边选一个子组织查看详情；或者直接建一个新的。
         </p>
 
         <template v-else>
@@ -281,7 +281,7 @@ watch(
                 v-model="editDescription"
                 :size="34"
                 :disabled="!canManage"
-                placeholder="这个团队负责什么"
+                placeholder="这个子组织负责什么"
               />
             </div>
             <div class="org__field">
@@ -295,7 +295,7 @@ watch(
               />
             </div>
             <div class="org__field">
-              <span class="org__label">上级团队</span>
+              <span class="org__label">上级组织</span>
               <NeumorphismSelect
                 :model-value="selected.parent_id ?? ''"
                 :size="34"
@@ -308,7 +308,7 @@ watch(
               根组织是组织本身：不能删除，也不能改上级。
             </p>
             <p v-else-if="selected.parent_id !== null" class="org__note">
-              移动的候选里不含它自己与它的子团队——那些落点会成环。
+              移动的候选里不含它自己与它的下级组织——那些落点会成环。
             </p>
 
             <NeumorphismAlert
@@ -336,12 +336,12 @@ watch(
             <div class="org__section-head">
               <span class="org__section-title">成员 · {{ teamMembers.length }}</span>
               <span class="org__note org__note--inline">
-                一个人可以同时在多个团队
+                一个人可以同时在多个子组织
               </span>
             </div>
 
             <p v-if="membersLoading" class="org__hint">加载中…</p>
-            <p v-else-if="teamMembers.length === 0" class="org__hint">这个团队还没有人。</p>
+            <p v-else-if="teamMembers.length === 0" class="org__hint">这个子组织还没有人。</p>
 
             <ul v-else class="org__members">
               <li v-for="member in teamMembers" :key="member.id" class="org__member">
@@ -364,8 +364,8 @@ watch(
                   variant="ghost"
                   shape="square"
                   :size="24"
-                  title="移出团队"
-                  aria-label="移出团队"
+                  title="移出子组织"
+                  aria-label="移出子组织"
                   @click="removeMember(member)"
                 >
                   <NeumorphismIcon name="close" size="xs" />
@@ -391,7 +391,7 @@ watch(
               </NeumorphismButton>
             </div>
             <p v-if="canManage && addableMembers.length === 0" class="org__note">
-              组织里所有人都在这个团队里了。
+              组织里所有人都在这个子组织里了。
             </p>
           </div>
         </template>
@@ -416,7 +416,7 @@ watch(
           <p v-else-if="groupsLoading && groups.length === 0" class="org__hint">加载中…</p>
           <p v-else-if="groups.length === 0" class="org__hint">
             还没有用户组。用户组是<strong>跨部门</strong>的一批人——用于批量授权或通知，
-            与团队（部门）的层级无关。
+            与子组织的层级无关。
           </p>
 
           <ul v-else class="org__tree-list">
@@ -515,7 +515,7 @@ watch(
             <div class="org__section">
               <div class="org__section-head">
                 <span class="org__section-title">成员 · {{ groupMembers.length }}</span>
-                <span class="org__note org__note--inline">可以来自任何团队</span>
+                <span class="org__note org__note--inline">可以来自任何子组织</span>
               </div>
 
               <p v-if="groupMembersLoading" class="org__hint">加载中…</p>
@@ -586,7 +586,7 @@ watch(
 
   <NeumorphismModal
     v-model="confirmingDelete"
-    title="删除团队"
+    title="删除子组织"
     :size="420"
     :footer="true"
     confirm-label="删除"

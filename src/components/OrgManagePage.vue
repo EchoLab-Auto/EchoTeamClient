@@ -149,17 +149,17 @@ const screenTitle = computed<string>(() => {
   if (s === null) return ''
   switch (s.name) {
     case 'team':
-      return selected.value?.name ?? '团队'
+      return selected.value?.name ?? '子组织'
     case 'group':
       return selectedGroup.value?.name ?? '用户组'
     case 'new-team':
-      return s.parentId === null ? '新建团队' : '新建子团队'
+      return '新建子组织'
     case 'new-group':
       return '新建用户组'
     case 'pick-lead':
       return '选择负责人'
     case 'pick-parent':
-      return '选择上级团队'
+      return '选择上级组织'
     case 'pick-team-member':
     case 'pick-group-member':
       return '添加成员'
@@ -171,8 +171,8 @@ const currentParentName = computed<string>(() => {
   const team = selected.value
   if (team === null) return ''
   if (isRootTeam(team.id)) return '根组织'
-  if (team.parent_id === null) return '顶层团队'
-  return parentOptions.value.find(opt => opt.value === team.parent_id)?.label.trim() ?? '顶层团队'
+  if (team.parent_id === null) return '顶层组织'
+  return parentOptions.value.find(opt => opt.value === team.parent_id)?.label.trim() ?? '顶层组织'
 })
 
 /** 新建团队页上「上级团队」那一行显示什么 */
@@ -399,7 +399,7 @@ async function doDeleteGroup(): Promise<void> {
 
       <!-- ═══════════ 团队详情 ═══════════ -->
       <template v-if="top?.name === 'team'">
-        <p v-if="selected === null" class="group__empty">这个团队不存在（可能已被删除）。</p>
+        <p v-if="selected === null" class="group__empty">这个子组织不存在（可能已被删除）。</p>
 
         <template v-else>
           <div class="group">
@@ -415,7 +415,7 @@ async function doDeleteGroup(): Promise<void> {
                   v-model="editDescription"
                   :size="44"
                   :disabled="!canManage"
-                  placeholder="这个团队负责什么"
+                  placeholder="这个子组织负责什么"
                 />
               </label>
               <NeumorphismAlert
@@ -453,7 +453,7 @@ async function doDeleteGroup(): Promise<void> {
               </span>
               <span class="row__body">
                 <span class="row__title">{{ currentParentName }}</span>
-                <span class="row__sub">上级团队</span>
+                <span class="row__sub">上级组织</span>
               </span>
               <NeumorphismIcon name="chevron-right" size="xs" tone="muted" />
             </button>
@@ -482,7 +482,7 @@ async function doDeleteGroup(): Promise<void> {
             </h2>
 
             <p v-if="membersLoading" class="group__empty">加载中…</p>
-            <p v-else-if="teamMembers.length === 0" class="group__empty">这个团队还没有人。</p>
+            <p v-else-if="teamMembers.length === 0" class="group__empty">这个子组织还没有人。</p>
 
             <div v-for="member in teamMembers" :key="member.id" class="member-row">
               <NeumorphismAvatar
@@ -512,8 +512,8 @@ async function doDeleteGroup(): Promise<void> {
                 variant="ghost"
                 shape="square"
                 :size="36"
-                title="移出团队"
-                aria-label="移出团队"
+                title="移出子组织"
+                aria-label="移出子组织"
                 @click="removeMember(member)"
               >
                 <NeumorphismIcon name="close" size="xs" />
@@ -545,7 +545,7 @@ async function doDeleteGroup(): Promise<void> {
                 <NeumorphismIcon name="plus" size="sm" tone="muted" />
               </span>
               <span class="row__body">
-                <span class="row__title">新建子团队</span>
+                <span class="row__title">新建子组织</span>
               </span>
               <NeumorphismIcon name="chevron-right" size="xs" tone="muted" />
             </button>
@@ -561,14 +561,14 @@ async function doDeleteGroup(): Promise<void> {
               class="page__new"
               @click="confirmDeleteTeam = true"
             >
-              删除团队
+              删除子组织
             </NeumorphismButton>
 
             <div v-else class="confirm">
               <p class="confirm__text">
                 <template v-if="subTeamCount > 0">
                   确定删除「{{ selected.name }}」？会一并删除它下面的 {{ subTeamCount }}
-                  个子团队，且无法撤销。
+                  个子组织，且无法撤销。
                 </template>
                 <template v-else>确定删除「{{ selected.name }}」？此操作无法撤销。</template>
               </p>
@@ -726,10 +726,10 @@ async function doDeleteGroup(): Promise<void> {
       <!-- ═══════════ 新建团队 ═══════════ -->
       <template v-else-if="top?.name === 'new-team'">
         <div class="group">
-          <h2 class="group__title">新团队</h2>
+          <h2 class="group__title">新子组织</h2>
           <div class="card">
             <label class="field">
-              <span class="field__label">团队名</span>
+              <span class="field__label">子组织名</span>
               <NeumorphismInput
                 v-model="newName"
                 :size="44"
@@ -748,7 +748,7 @@ async function doDeleteGroup(): Promise<void> {
               </span>
               <span class="row__body">
                 <span class="row__title">{{ newTeamParentLabel }}</span>
-                <span class="row__sub">上级团队</span>
+                <span class="row__sub">上级组织</span>
               </span>
               <NeumorphismIcon name="chevron-right" size="xs" tone="muted" />
             </button>
@@ -789,7 +789,7 @@ async function doDeleteGroup(): Promise<void> {
                 @keydown.enter="createGroupAndOpen"
               />
             </label>
-            <span class="field__hint">用户组是跨部门的一批人，与团队层级无关。</span>
+            <span class="field__hint">用户组是跨部门的一批人，与子组织层级无关。</span>
             <NeumorphismAlert
               v-if="groupDraftError"
               type="error"
@@ -873,7 +873,7 @@ async function doDeleteGroup(): Promise<void> {
 
       <!-- ═══════════ 上级团队选择器 ═══════════ -->
       <template v-else-if="top?.name === 'pick-parent'">
-        <NeumorphismInput v-model="pickQuery" :size="44" placeholder="搜索团队…" />
+        <NeumorphismInput v-model="pickQuery" :size="44" placeholder="搜索子组织…" />
 
         <div class="group">
           <button
@@ -894,7 +894,7 @@ async function doDeleteGroup(): Promise<void> {
             />
           </button>
 
-          <p v-if="pickParentOptions.length === 0" class="group__empty">没有匹配的团队</p>
+          <p v-if="pickParentOptions.length === 0" class="group__empty">没有匹配的子组织</p>
         </div>
       </template>
     </div>

@@ -215,7 +215,7 @@ export function useOrgAdmin(toast: ToastSink) {
     draftError.value = ''
     const name = newName.value.trim()
     if (name === '') {
-      draftError.value = '请输入团队名'
+      draftError.value = '请输入子组织名'
       return
     }
     creating.value = true
@@ -609,7 +609,7 @@ export function useOrgAdmin(toast: ToastSink) {
     if (team === null) return ''
     const sub = descendantsOf(team.id).length
     if (sub === 0) return `确定删除「${team.name}」？`
-    return `确定删除「${team.name}」？这会**一并删除它下面的 ${sub} 个子团队**，且无法撤销。`
+    return `确定删除「${team.name}」？这会**一并删除它下面的 ${sub} 个子组织**，且无法撤销。`
       .replace(/\*\*/g, '')
   })
 
@@ -637,7 +637,7 @@ export function useOrgAdmin(toast: ToastSink) {
       toast.addToast({
         message:
           result.deleted > 1
-            ? `已删除「${team.name}」及其 ${result.deleted - 1} 个子团队`
+            ? `已删除「${team.name}」及其 ${result.deleted - 1} 个子组织`
             : `已删除「${team.name}」`,
         type: 'success',
       })

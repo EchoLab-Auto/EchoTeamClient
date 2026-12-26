@@ -102,7 +102,7 @@ async function refresh(): Promise<void> {
     for (const item of a.value) setAgentActivity(item.member.id, item.active_tasks)
   }
   const failures = [
-    t.status === 'rejected' ? `团队：${errorMessage(t.reason)}` : '',
+    t.status === 'rejected' ? `子组织：${errorMessage(t.reason)}` : '',
     g.status === 'rejected' ? `用户组：${errorMessage(g.reason)}` : '',
     a.status === 'rejected' ? `Agent：${errorMessage(a.reason)}` : '',
   ].filter(Boolean)
@@ -421,7 +421,7 @@ watch(
           </div>
           <div class="stat">
             <span class="stat__value">{{ teams.length }}</span>
-            <span class="stat__label">团队</span>
+            <span class="stat__label">子组织</span>
           </div>
           <div class="stat">
             <span class="stat__value">{{ groups.length }}</span>
@@ -476,7 +476,7 @@ watch(
 
         <div class="group">
           <h2 class="group__title">
-            团队
+            子组织
             <span class="group__count">{{ teams.length }}</span>
           </h2>
           <template v-if="flatTeams.length > 0">
@@ -495,7 +495,7 @@ watch(
               <span class="org-line__count">{{ node.team.member_count }} 人</span>
             </div>
           </template>
-          <p v-else class="group__empty">还没有团队</p>
+          <p v-else class="group__empty">还没有子组织</p>
         </div>
       </template>
 
@@ -586,14 +586,14 @@ watch(
       <template v-else>
         <div class="group">
           <h2 class="group__title">
-            团队（部门）
+            子组织
             <span class="group__count">{{ teams.length }}</span>
             <button
               v-if="canManage"
               type="button"
               class="group__add"
-              title="新建团队"
-              aria-label="新建团队"
+              title="新建子组织"
+              aria-label="新建子组织"
               @click="pushOrg({ name: 'new-team', parentId: null })"
             >
               <NeumorphismIcon name="plus" size="xs" />
@@ -640,7 +640,7 @@ watch(
               <NeumorphismIcon name="chevron-right" size="xs" tone="muted" />
             </button>
           </template>
-          <p v-else class="group__empty">还没有团队</p>
+          <p v-else class="group__empty">还没有子组织</p>
         </div>
 
         <div class="group">
