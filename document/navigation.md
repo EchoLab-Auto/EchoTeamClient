@@ -41,6 +41,7 @@ link: ["overlay-stack | 覆盖层与返回栈"]
 - 人类成员行：`[头像] [名字/@username] …… [私聊] [在线点]`（`dm-action`，一行内）
 - Agent 卡片：`agent__head` 一行里是 `[头像] [名字 + 在线点 / @username] …… [私聊]`（`margin-left: auto` 顶到行尾）
 - `dm-action` 是小胶囊：高 22、`--nm-font-xs`、主色 12% 底 + `--nm-accent-text` 字；触屏用 `::after` 把命中区放大到 44 而不改视觉尺寸
+- 能力标签 `cap-chip`（流式 / 推理 / 工具 / 主动）：扁平字签 32×18、5px 圆角、10px 字、正文色 8% 底。**不用 `NeumorphismTag`**：它的触屏 `nm-touch-min` 会把 36×22 的胶囊撑成 36×44（竖长、像按钮），而且它带 `role=button`，这些标签并不可点
 - 以前它是 Agent 卡片的直接子节点（flex 列 → 默认 stretch），被拉成整行宽 247px，把卡片撑高
 
 ### macOS：Overlay 标题栏与红绿灯让位

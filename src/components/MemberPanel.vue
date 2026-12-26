@@ -21,7 +21,6 @@ import {
   NeumorphismInput,
   NeumorphismModal,
   NeumorphismStatusDot,
-  NeumorphismTag,
   useToast,
 } from '@echolab-auto/ui-frame'
 import { changePassword, errorMessage } from '../api/http'
@@ -311,15 +310,13 @@ async function submitPassword(): Promise<void> {
           <p v-if="agent.agent?.description" class="agent__desc">{{ agent.agent.description }}</p>
 
           <div class="agent__caps">
-            <NeumorphismTag
+            <span
               v-for="capability in capabilitiesOf(agent)"
               :key="capability.key"
-              variant="default"
-              :size="10"
-              rounded
+              class="cap-chip"
             >
               {{ capability.label }}
-            </NeumorphismTag>
+            </span>
             <span v-if="capabilitiesOf(agent).length === 0" class="agent__caps-empty">未声明能力</span>
           </div>
 
@@ -618,6 +615,32 @@ async function submitPassword(): Promise<void> {
   display: flex;
   flex-wrap: wrap;
   gap: var(--et-gap-stack);
+}
+
+/*
+ * 能力标签（流式 / 推理 / 工具 / 主动）：**扁平的「字签」**，不是可按的胶囊。
+ *
+ * 原来用的是 `NeumorphismTag`（凸起阴影 + 触屏强制 44px 最小高度）——
+ * 在触屏上实测 36×44：一个两字标签变成竖长的胶囊，比宽还高，像颗按钮，
+ * 还把卡片撑高一截。而且它并不是可点的东西（role=button 是组件自带的）。
+ *
+ * 现在照「消息头上的 Agent 角标」同一套配方：无阴影、无 hover、5px 圆角、
+ * 10px 字、主色 8% 底。触屏不再放大（不可交互的东西不需要 44 的命中区）。
+ */
+.cap-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  color: var(--nm-text-secondary);
+  background-color: color-mix(in srgb, var(--nm-text-primary) 8%, transparent);
+  user-select: none;
 }
 
 .agent__caps-empty {
