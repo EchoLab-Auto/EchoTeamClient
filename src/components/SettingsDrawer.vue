@@ -23,6 +23,7 @@ import {
   NeumorphismDrawer,
   NeumorphismIcon,
   NeumorphismInput,
+  NeumorphismModal,
   NeumorphismSwitch,
   NeumorphismTabs,
   useToast,
@@ -37,7 +38,20 @@ import {
   sendTest as sendTestNotification,
   setEnabled as setDesktopNotifyEnabled,
 } from '../stores/desktop-notify'
-import type { WorkspaceMembership } from '../api/types'
+import type { AttachmentBlock, WorkspaceMembership } from '../api/types'
+import { realtime } from '../api/ws'
+import { currentChannel } from '../stores/channels'
+import { addLocalMessage, markSendFailed, newClientMsgId } from '../stores/messages'
+import {
+  captureToGallery,
+  clearShots,
+  devToolsState,
+  loadShots,
+  removeShot,
+  setBallEnabled,
+  shotGallery,
+  type Shot,
+} from '../stores/devTools'
 import { ensureIdentity, isSupported as e2eeSupported, publicKeyB64 } from '../crypto/e2ee'
 import {
   auditState,
@@ -67,7 +81,7 @@ import {
   switchTo,
   workspaceState,
 } from '../stores/workspace'
-import { initialsOf } from '../utils/format'
+import { formatFullTime, initialsOf } from '../utils/format'
 import { writeClipboardText } from '../utils/clipboard'
 import AuditPanel from './AuditPanel.vue'
 import NewWorkspaceModal from './NewWorkspaceModal.vue'
@@ -131,6 +145,7 @@ const TABS: TabItem[] = [
   { key: 'push', label: '通知' },
   { key: 'identity', label: '加密身份' },
   { key: 'about', label: '关于' },
+  { key: 'devtools', label: '开发辅助工具' },
 ]
 
 const tab = ref('workspace')
@@ -227,6 +242,9 @@ function loadTab(key: string): void {
       break
     case 'identity':
       void loadIdentity()
+      break
+    case 'devtools':
+      void loadShots()
       break
     default:
       break
@@ -569,6 +587,115 @@ async function copyText(text: string, field: string): Promise<void> {
     }, 1500)
   } catch (cause) {
     toast.addToast({ message: `复制失败：${errorMessage(cause)}`, type: 'error' })
+  }
+}
+
+// ─────────────────────────── 开发辅助工具 ───────────────────────────
+
+/*
+ * 「开发辅助工具」这一栏做两件事：
+ * 1. 截图悬浮球开关（`devToolsState.ballEnabled`，存 localStorage）；
+ * 2. 内置图库（IndexedDB，`stores/devTools.ts`）—— 看截图、发到当前频道、删。
+ *
+ * 截图本身在 `utils/screenshot.ts`：DOM 快照 → PNG，不经系统相册，
+ * 所以"不污染用户设备图库"。
+ */
+
+const capturing = ref(false)
+
+async function captureNow(): Promise<void> {
+  if (capturing.value) return
+  capturing.value = true
+  try {
+    const shot = await captureToGallery()
+    if (shot === null) {
+      toast.addToast({ message: devToolsState.error || '截图失败', type: 'error' })
+      return
+    }
+    toast.addToast({ message: '已存入内置图库', type: 'success' })
+  } finally {
+    capturing.value = false
+  }
+}
+
+function refreshShots(): void {
+  void loadShots(true)
+}
+
+function clearAllShots(): void {
+  void clearShots()
+}
+
+/** 正在发送的那张截图的 id（逐张禁用，避免连点发出两条）。 */
+const sendingShotId = ref('')
+/** 预览中的截图（null = 没开） */
+const previewShot = ref<Shot | null>(null)
+const previewOpen = computed({
+  get: () => previewShot.value !== null,
+  set: (value: boolean) => {
+    if (!value) previewShot.value = null
+  },
+})
+
+function shotFileName(shot: Shot): string {
+  const date = new Date(shot.createdAt)
+  const pad = (value: number): string => (value < 10 ? `0${value}` : String(value))
+  return (
+    `screenshot-${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}` +
+    `-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}.png`
+  )
+}
+
+/** 把图库里的一张截图作为图片消息发到当前频道（与 ComposerBar 的附件发送同一条路）。 */
+async function sendShot(shot: Shot): Promise<void> {
+  const channel = currentChannel.value
+  const me = session.me
+  if (channel === null) {
+    toast.addToast({ message: '先在左侧选一个频道，再发送截图', type: 'warning' })
+    return
+  }
+  if (me === null) {
+    toast.addToast({ message: '登录状态已失效，请重新登录', type: 'error' })
+    return
+  }
+  if (sendingShotId.value !== '') return
+  sendingShotId.value = shot.id
+  try {
+    const file = new File([shot.blob], shotFileName(shot), { type: 'image/png' })
+    const result = await http.uploadAttachment(file, channel.id)
+    const block: AttachmentBlock = {
+      type: 'attachment',
+      name: result.attachment.filename,
+      url: result.url,
+      mime: result.attachment.mime,
+      size: result.attachment.size,
+    }
+    // 只有附件块、没有正文：加密频道也只加密 text 块（见 stores/e2ee.ts），所以原样发
+    const clientMsgId = newClientMsgId()
+    addLocalMessage({
+      channelId: channel.id,
+      senderId: me.id,
+      text: '',
+      blocks: [block],
+      clientMsgId,
+    })
+    const sent = realtime.send({
+      type: 'send',
+      channel_id: channel.id,
+      blocks: [block],
+      client_msg_id: clientMsgId,
+    })
+    if (!sent) {
+      markSendFailed(clientMsgId)
+      toast.addToast({ message: '实时连接未建立，这条消息没有发出去', type: 'error' })
+      return
+    }
+    toast.addToast({ message: `已发送到「${channel.name}」`, type: 'success' })
+    previewShot.value = null
+  } catch (cause) {
+    toast.addToast({ message: errorMessage(cause), type: 'error' })
+  } finally {
+    sendingShotId.value = ''
   }
 }
 </script>
@@ -1046,6 +1173,114 @@ async function copyText(text: string, field: string): Promise<void> {
           有新版本时会自动在界面顶部弹出提示条——不需要到这里手点。
           这个按钮是给"我想确认一下"用的：在最新版上时服务端不会主动推任何东西。
         </p>
+      </section>
+
+      <!-- ───────────── 开发辅助工具 ───────────── -->
+      <section v-else-if="tab === 'devtools'" class="panel">
+        <div class="panel__card">
+          <div class="panel__row">
+            <div class="panel__stack">
+              <span class="panel__title">截图悬浮球</span>
+              <span class="panel__muted">
+                打开后页面右下角出现一个小圆球：点一下就把当前页面截成图，存进下面的内置图库。
+                截图只留在本机（IndexedDB），不写系统相册 / 文件。
+              </span>
+            </div>
+            <NeumorphismSwitch
+              :model-value="devToolsState.ballEnabled"
+              :size="22"
+              @update:model-value="setBallEnabled"
+            />
+          </div>
+          <div class="panel__actions">
+            <NeumorphismButton
+              :size="32"
+              variant="raised"
+              :loading="capturing"
+              :disabled="capturing"
+              @click="captureNow"
+            >
+              立即截一张
+            </NeumorphismButton>
+            <NeumorphismButton
+              :size="32"
+              variant="ghost"
+              :disabled="shotGallery.shots.length === 0"
+              @click="clearAllShots"
+            >
+              清空图库
+            </NeumorphismButton>
+          </div>
+        </div>
+
+        <div class="panel__header">
+          <span class="panel__label">内置图库 · {{ shotGallery.shots.length }} 张</span>
+          <NeumorphismButton :size="28" variant="ghost" @click="refreshShots">刷新</NeumorphismButton>
+        </div>
+
+        <p v-if="shotGallery.error" class="panel__hint">{{ shotGallery.error }}</p>
+        <p v-else-if="shotGallery.shots.length === 0" class="panel__empty">
+          还没有截图。打开上面的悬浮球，或点「立即截一张」。
+        </p>
+
+        <div v-else class="shots">
+          <figure v-for="shot in shotGallery.shots" :key="shot.id" class="shot">
+            <button
+              type="button"
+              class="shot__thumb"
+              :title="`查看大图 · ${formatFullTime(shot.createdAt)}`"
+              @click="previewShot = shot"
+            >
+              <img :src="shot.url" :alt="`截图 ${formatFullTime(shot.createdAt)}`" />
+            </button>
+            <figcaption class="shot__meta">
+              <span>{{ formatFullTime(shot.createdAt) }}</span>
+              <span>{{ shot.width }}×{{ shot.height }}</span>
+            </figcaption>
+            <div class="shot__actions">
+              <NeumorphismButton
+                :size="26"
+                variant="primary"
+                :loading="sendingShotId === shot.id"
+                :disabled="sendingShotId !== ''"
+                @click="sendShot(shot)"
+              >
+                发送
+              </NeumorphismButton>
+              <NeumorphismButton :size="26" variant="ghost" @click="removeShot(shot.id)">
+                删除
+              </NeumorphismButton>
+            </div>
+          </figure>
+        </div>
+
+        <p class="panel__hint">
+          「发送」把这张图作为一条图片消息发到当前频道（{{ currentChannel?.name ?? '未选择频道' }}）。
+        </p>
+
+        <NeumorphismModal
+          v-model="previewOpen"
+          :title="previewShot ? `截图 · ${formatFullTime(previewShot.createdAt)}` : '截图'"
+          :size="760"
+          :footer="false"
+        >
+          <div v-if="previewShot" class="shot-preview">
+            <img class="shot-preview__img" :src="previewShot.url" alt="截图预览" />
+            <div class="panel__actions">
+              <NeumorphismButton
+                :size="32"
+                variant="primary"
+                :loading="sendingShotId === previewShot.id"
+                @click="sendShot(previewShot)"
+              >
+                发送到当前频道
+              </NeumorphismButton>
+              <NeumorphismButton :size="32" variant="ghost" @click="previewShot = null">
+                关闭
+              </NeumorphismButton>
+            </div>
+          </div>
+        </NeumorphismModal>
       </section>
 
       <!-- ───────────── 加密身份 ───────────── -->
@@ -1705,6 +1940,79 @@ async function copyText(text: string, field: string): Promise<void> {
 /* 第一个标签的 padding 收回到 12：文字左缘与页头 / 内容对齐（骨架线 x=12） */
 .settings-page .settings-tab:first-child {
   --settings-tab-pad: var(--et-pad-panel);
+}
+
+/* ───────────── 开发辅助工具：内置图库 ───────────── */
+
+.shots {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: var(--et-gap-inline);
+}
+
+.shot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--et-gap-stack);
+  margin: 0;
+  padding: var(--et-gap-stack);
+  border-radius: var(--nm-border-radius-md);
+  background-color: var(--nm-surface-raised);
+  box-shadow:
+    1px 1px 4px var(--nm-shadow-dark),
+    -1px -1px 4px var(--nm-shadow-light);
+}
+
+.shot__thumb {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: var(--nm-border-radius-sm);
+  overflow: hidden;
+  background: none;
+  cursor: zoom-in;
+  line-height: 0;
+
+  img {
+    display: block;
+    width: 100%;
+    height: 78px;
+    object-fit: cover;
+  }
+}
+
+.shot__meta {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--et-gap-stack);
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-placeholder);
+  font-variant-numeric: tabular-nums;
+
+  span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.shot__actions {
+  display: flex;
+  gap: var(--et-gap-stack);
+}
+
+.shot-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--et-gap-block);
+}
+
+.shot-preview__img {
+  display: block;
+  width: 100%;
+  max-height: 62vh;
+  object-fit: contain;
+  border-radius: var(--nm-border-radius-sm);
 }
 
 </style>

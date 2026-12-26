@@ -105,8 +105,17 @@ graph LR
 
 ### 设置页（手机与桌面共用同一份 `SettingsDrawer` 内容）
 
-`tab: 'workspace' | 'audit' | 'webhook' | 'push' | 'identity' | 'about'`（工作区 / 审计 / Webhook / 通知 / 加密身份 / 关于）。
+`tab: 'workspace' | 'audit' | 'webhook' | 'push' | 'identity' | 'about' | 'devtools'`（工作区 / 审计 / Webhook / 通知 / 加密身份 / 关于 / 开发辅助工具）。
 桌面是右侧抽屉（`showSettings`），手机是底栏的一页（`inline`）。
+
+### 开发辅助工具（devtools）
+
+| 件 | 状态 / 位置 | 说明 |
+|---|---|---|
+| 截图悬浮球 | `devToolsState.ballEnabled`（localStorage `echoteam.devFloatBall`，默认关） | `DevFloatBall.vue` 挂在 `AppShell`，`Teleport to="body"`，`z-index` 压过抽屉遮罩（`--nm-z-overlay + 20`）。点一下 → `captureToGallery()` |
+| 页面截图 | `utils/screenshot.ts` 的 `capturePage()` | DOM 快照 → SVG `foreignObject` → canvas → PNG（data: URL，blob: 会把 canvas 弄脏）。`[data-shot-ignore]` / `.nm-toast-container` 不进快照；滚动容器用 wrapper `translateY(-scrollTop)`；`textarea` / `input` 的值与 `<canvas>` 转 `<img>` |
+| 内置图库 | IndexedDB `echoteam-shot-gallery` / `shots`（`stores/devTools.ts`） | 一张一条 `{id, blob, width, height, createdAt}`；不写系统相册。`shotGallery.shots` 按时间倒序 |
+| 发送 | `SettingsDrawer.sendShot()` | `uploadAttachment` → `addLocalMessage` → `realtime.send`（与 ComposerBar 的附件发送同一条路），发到 `currentChannel` |
 
 ## 没有频道的空态
 

@@ -89,6 +89,7 @@ import { notifyMessage } from '../stores/desktop-notify'
 import ChannelSidebar from './ChannelSidebar.vue'
 import ComposerBar from './ComposerBar.vue'
 import ConnectionBadge from './ConnectionBadge.vue'
+import DevFloatBall from './DevFloatBall.vue'
 import ApprovalCard from './ApprovalCard.vue'
 import CallBar from './CallBar.vue'
 import EditMessageModal from './EditMessageModal.vue'
@@ -1185,6 +1186,9 @@ onBeforeUnmount(() => {
       :root-message-id="messageUi.threadRootId"
       :channel-id="threadChannelId"
     />
+
+    <!-- 开发辅助工具：截图悬浮球（开关在设置 → 开发辅助工具；Teleport 到 body） -->
+    <DevFloatBall />
   </div>
 </template>
 
