@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 图片预览浮层：深色遮罩 + 居中大图 + 一条底栏（文件名 / 下载 / 关闭），
- * 并带一组标注工具（画笔、矩形、箭头、撤销、清空、颜色）。
+ * 并带一组标注工具（画笔、矩形、箭头、橡皮擦、移动、撤销 / 前进 / 清空、颜色）。
  *
  * ## 为什么是 canvas 而不是 SVG 叠层
  *
@@ -34,7 +34,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { NeumorphismIcon } from '@echolab-auto/ui-frame'
 import type { IconName } from '@echolab-auto/ui-frame/icons'
 
-type Tool = 'pen' | 'rect' | 'arrow' | 'move'
+type Tool = 'pen' | 'rect' | 'arrow' | 'eraser' | 'move'
 
 interface Pt {
   x: number
@@ -69,6 +69,7 @@ const TOOLS: Array<{ key: Tool; label: string; icon: IconName }> = [
   { key: 'pen', label: '画笔', icon: 'pencil' },
   { key: 'rect', label: '矩形', icon: 'square' },
   { key: 'arrow', label: '箭头', icon: 'arrow-right' },
+  { key: 'eraser', label: '橡皮擦', icon: 'eraser' },
   { key: 'move', label: '移动', icon: 'pointer' },
 ]
 
@@ -80,7 +81,30 @@ const STROKE_RATIO = 0.004
 const tool = ref<Tool>('pen')
 const color = ref<string>(COLORS[0] as string)
 const annotations = ref<Annotation[]>([])
-const canUndo = computed<boolean>(() => annotations.value.length > 0)
+
+/**
+ * 历史：`past` / `future` 两个栈（栈底 → 栈顶 = 旧 → 新）。
+ * 每一步都是一份「当时那份注解数组」的引用 —— 注解数组总是整体替换（不可变），
+ * 所以存引用就够，不需要深拷贝。
+ */
+const past = ref<Annotation[][]>([])
+const future = ref<Annotation[][]>([])
+const canUndo = computed<boolean>(() => past.value.length > 0)
+const canRedo = computed<boolean>(() => future.value.length > 0)
+/** 历史最多留 100 步 */
+const HISTORY_LIMIT = 100
+
+function pushHistory(prev: Annotation[]): void {
+  past.value = [...past.value, prev].slice(-HISTORY_LIMIT)
+  future.value = []
+}
+
+/** 一次可逆的改动：记下当前 → 换成 next → 清空重做栈 → 重画。 */
+function commit(next: Annotation[]): void {
+  pushHistory(annotations.value)
+  annotations.value = next
+  redraw()
+}
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const stageRef = ref<HTMLDivElement | null>(null)
@@ -252,6 +276,115 @@ function pointOf(event: PointerEvent): Pt {
   }
 }
 
+// ─────────────────────────── 橡皮擦 ───────────────────────────
+
+/** 橡皮擦半径：占图片宽度的 2%（960 宽的预览里约 19px） */
+const ERASER_RATIO = 0.02
+
+/** 点到线段的距离（都是像素坐标）。 */
+function distPointSeg(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
+  const dx = x2 - x1
+  const dy = y2 - y1
+  const len2 = dx * dx + dy * dy
+  if (len2 === 0) return Math.hypot(px - x1, py - y1)
+  let t = ((px - x1) * dx + (py - y1) * dy) / len2
+  t = t < 0 ? 0 : t > 1 ? 1 : t
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+}
+
+/** 一条注解的「骨架线」（像素坐标）：画笔=折线各段；矩形=四条边；箭头=杆 + 两翼。 */
+function skeletonOf(a: Annotation, w: number, h: number): Array<[number, number, number, number]> {
+  const segs: Array<[number, number, number, number]> = []
+  if (a.tool === 'pen') {
+    for (let i = 1; i < a.points.length; i += 1) {
+      const p0 = a.points[i - 1] as Pt
+      const p1 = a.points[i] as Pt
+      segs.push([p0.x * w, p0.y * h, p1.x * w, p1.y * h])
+    }
+    if (a.points.length === 1) {
+      const only = a.points[0] as Pt
+      segs.push([only.x * w, only.y * h, only.x * w, only.y * h])
+    }
+    return segs
+  }
+  const start = a.points[0] as Pt
+  const end = a.points[a.points.length - 1] as Pt
+  const x1 = start.x * w
+  const y1 = start.y * h
+  const x2 = end.x * w
+  const y2 = end.y * h
+  if (a.tool === 'rect') {
+    segs.push([x1, y1, x2, y1], [x2, y1, x2, y2], [x2, y2, x1, y2], [x1, y2, x1, y1])
+  } else {
+    segs.push([x1, y1, x2, y2])
+    // 跟 paint() 里同一套箭头两翼
+    const angle = Math.atan2(y2 - y1, x2 - x1)
+    const line = Math.max(1, a.width * w)
+    const head = Math.max(line * 3.2, 6)
+    const spread = Math.PI / 7
+    segs.push([x2, y2, x2 - head * Math.cos(angle - spread), y2 - head * Math.sin(angle - spread)])
+    segs.push([x2, y2, x2 - head * Math.cos(angle + spread), y2 - head * Math.sin(angle + spread)])
+  }
+  return segs
+}
+
+/** 橡皮擦的圆（像素坐标）有没有碰到这条注解。 */
+function hitsEraser(a: Annotation, px: number, py: number, r: number, w: number, h: number): boolean {
+  const tol = r + Math.max(1, a.width * w) / 2
+  for (const [x1, y1, x2, y2] of skeletonOf(a, w, h)) {
+    if (distPointSeg(px, py, x1, y1, x2, y2) <= tol) return true
+  }
+  return false
+}
+
+/**
+ * 在 p 点擦一下。
+ *
+ * - 画笔：按点切开——被碰到的点删掉，剩下的连续段拼成新的小笔画；
+ * - 矩形 / 箭头：碰到就整条删掉（它们是个整体，切不出"半个矩形"）。
+ *
+ * 返回有没有改动。
+ */
+function eraseAt(p: Pt): boolean {
+  const w = naturalW.value
+  const h = naturalH.value
+  if (w === 0 || h === 0) return false
+  const r = ERASER_RATIO * w
+  const px = p.x * w
+  const py = p.y * h
+  let changed = false
+  const next: Annotation[] = []
+
+  for (const a of annotations.value) {
+    if (a.tool !== 'pen') {
+      if (hitsEraser(a, px, py, r, w, h)) changed = true
+      else next.push(a)
+      continue
+    }
+    // 逐点判碰：留下的连续点段各自成一条新笔画
+    let run: Pt[] = []
+    let touched = false
+    const flush = (): void => {
+      if (run.length >= 2) next.push({ ...a, points: run })
+      run = []
+    }
+    for (const pt of a.points) {
+      if (Math.hypot(pt.x * w - px, pt.y * h - py) <= r) {
+        touched = true
+        flush()
+      } else {
+        run.push(pt)
+      }
+    }
+    flush()
+    if (touched) changed = true
+    else next.push(a)
+  }
+
+  if (changed) annotations.value = next
+  return changed
+}
+
 /** 拖动画布（「移动」工具）：记下按下时的指针与 scroll 位置。 */
 interface PanState {
   startX: number
@@ -260,6 +393,34 @@ interface PanState {
   scrollTop: number
 }
 let pan: PanState | null = null
+
+/** 一次橡皮擦拖动：`before` 是按下前的注解数组（抬手时整体记进历史）。 */
+interface EraseState {
+  before: Annotation[]
+  changed: boolean
+  last: Pt | null
+}
+let erase: EraseState | null = null
+
+/** 从 last 擦到 p（中间按半个橡皮直径插值，快速划动也不会漏）。 */
+function eraseAlong(state: EraseState, p: Pt): void {
+  const w = naturalW.value
+  if (w === 0) return
+  const from = state.last
+  if (from === null) {
+    if (eraseAt(p)) state.changed = true
+    state.last = p
+    return
+  }
+  const dist = Math.hypot((p.x - from.x) * w, (p.y - from.y) * naturalH.value)
+  const step = ERASER_RATIO * w * 0.5
+  const steps = Math.max(1, Math.ceil(dist / step))
+  for (let i = 1; i <= steps; i += 1) {
+    const t = i / steps
+    if (eraseAt({ x: from.x + (p.x - from.x) * t, y: from.y + (p.y - from.y) * t })) state.changed = true
+  }
+  state.last = p
+}
 
 function onPointerDown(event: PointerEvent): void {
   if (image === null) return
@@ -282,6 +443,12 @@ function onPointerDown(event: PointerEvent): void {
     }
     return
   }
+  if (tool.value === 'eraser') {
+    erase = { before: annotations.value, changed: false, last: null }
+    eraseAlong(erase, pointOf(event))
+    redraw()
+    return
+  }
   draft = { tool: tool.value, color: color.value, width: STROKE_RATIO, points: [pointOf(event)] }
   redraw()
 }
@@ -292,6 +459,11 @@ function onPointerMove(event: PointerEvent): void {
     if (stage === null) return
     stage.scrollLeft = pan.scrollLeft - (event.clientX - pan.startX)
     stage.scrollTop = pan.scrollTop - (event.clientY - pan.startY)
+    return
+  }
+  if (erase !== null) {
+    eraseAlong(erase, pointOf(event))
+    redraw()
     return
   }
   if (draft === null) return
@@ -306,6 +478,13 @@ function onPointerUp(event: PointerEvent): void {
     pan = null
     return
   }
+  if (erase !== null) {
+    // 一次拖动 = 一步历史（不管擦了几下）；没擦到东西就不占历史
+    if (erase.changed) pushHistory(erase.before)
+    erase = null
+    redraw()
+    return
+  }
   if (draft === null) return
   try {
     canvasRef.value?.releasePointerCapture(event.pointerId)
@@ -316,23 +495,34 @@ function onPointerUp(event: PointerEvent): void {
   const start = draft.points[0] as Pt
   const end = draft.points[draft.points.length - 1] as Pt
   const tiny = draft.tool !== 'pen' && Math.abs(end.x - start.x) < 0.004 && Math.abs(end.y - start.y) < 0.004
-  if (!tiny) annotations.value = [...annotations.value, draft]
+  if (!tiny) commit([...annotations.value, draft])
   draft = null
   redraw()
 }
 
-// ─────────────────────────── 撤销 / 清空 ───────────────────────────
+// ─────────────────────────── 撤销 / 前进 / 清空 ───────────────────────────
 
 function undo(): void {
-  if (annotations.value.length === 0) return
-  annotations.value = annotations.value.slice(0, -1)
+  if (past.value.length === 0) return
+  const prev = past.value[past.value.length - 1] as Annotation[]
+  past.value = past.value.slice(0, -1)
+  future.value = [...future.value, annotations.value]
+  annotations.value = prev
+  redraw()
+}
+
+function redo(): void {
+  if (future.value.length === 0) return
+  const next = future.value[future.value.length - 1] as Annotation[]
+  future.value = future.value.slice(0, -1)
+  past.value = [...past.value, annotations.value]
+  annotations.value = next
   redraw()
 }
 
 function clearAll(): void {
   if (annotations.value.length === 0) return
-  annotations.value = []
-  redraw()
+  commit([])
 }
 
 // ─────────────────────────── 导出 ───────────────────────────
@@ -390,9 +580,17 @@ function onKeydown(event: KeyboardEvent): void {
     emit('close')
     return
   }
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+  if (!(event.ctrlKey || event.metaKey)) return
+  const key = event.key.toLowerCase()
+  if (key === 'z') {
     event.preventDefault()
-    undo()
+    if (event.shiftKey) redo()
+    else undo()
+    return
+  }
+  if (key === 'y') {
+    event.preventDefault()
+    redo()
   }
 }
 
@@ -444,7 +642,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
       @click.self="emit('close')"
     >
       <figure class="image-preview__frame">
-        <!-- 标注工具条：画笔 / 矩形 / 箭头 + 三色 + 撤销 / 清空 -->
+        <!-- 标注工具条：画笔 / 矩形 / 箭头 / 橡皮擦 / 移动 + 三色 + 撤销 / 前进 / 清空 -->
         <div class="image-editor__toolbar" role="toolbar" aria-label="图片标注">
           <button
             v-for="item in TOOLS"
@@ -489,6 +687,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
           <button
             type="button"
             class="image-editor__tool"
+            :disabled="!canRedo"
+            title="前进（Ctrl+Shift+Z）"
+            @click="redo"
+          >
+            <NeumorphismIcon name="redo" size="xs" />
+            前进
+          </button>
+          <button
+            type="button"
+            class="image-editor__tool"
             :disabled="!canUndo"
             title="清空标注"
             @click="clearAll"
@@ -505,6 +713,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             :class="{
               'image-editor__canvas--fit': scale === 0,
               'image-editor__canvas--move': tool === 'move',
+              'image-editor__canvas--eraser': tool === 'eraser',
             }"
             :style="
               scale > 0
@@ -703,6 +912,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   &:active {
     cursor: grabbing;
   }
+}
+
+/* 「橡皮擦」工具：cell 光标（与画笔的十字区分开） */
+.image-editor__canvas--eraser {
+  cursor: cell;
 }
 
 .image-editor__failed {
