@@ -7,13 +7,14 @@
  * 是 Agent 的内部过程，由 messages.ts 的 `visibleBlocks` 在进渲染前过滤掉，
  * 这里不再提供折叠视图（数据仍保留在消息里，协议不变）。
  */
-import { onBeforeUnmount, ref, watch, watchEffect } from 'vue'
+import { ref, watchEffect } from 'vue'
 import { NeumorphismIcon } from '@echolab-auto/ui-frame'
 import type { Block } from '../api/types'
 import { formatBytes } from '../utils/format'
 import { attachmentUrl } from '../api/http'
 import { session } from '../stores/session'
 import { cachedPlaintext, decryptFailure, primeDecrypt } from '../stores/e2ee'
+import ImagePreview from './ImagePreview.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -60,23 +61,12 @@ function failureOfEncrypted(): string | undefined {
  *
  * 为什么不用 `<a target="_blank">` 看原图：桌面壳（Tauri）与 APK 的 WebView 里
  * 新窗口不可靠（可能什么都打不开，或把用户带走）。预览留在应用内，一个浮层
- * 搞定；浮层底部仍给「下载原图」链接。 */
+ * 搞定（`ImagePreview`：带画笔 / 矩形 / 箭头标注，可下载编辑后的图）。 */
 const previewOpen = ref(false)
 
 function closePreview(): void {
   previewOpen.value = false
 }
-
-function onPreviewKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape') closePreview()
-}
-
-watch(previewOpen, open => {
-  if (open) window.addEventListener('keydown', onPreviewKeydown)
-  else window.removeEventListener('keydown', onPreviewKeydown)
-})
-
-onBeforeUnmount(() => window.removeEventListener('keydown', onPreviewKeydown))
 </script>
 
 <template>
@@ -109,31 +99,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onPreviewKeydown))
     >
       <img :src="attachmentUrl(block.url)" :alt="block.name" loading="lazy" />
     </button>
-    <Teleport to="body">
-      <div
-        v-if="previewOpen"
-        class="image-preview"
-        role="dialog"
-        aria-modal="true"
-        :aria-label="block.name"
-        @click.self="closePreview"
-      >
-        <figure class="image-preview__frame">
-          <img class="image-preview__img" :src="attachmentUrl(block.url)" :alt="block.name" />
-          <figcaption class="image-preview__bar">
-            <span class="image-preview__name">{{ block.name }}</span>
-            <a
-              class="image-preview__download"
-              :href="attachmentUrl(block.url)"
-              :download="block.name"
-              target="_blank"
-              rel="noreferrer"
-            >下载原图</a>
-            <button type="button" class="image-preview__close" @click="closePreview">关闭</button>
-          </figcaption>
-        </figure>
-      </div>
-    </Teleport>
+    <ImagePreview
+      v-if="previewOpen"
+      :src="attachmentUrl(block.url)"
+      :name="block.name"
+      @close="closePreview"
+    />
   </template>
 
   <!-- 其他附件：文件卡片（名字 + MIME + 体积，点击下载） -->
@@ -211,75 +182,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onPreviewKeydown))
     max-width: 100%;
     max-height: 360px;
     object-fit: contain;
-  }
-}
-
-// 应用内大图预览：深色遮罩 + 居中图 + 一行工具条（文件名 / 下载原图 / 关闭）
-.image-preview {
-  position: fixed;
-  inset: 0;
-  z-index: var(--nm-z-overlay);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  background-color: var(--nm-overlay-bg);
-  cursor: zoom-out;
-}
-
-.image-preview__frame {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  max-width: min(960px, 100%);
-  max-height: 100%;
-  margin: 0;
-  cursor: default;
-}
-
-.image-preview__img {
-  display: block;
-  max-width: 100%;
-  max-height: calc(100vh - 140px);
-  margin: 0 auto;
-  object-fit: contain;
-  border-radius: var(--nm-border-radius-sm);
-  background-color: var(--nm-surface-color);
-}
-
-.image-preview__bar {
-  display: flex;
-  align-items: center;
-  gap: var(--et-gap-inline);
-  padding: 8px 12px;
-  border-radius: var(--nm-border-radius-sm);
-  background-color: var(--nm-surface-color);
-  color: var(--nm-text-primary);
-  font-size: var(--nm-font-sm);
-}
-
-.image-preview__name {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.image-preview__download,
-.image-preview__close {
-  flex: none;
-  padding: 4px 10px;
-  border: 1px solid var(--nm-border-color);
-  border-radius: var(--nm-border-radius-full);
-  background-color: transparent;
-  color: var(--nm-text-primary);
-  font-size: var(--nm-font-xs);
-  text-decoration: none;
-  cursor: pointer;
-
-  &:hover {
-    color: var(--nm-accent-text);
   }
 }
 

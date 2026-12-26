@@ -38,6 +38,7 @@ import {
 import { session } from '../stores/session'
 import { formatBytes } from '../utils/format'
 import MentionSuggest from './MentionSuggest.vue'
+import ImagePreview from './ImagePreview.vue'
 
 const props = defineProps<{ connected: boolean }>()
 
@@ -244,11 +245,11 @@ function onFileChange(event: Event): void {
  * 用 reactive 包一层再入数组：Vue 3 的 ref 数组只会代理"通过数组访问"的那次读取，
  * 直接改裸对象不会触发更新——上传完成的状态必须能驱动 UI 从 Spinner 变成附件块。
  */
-async function uploadFile(file: File): Promise<void> {
+async function uploadFile(file: File): Promise<boolean> {
   const channel = currentChannel.value
   if (channel === null) {
     emit('error', '请先选择一个频道')
-    return
+    return false
   }
   const item = reactive<PendingAttachment>({
     key: `att-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
@@ -272,12 +273,14 @@ async function uploadFile(file: File): Promise<void> {
     }
     item.attachmentId = result.attachment.id
     item.size = result.attachment.size
+    return true
   } catch (cause) {
     // 失败即移除占位：留在列表里会让人以为"再点一次发送就行"
     pending.value = pending.value.filter(entry => entry.key !== item.key)
     releasePreview(item)
     // 服务端 {code,message} 的 message 原样展示
     toast.addToast({ message: errorMessage(cause), type: 'error' })
+    return false
   } finally {
     item.uploading = false
   }
@@ -335,6 +338,28 @@ function openPreview(item: PendingAttachment): void {
 
 function closePreview(): void {
   previewItem.value = null
+}
+
+/** 编辑后的文件名：扩展名统一换成 .png（canvas.toBlob 一律出 PNG）。 */
+function editedName(original: string): string {
+  const dot = original.lastIndexOf('.')
+  const stem = dot > 0 ? original.slice(0, dot) : original
+  return `${stem}.png`
+}
+
+/**
+ * 预览里点了「完成」：把编辑后的图当成一张新的待发附件。
+ *
+ * 顺序有讲究：先等新图上传成功，再删旧的（删旧会把服务端那份也删掉）。
+ * 新图上传失败时旧的那张还在，不会把用户截的图弄丢。
+ */
+async function applyEditedImage(blob: Blob): Promise<void> {
+  const previous = previewItem.value
+  if (previous === null) return
+  const file = new File([blob], editedName(previous.name), { type: 'image/png' })
+  previewItem.value = null
+  const ok = await uploadFile(file)
+  if (ok) removeAttachment(previous)
 }
 
 function onPreviewKeydown(event: KeyboardEvent): void {
@@ -709,32 +734,15 @@ function toggleVoice(): void {
         </template>
       </div>
 
-      <!-- 待发图片的大图预览（与消息里 BlockView 的浮层同一套） -->
-      <Teleport to="body">
-        <div
-          v-if="previewItem !== null"
-          class="image-preview"
-          role="dialog"
-          aria-modal="true"
-          :aria-label="previewItem.name"
-          @click.self="closePreview"
-        >
-          <figure class="image-preview__frame">
-            <img class="image-preview__img" :src="previewItem.previewUrl ?? ''" :alt="previewItem.name" />
-            <figcaption class="image-preview__bar">
-              <span class="image-preview__name">{{ previewItem.name }}</span>
-              <a
-                class="image-preview__download"
-                :href="previewItem.previewUrl ?? ''"
-                :download="previewItem.name"
-                target="_blank"
-                rel="noreferrer"
-              >下载</a>
-              <button type="button" class="image-preview__close" @click="closePreview">关闭</button>
-            </figcaption>
-          </figure>
-        </div>
-      </Teleport>
+      <!-- 待发图片的大图预览（带画笔 / 矩形 / 箭头标注；「完成」= 换成编辑后的图） -->
+      <ImagePreview
+        v-if="previewItem !== null"
+        :src="previewItem.previewUrl ?? ''"
+        :name="previewItem.name"
+        apply-label="完成"
+        @close="closePreview"
+        @apply="applyEditedImage"
+      />
 
       <input ref="fileInputRef" type="file" class="composer-bar__file" multiple @change="onFileChange" />
 
@@ -1047,75 +1055,6 @@ function toggleVoice(): void {
   top: -6px;
   right: -6px;
   border-radius: 50% !important;
-}
-
-/* 待发图片的大图预览（与 BlockView 的 image-preview 同一套样式） */
-.image-preview {
-  position: fixed;
-  inset: 0;
-  z-index: var(--nm-z-overlay);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  background-color: var(--nm-overlay-bg);
-  cursor: zoom-out;
-}
-
-.image-preview__frame {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  max-width: min(960px, 100%);
-  max-height: 100%;
-  margin: 0;
-  cursor: default;
-}
-
-.image-preview__img {
-  display: block;
-  max-width: 100%;
-  max-height: calc(100vh - 140px);
-  margin: 0 auto;
-  object-fit: contain;
-  border-radius: var(--nm-border-radius-sm);
-  background-color: var(--nm-surface-color);
-}
-
-.image-preview__bar {
-  display: flex;
-  align-items: center;
-  gap: var(--et-gap-inline);
-  padding: 8px 12px;
-  border-radius: var(--nm-border-radius-sm);
-  background-color: var(--nm-surface-color);
-  color: var(--nm-text-primary);
-  font-size: var(--nm-font-sm);
-}
-
-.image-preview__name {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.image-preview__download,
-.image-preview__close {
-  flex: none;
-  padding: 4px 10px;
-  border: 1px solid var(--nm-border-color);
-  border-radius: var(--nm-border-radius-full);
-  background-color: transparent;
-  color: var(--nm-text-primary);
-  font-size: var(--nm-font-xs);
-  text-decoration: none;
-  cursor: pointer;
-
-  &:hover {
-    color: var(--nm-accent-text);
-  }
 }
 
 .attachment-chip__name {
