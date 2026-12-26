@@ -19,10 +19,15 @@
  * ## 缩放
  *
  * `scale` = 显示像素 / 图片像素（1 = 原始大小）。初始 `scale = 0` 表示 "还没
- * 量过"：这时 canvas 走 CSS 的 max-width / max-height（老行为），量一次它的
- * 显示宽度就得到「适应窗口」的 `fitScale`，然后改成显式宽高。
- * 滚轮（以指针为锚点）、底栏的 − / + / 适应 都改它；放大后 stage 出现滚动条，
- * 也可以切到「移动」工具直接拖。
+ * 量过"：这时 canvas 走 CSS 的 max-width / max-height（老行为），量一次
+ * stage 的可用尺寸就得到「适应窗口」的 `fitScale`（**上限 1**：小图不放大），
+ * 然后改成显式宽高。
+ *
+ * 滚轮（以指针为锚点）——包括触摸板双指滑动（普通 wheel，delta 很小）与
+ * 触摸板捏合（Chrome/Safari 的 ctrl+wheel；Safari/WKWebView 另走
+ * gesturestart / gesturechange）——、底栏的 − / + / 还原 都改它；
+ * 放大后 stage 出现滚动条，也可以切到「移动」工具直接拖。
+ * 不在「适应窗口」时底栏才出现「还原」按钮（图片大小不正常时才给返回入口）。
  *
  * ## 两种出路
  *
@@ -135,7 +140,7 @@ const zoomPercent = computed<string>(() =>
   scale.value > 0 ? `${Math.round(scale.value * 100)}%` : ''
 )
 const atFit = computed<boolean>(
-  () => fitScale.value > 0 && Math.abs(scale.value - fitScale.value) < 1e-4
+  () => fitScale.value === 0 || Math.abs(scale.value - fitScale.value) < 1e-4
 )
 
 function clamp01(value: number): number {
@@ -246,15 +251,72 @@ function zoomBy(factor: number): void {
   void zoomAt(scale.value * factor, rect.left + rect.width / 2, rect.top + rect.height / 2)
 }
 
-/** 滚轮：向上（deltaY<0）放大。指数换成倍率，触控板的细碎 delta 也顺滑。 */
+/**
+ * 滚轮：向上（deltaY<0）放大。
+ *
+ * 两个来源的 delta 量级差很多：
+ * - 鼠标滚轮：一格 deltaY ≈ 100（deltaMode 可能是「行」= 1）；
+ * - 触摸板双指滑动：每个事件 1~10，一秒几十个（deltaMode = 0 像素）。
+ *
+ * 所以先按 deltaMode 归一成像素，再指数换算成倍率（小 delta 累加也顺滑）。
+ * 触摸板捏合在 Chrome / Safari 里是 ctrl+wheel（delta 极小），灵敏度单独给高。
+ */
 function onWheel(event: WheelEvent): void {
   if (image === null) return
   event.preventDefault()
-  const factor = Math.exp(-event.deltaY * 0.0015)
+  const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 300 : 1
+  const delta = event.deltaY * unit
+  const k = event.ctrlKey ? 0.01 : 0.0025
+  const factor = Math.exp(-delta * k)
   void zoomAt(scale.value * factor, event.clientX, event.clientY)
 }
 
-/** 回到「适应窗口」：scale 回 fitScale，滚动条归零。 */
+/**
+ * Safari / WKWebView 的触摸板捏合不走 ctrl+wheel，而是 GestureEvent
+ * （gesturestart → gesturechange…→ gestureend，`scale` 是相对 gesturestart 的倍数）。
+ * 这里按 gesturestart 时的比例做基准，免得多帧连乘越滚越大。
+ */
+let gestureStartScale = 0
+
+function onGestureStart(): void {
+  gestureStartScale = scale.value
+  if (gestureStartScale <= 0) gestureStartScale = fitScale.value
+}
+
+function onGestureChange(event: Event): void {
+  if (image === null) return
+  const e = event as Event & { scale?: number; clientX?: number; clientY?: number }
+  const k = typeof e.scale === 'number' && e.scale > 0 ? e.scale : 1
+  if (gestureStartScale <= 0) gestureStartScale = scale.value
+  const stage = stageRef.value
+  const rect = stage?.getBoundingClientRect()
+  const cx = typeof e.clientX === 'number' && e.clientX > 0 ? e.clientX : (rect?.left ?? 0) + (rect?.width ?? 0) / 2
+  const cy = typeof e.clientY === 'number' && e.clientY > 0 ? e.clientY : (rect?.top ?? 0) + (rect?.height ?? 0) / 2
+  void zoomAt(gestureStartScale * k, cx, cy)
+}
+
+function onGestureEnd(): void {
+  gestureStartScale = 0
+}
+
+/**
+ * 重新量「适应窗口」的 scale：用 stage 的可用尺寸（canvas 在 scale===0 时
+ * 走 CSS 的 max-width / max-height 自适应，两者量出来一样）。
+ *
+ * fitScale 封顶 1——小图（比如 200×200 的表情）适应窗口不该被放大成糊掉的大图，
+ * 那才算「图片大小不正常」。
+ */
+function recomputeFit(): void {
+  const stage = stageRef.value
+  if (stage === null || naturalW.value === 0 || naturalH.value === 0) return
+  const fit = Math.min(1, stage.clientWidth / naturalW.value, stage.clientHeight / naturalH.value)
+  if (fit <= 0) return
+  const wasFit = atFit.value || scale.value === 0
+  fitScale.value = fit
+  if (wasFit) scale.value = fit
+}
+
+/** 回到「适应窗口」（还原）：scale 回 fitScale，滚动条归零。 */
 function resetZoom(): void {
   scale.value = fitScale.value
   const stage = stageRef.value
@@ -591,8 +653,17 @@ function onKeydown(event: KeyboardEvent): void {
   if (key === 'y') {
     event.preventDefault()
     redo()
+    return
+  }
+  if (key === '0') {
+    // Ctrl/Cmd+0：还原（适应窗口）
+    event.preventDefault()
+    resetZoom()
   }
 }
+
+/** 窗口 / 容器尺寸变了（窗口缩放、手机转屏）→ 重新量适应尺寸 */
+let fitObserver: ResizeObserver | null = null
 
 onMounted(() => {
   window.addEventListener('keydown', onKeydown)
@@ -608,28 +679,27 @@ onMounted(() => {
     }
     redraw()
     // scale 还是 0 → canvas 走 CSS 的 max-width/max-height（「适应窗口」的尺寸）。
-    // 量一次它的显示宽度，就得到 fitScale；之后 scale 变成显式的 px 宽高。
-    void nextTick(() => {
-      const el = canvasRef.value
-      if (el === null || img.naturalWidth === 0 || img.naturalHeight === 0) return
-      // 取宽、高两个方向里更"紧"的那个（只按宽度算的话，竖图会因取整多出
-      // 1~2px 的滚动条）
-      const fit = Math.min(
-        el.clientWidth / img.naturalWidth,
-        el.clientHeight / img.naturalHeight,
-      )
-      if (fit <= 0) return
-      fitScale.value = fit
-      scale.value = fit
-    })
+    // 量一次 stage 的可用尺寸就得到 fitScale；之后 scale 变成显式的 px 宽高。
+    void nextTick(() => recomputeFit())
   }
   img.onerror = () => {
     failed.value = true
   }
   img.src = props.src
+
+  // 容器尺寸变化：atFit 时跟着重新适应；用户已经缩放过就不动 scale，只更新 fit
+  const stage = stageRef.value
+  if (stage !== null && typeof ResizeObserver !== 'undefined') {
+    fitObserver = new ResizeObserver(() => recomputeFit())
+    fitObserver.observe(stage)
+  }
 })
 
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
+  fitObserver?.disconnect()
+  fitObserver = null
+})
 </script>
 
 <template>
@@ -640,6 +710,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
       aria-modal="true"
       :aria-label="name"
       @click.self="emit('close')"
+      @wheel="onWheel"
+      @gesturestart.prevent="onGestureStart"
+      @gesturechange.prevent="onGestureChange"
+      @gestureend.prevent="onGestureEnd"
     >
       <figure class="image-preview__frame">
         <!-- 标注工具条：画笔 / 矩形 / 箭头 / 橡皮擦 / 移动 + 三色 + 撤销 / 前进 / 清空 -->
@@ -706,7 +780,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
           </button>
         </div>
 
-        <div ref="stageRef" class="image-editor__stage" @wheel="onWheel">
+        <div ref="stageRef" class="image-editor__stage">
           <canvas
             ref="canvasRef"
             class="image-editor__canvas"
@@ -753,13 +827,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
               <NeumorphismIcon name="zoom-in" size="xs" />
             </button>
             <button
+              v-if="!atFit"
               type="button"
               class="image-editor__zoom-btn image-editor__zoom-btn--text"
-              :disabled="atFit"
-              title="适应窗口"
+              title="还原到适应窗口（Ctrl+0）"
               @click="resetZoom"
             >
-              适应
+              还原
             </button>
           </span>
 
