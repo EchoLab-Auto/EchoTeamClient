@@ -196,6 +196,7 @@ export function useOrgAdmin(toast: ToastSink) {
   // ─────────────────────────── 新建子组织 ───────────────────────────
 
   const newName = ref('')
+  const newDescription = ref('')
   const newParent = ref('')
   const creating = ref(false)
   const draftError = ref('')
@@ -223,10 +224,12 @@ export function useOrgAdmin(toast: ToastSink) {
     try {
       const created = await createTeam({
         name,
+        description: newDescription.value.trim() || undefined,
         // 没选上级 → 挂到组织下面
         parent_id: newParent.value === '' ? orgTeamId.value : newParent.value,
       })
       newName.value = ''
+      newDescription.value = ''
       await reload()
       selectedId.value = created.id
       // 建完把上级展开，否则新子组织藏在折叠节点里看不见
@@ -677,6 +680,7 @@ export function useOrgAdmin(toast: ToastSink) {
     membersLoading,
     loadSelectedMembers,
     newName,
+    newDescription,
     newParent,
     creating,
     draftError,

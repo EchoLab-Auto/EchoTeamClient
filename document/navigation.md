@@ -43,6 +43,7 @@ link: ["overlay-stack | 覆盖层与返回栈"]
 - 分组**只改展示**：可见性仍由 `visible_channels` / `isChannelVisible` 决定，组织结构不是权限边界。
 - 手机 `MobileShell` 的「频道」筛选页签复用同一份 `channelTreeRows`（子组织头 `.team-head`）；「全部 / 未读 / 单聊」仍是平铺。
 - 侧栏底部（「我」那一行上面）有常驻的「组织设置」入口（`sidebar__org-settings`，`network` 图标）→ 打开 `TeamManageModal`：组织名称 / 描述、子组织树、负责人、成员、用户组。手机端走「组织」tab → 组织结构 → 详情页（`OrgManagePage`）。
+- 创建是「先点再填」：树下方一行虚线按钮「添加子组织」（用户组 tab 是「添加用户组」）→ 右栏切成创建表单（名称 / 描述 / 上级组织，默认挂在当前选中的节点下）→ 创建 / 取消。不再在树里常驻输入框（`newTeamOpen` / `newGroupOpen` 两个开关）。
 
 ### 成员栏折叠
 

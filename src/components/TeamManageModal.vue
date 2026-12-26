@@ -91,6 +91,7 @@ const {
   membersLoading,
   loadSelectedMembers,
   newName,
+  newDescription,
   newParent,
   creating,
   draftError,
@@ -138,12 +139,63 @@ const {
   runDelete,
 } = useOrgAdmin(toast)
 
+/**
+ * 「添加」是先点按钮、再填表：点左边树下的「添加子组织」，右栏切成创建表单。
+ *
+ * 之前是树底下常驻一个输入框 + 下拉 + 创建按钮（先输入再点创建）。改成
+ * 先点再填，是因为常驻表单会让"看结构"和"创建"挤在同一栏里，而且新建
+ * 入口不显眼、容易被当成筛选项。
+ */
+const newTeamOpen = ref(false)
+const newGroupOpen = ref(false)
+
+function openNewTeam(): void {
+  draftError.value = ''
+  newName.value = ''
+  newDescription.value = ''
+  // 默认挂到当前选中的子组织下面（没选 = 组织）
+  newParent.value = selected.value?.id ?? orgTeamId.value ?? ''
+  newTeamOpen.value = true
+}
+
+function cancelNewTeam(): void {
+  newTeamOpen.value = false
+  draftError.value = ''
+  newName.value = ''
+  newDescription.value = ''
+}
+
+async function createTeamNow(): Promise<void> {
+  await submitCreate()
+  if (draftError.value === '') newTeamOpen.value = false
+}
+
+function openNewGroup(): void {
+  groupDraftError.value = ''
+  newGroupName.value = ''
+  newGroupOpen.value = true
+}
+
+function cancelNewGroup(): void {
+  newGroupOpen.value = false
+  groupDraftError.value = ''
+  newGroupName.value = ''
+}
+
+async function createGroupNow(): Promise<void> {
+  await submitCreateGroup()
+  if (groupDraftError.value === '') newGroupOpen.value = false
+}
+
 watch(
   () => props.modelValue,
   isOpen => {
     if (isOpen) {
       draftError.value = ''
       newName.value = ''
+      newDescription.value = ''
+      newTeamOpen.value = false
+      newGroupOpen.value = false
       // 默认挂在组织下面（组织只有一个，子组织都挂在它下面）
       newParent.value = orgTeamId.value ?? ''
       void reload()
@@ -193,7 +245,7 @@ watch(
             class="org__node"
             :class="{ 'org__node--active': node.team.id === selectedId }"
             :style="{ paddingLeft: `${8 + node.depth * 16}px` }"
-            @click="selectedId = node.team.id"
+            @click="selectedId = node.team.id; newTeamOpen = false"
           >
             <button
               v-if="(childrenOf.get(node.team.id) ?? []).length > 0"
@@ -216,35 +268,82 @@ watch(
           </li>
         </ul>
 
-        <div v-if="canManage" class="org__create">
-          <NeumorphismInput
-            v-model="newName"
-            :size="34"
-            placeholder="新子组织名"
-            @keydown.enter="submitCreate"
-          />
-          <NeumorphismSelect
-            v-model="newParent"
-            :size="34"
-            :options="parentOptions"
-            aria-label="建在哪个组织下面"
-          />
-          <NeumorphismButton
-            variant="primary"
-            :size="34"
-            :loading="creating"
-            :disabled="creating"
-            @click="submitCreate"
-          >
-            创建
-          </NeumorphismButton>
-        </div>
-        <p v-if="draftError" class="org__error">{{ draftError }}</p>
+        <button
+          v-if="canManage"
+          type="button"
+          class="org__add"
+          :class="{ 'org__add--active': newTeamOpen }"
+          @click="openNewTeam"
+        >
+          <NeumorphismIcon name="plus" size="xs" />
+          添加子组织
+        </button>
       </aside>
 
       <!-- ─── 右：详情 ─── -->
       <section class="org__detail" aria-label="子组织详情">
-        <p v-if="selected === null" class="org__hint">
+        <!-- 添加子组织：先点「添加子组织」，再在这里填信息 -->
+        <template v-if="newTeamOpen">
+          <header class="org__detail-head">
+            <h3 class="org__detail-title">添加子组织</h3>
+          </header>
+
+          <div class="org__section">
+            <div class="org__field">
+              <span class="org__label">名称</span>
+              <NeumorphismInput
+                v-model="newName"
+                :size="34"
+                placeholder="例如：前端组"
+                @keydown.enter="createTeamNow"
+              />
+            </div>
+            <div class="org__field">
+              <span class="org__label">描述</span>
+              <NeumorphismInput
+                v-model="newDescription"
+                :size="34"
+                placeholder="这个子组织负责什么"
+              />
+            </div>
+            <div class="org__field">
+              <span class="org__label">上级组织</span>
+              <NeumorphismSelect
+                v-model="newParent"
+                :size="34"
+                :options="parentOptions"
+                aria-label="建在哪个组织下面"
+              />
+            </div>
+            <p class="org__note">
+              上级组织选谁，这个子组织就挂在谁下面；默认是刚选中的那一个。
+            </p>
+
+            <NeumorphismAlert
+              v-if="draftError"
+              type="error"
+              title="创建失败"
+              :message="draftError"
+              :closable="false"
+            />
+            <div class="org__actions">
+              <NeumorphismButton
+                variant="primary"
+                :size="34"
+                :loading="creating"
+                :disabled="creating"
+                @click="createTeamNow"
+              >
+                创建
+              </NeumorphismButton>
+              <NeumorphismButton variant="ghost" :size="34" :disabled="creating" @click="cancelNewTeam">
+                取消
+              </NeumorphismButton>
+            </div>
+          </div>
+        </template>
+
+        <p v-else-if="selected === null" class="org__hint">
           从左边选一个子组织查看详情；或者直接建一个新的。
         </p>
 
@@ -423,7 +522,7 @@ watch(
               :key="group.id"
               class="org__node"
               :class="{ 'org__node--active': group.id === selectedGroupId }"
-              @click="selectedGroupId = group.id"
+              @click="selectedGroupId = group.id; newGroupOpen = false"
             >
               <span class="org__node-name">{{ group.name }}</span>
               <NeumorphismTag v-if="group.member_count > 0" variant="info" :size="10" rounded>
@@ -432,28 +531,64 @@ watch(
             </li>
           </ul>
 
-          <div v-if="canManage" class="org__create">
-            <NeumorphismInput
-              v-model="newGroupName"
-              :size="34"
-              placeholder="新用户组名"
-              @keydown.enter="submitCreateGroup"
-            />
-            <NeumorphismButton
-              variant="primary"
-              :size="34"
-              :loading="creatingGroup"
-              :disabled="creatingGroup"
-              @click="submitCreateGroup"
-            >
-              创建
-            </NeumorphismButton>
-          </div>
-          <p v-if="groupDraftError" class="org__error">{{ groupDraftError }}</p>
+          <button
+            v-if="canManage"
+            type="button"
+            class="org__add"
+            :class="{ 'org__add--active': newGroupOpen }"
+            @click="openNewGroup"
+          >
+            <NeumorphismIcon name="plus" size="xs" />
+            添加用户组
+          </button>
         </aside>
 
         <section class="org__detail" aria-label="用户组详情">
-          <p v-if="selectedGroup === null" class="org__hint">
+          <!-- 添加用户组：先点「添加用户组」，再在这里填信息 -->
+          <template v-if="newGroupOpen">
+            <header class="org__detail-head">
+              <h3 class="org__detail-title">添加用户组</h3>
+            </header>
+
+            <div class="org__section">
+              <div class="org__field">
+                <span class="org__label">名称</span>
+                <NeumorphismInput
+                  v-model="newGroupName"
+                  :size="34"
+                  placeholder="例如：值班组"
+                  @keydown.enter="createGroupNow"
+                />
+              </div>
+              <p class="org__note">
+                用户组是<strong>跨部门</strong>的一批人——用于批量授权或通知，与子组织的层级无关。
+              </p>
+
+              <NeumorphismAlert
+                v-if="groupDraftError"
+                type="error"
+                title="创建失败"
+                :message="groupDraftError"
+                :closable="false"
+              />
+              <div class="org__actions">
+                <NeumorphismButton
+                  variant="primary"
+                  :size="34"
+                  :loading="creatingGroup"
+                  :disabled="creatingGroup"
+                  @click="createGroupNow"
+                >
+                  创建
+                </NeumorphismButton>
+                <NeumorphismButton variant="ghost" :size="34" :disabled="creatingGroup" @click="cancelNewGroup">
+                  取消
+                </NeumorphismButton>
+              </div>
+            </div>
+          </template>
+
+          <p v-else-if="selectedGroup === null" class="org__hint">
             从左边选一个用户组查看详情；或者直接建一个新的。
           </p>
 
@@ -692,12 +827,35 @@ watch(
   white-space: nowrap;
 }
 
-.org__create {
+/* 「添加子组织」：树下方的一行按钮（以前这里是常驻的输入框 + 下拉 + 创建）。
+   先点它 → 右栏切成创建表单。虚线框让它读起来像"往树里加一个节点"。 */
+.org__add {
+  appearance: none;
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   gap: var(--et-gap-tight);
-  padding-top: var(--et-gap-tight);
-  border-top: 1px solid var(--nm-shadow-dark);
+  width: 100%;
+  flex: none;
+  min-height: 32px;
+  padding: 0 var(--et-pad-row);
+  border: 1px dashed var(--nm-shadow-dark);
+  border-radius: var(--nm-border-radius-sm);
+  background: transparent;
+  color: var(--nm-text-secondary);
+  font-size: var(--nm-font-xs);
+  cursor: pointer;
+  transition:
+    color var(--nm-transition-fast),
+    background-color var(--nm-transition-fast),
+    border-color var(--nm-transition-fast);
+
+  &:hover,
+  &--active {
+    color: var(--nm-color-primary, #6b8afd);
+    border-color: currentColor;
+    background-color: color-mix(in srgb, var(--nm-color-primary, #6b8afd) 8%, transparent);
+  }
 }
 
 /* ─── 右：详情 ─── */
