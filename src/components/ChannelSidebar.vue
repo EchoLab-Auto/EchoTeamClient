@@ -20,6 +20,7 @@ import {
 import { useTheme } from '@echolab-auto/ui-frame/composables/useTheme'
 import type { Channel } from '../api/types'
 import ChannelSettingsModal from './ChannelSettingsModal.vue'
+import TeamManageModal from './TeamManageModal.vue'
 import {
   channelTitle,
   dmChannels,
@@ -55,6 +56,9 @@ const channelRows = computed<ChannelTreeRow[]>(() =>
  * 侧栏的任何状态——传进去的只是一个 `Channel`。
  */
 const settingsTarget = ref<Channel | null>(null)
+
+/** 组织设置弹窗（组织名 / 描述、子组织树、负责人、成员、用户组） */
+const showOrgSettings = ref(false)
 
 const emit = defineEmits<{
   (e: 'new-channel', kind?: 'dm'): void
@@ -236,6 +240,20 @@ function channelHint(channel: Channel): string {
       </div>
     </nav>
 
+    <!-- 组织设置：侧栏最下方的常驻入口。点开就是「组织架构」那套页面
+         （组织名称与描述、子组织树、负责人、成员、用户组）—— 桌面端除了
+         成员栏里那颗小图标，这里是唯一明显的入口。 -->
+    <button
+      type="button"
+      class="sidebar__org-settings"
+      aria-label="组织设置"
+      title="组织设置：组织名称与描述、子组织、成员、用户组"
+      @click="showOrgSettings = true"
+    >
+      <NeumorphismIcon name="network" size="xs" />
+      <span class="sidebar__org-settings-label">组织设置</span>
+    </button>
+
     <footer class="sidebar__me">
       <NeumorphismAvatar :initials="initialsOf(me?.display_name ?? '我')" :size="30" shape="circle" />
       <div class="sidebar__me-text">
@@ -269,6 +287,7 @@ function channelHint(channel: Channel): string {
       :channel="settingsTarget"
       @update:model-value="value => { if (!value) settingsTarget = null }"
     />
+    <TeamManageModal v-model="showOrgSettings" />
   </aside>
 </template>
 
@@ -529,6 +548,43 @@ function channelHint(channel: Channel): string {
   color: var(--nm-text-on-primary);
   background-color: var(--nm-color-error);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--nm-color-error) 40%, transparent);
+}
+
+/* 组织设置：侧栏底部的常驻入口（在「我」那一行上面）。
+   样式向频道行看齐：同宽、同圆角、同 hover——它也是可点的一行，
+   只是不参与未读/选中的那套状态。 */
+.sidebar__org-settings {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: var(--et-gap-inline);
+  width: 100%;
+  flex: none;
+  min-height: 30px;
+  padding: 0 var(--et-pad-row);
+  border-radius: var(--nm-border-radius-sm);
+  color: var(--nm-text-secondary);
+  font-size: var(--nm-font-sm);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--nm-transition-fast),
+    color var(--nm-transition-fast);
+
+  &:hover {
+    color: var(--nm-text-primary);
+    background-color: color-mix(in srgb, var(--nm-shadow-ambient-md) 70%, transparent);
+  }
+}
+
+.sidebar__org-settings-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sidebar__me {

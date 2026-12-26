@@ -42,6 +42,7 @@ link: ["overlay-stack | 覆盖层与返回栈"]
 - 单聊（dm）不进这棵树，仍是下方单独一组。
 - 分组**只改展示**：可见性仍由 `visible_channels` / `isChannelVisible` 决定，组织结构不是权限边界。
 - 手机 `MobileShell` 的「频道」筛选页签复用同一份 `channelTreeRows`（子组织头 `.team-head`）；「全部 / 未读 / 单聊」仍是平铺。
+- 侧栏底部（「我」那一行上面）有常驻的「组织设置」入口（`sidebar__org-settings`，`network` 图标）→ 打开 `TeamManageModal`：组织名称 / 描述、子组织树、负责人、成员、用户组。手机端走「组织」tab → 组织结构 → 详情页（`OrgManagePage`）。
 
 ### 成员栏折叠
 
