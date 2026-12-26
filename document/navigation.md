@@ -24,10 +24,9 @@ link: ["overlay-stack | 覆盖层与返回栈"]
 ## 桌面：三栏常驻（成员栏可折叠）
 
 `ChannelSidebar`（频道列表）｜`main`（`MessageList` + `ComposerBar`）｜`MemberPanel`（成员）。
-顶栏从左到右：频道名 / topic ｜ 语音 / 视频按钮（仅 `callState.current === null` 时出现）｜ Agent 在线数 ｜ `ConnectionBadge` ｜ 竖线 ｜ `.shell__top-actions`（搜索、成员栏开关）。
-`.shell__top-actions` 是顶栏最右端**独立的一组**（`gap: --et-gap-inline` 8px，左侧 `--et-gap-block` 12px + 1px 竖线与状态信息分开，右边缘贴 `--et-pad-panel` 12px）：搜索 `search` 图标、成员栏开关 `shell__members-toggle`（`aria-pressed` = 成员栏是否展开）。
-手机（≤768px）不用这组的桌面位置：`order` 把它们摆回「返回 / 频道名 / 搜索 / 连接点 / 成员」的老顺序（见 `@media (max-width: 768px)` 里的 `.shell__top-actions` / `.shell__conn` / `.shell__top > .shell__members-toggle`）。
-### 左侧栏：组织 → 子组织 → 频道 的分组
+顶栏从左到右：频道名 / topic ｜ 语音 / 视频按钮（仅 `callState.current === null` 时出现）｜（移动端：搜索、成员抽屉按钮）｜ Agent 在线数 ｜ `ConnectionBadge`。
+桌面端的「搜索」与「成员栏开关」**不在顶栏**：它们是主栏最右端的竖排工具条 `.shell__rail`（`.shell__main` 是 flex row，左列 `.shell__main-col` 放 banner / 审批 / 消息流 / 输入区，右列就是这条 44px 窄列：按钮 32 + 右侧 12 呼吸）。两颗按钮**纵向**排列（`flex-direction: column`，间距 `--et-gap-block` 12px，顶部 `--et-pad-panel` 12px），占的是自己的列 → 不压消息、不盖滚动条。成员按钮 `shell__members-toggle`（`aria-pressed` = 成员栏是否展开）就在这条里；`role="toolbar" aria-orientation="vertical"`。
+手机（≤768px）不渲染 `.shell__rail`：搜索按钮（32px）与成员抽屉按钮（40px）仍在顶栏里，DOM 顺序即「返回 / 频道名 / 搜索 / 连接点 / 成员」。
 
 > 用词统一为：**组织 → 子组织 → 频道**。数据层仍用 `Team` / `team_id` 这两个名字（服务端字段，不改），界面上不再出现「团队」「根组织」这些叫法。
 
@@ -56,9 +55,8 @@ link: ["overlay-stack | 覆盖层与返回栈"]
 
 - 折叠：`.shell__body--members-collapsed` → 第三列 `--et-members-col: 0px`，`.member-panel` 不显示；
   消息区吃掉这 296px（中间档 240px）。
-- 入口：顶栏最右端 `.shell__top-actions` 里的成员按钮 `shell__members-toggle`（`aria-pressed` = 成员栏是否展开），
+- 入口：主栏右列竖排工具条 `.shell__rail` 里的成员按钮 `shell__members-toggle`（`aria-pressed` = 成员栏是否展开），
   或成员栏头部的折叠按钮（`MemberPanel` 的 `collapse` 事件 → 同一份状态）。
-- 移动端不参与：那一档的成员栏本来就是抽屉，`isMobile` 为真时类名不加、折叠按钮不渲染。
 
 ### 成员行与 Agent 卡片的私聊入口
 

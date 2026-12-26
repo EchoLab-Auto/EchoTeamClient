@@ -991,43 +991,23 @@ onBeforeUnmount(() => {
       >
         视频
       </NeumorphismButton>
+      <!--
+        移动端：搜索入口留在顶栏（桌面端是内容区右上角的竖排工具条 .shell__rail）。
+        手机上没有成员栏可折叠，那颗 40px 的成员抽屉按钮在下面（conn 之后）。
+      -->
+      <NeumorphismButton
+        v-if="isMobile"
+        variant="ghost"
+        shape="square"
+        :size="32"
+        title="搜索消息"
+        aria-label="搜索消息"
+        @click="openSearch"
+      >
+        <NeumorphismIcon name="search" size="sm" />
+      </NeumorphismButton>
       <span class="shell__agents">{{ onlineAgents }} 个 Agent 在线</span>
       <ConnectionBadge class="shell__conn" :state="connection" />
-      <!--
-        顶栏最右端独立的一组：搜索 / 成员栏开关。
-        左边那条竖线把它们和前面的「在线数 + 连接状态」隔开——前面是状态信息，
-        这里是页面操作，不同类的东西不挤在同一个团里（也顺手把它们从
-        「语音 / 视频」旁边解放出来）。
-      -->
-      <div class="shell__top-actions">
-        <NeumorphismButton
-          variant="ghost"
-          shape="square"
-          :size="32"
-          title="搜索消息"
-          aria-label="搜索消息"
-          @click="openSearch"
-        >
-          <NeumorphismIcon name="search" size="sm" />
-        </NeumorphismButton>
-        <!--
-          桌面端：折叠 / 展开右侧成员栏。`pressed` 表示「成员栏当前是否展开」
-          （aria-pressed 也跟着走）。移动端的成员入口是下面那个抽屉按钮。
-        -->
-        <NeumorphismButton
-          v-if="!isMobile"
-          class="shell__members-toggle"
-          variant="ghost"
-          shape="square"
-          :size="32"
-          :pressed="!memberPanelCollapsed"
-          :title="memberPanelCollapsed ? '展开成员栏' : '折叠成员栏'"
-          :aria-label="memberPanelCollapsed ? '展开成员栏' : '折叠成员栏'"
-          @click="toggleMemberPanel"
-        >
-          <NeumorphismIcon name="users" size="sm" />
-        </NeumorphismButton>
-      </div>
       <!-- 移动端聊天页：打开成员列表。桌面端三栏常驻，不需要这个入口。 -->
       <NeumorphismButton
         v-if="isMobile"
@@ -1088,43 +1068,87 @@ onBeforeUnmount(() => {
         class="shell__main"
         :class="{ 'shell__main--mobile': isMobile }"
       >
-        <NeumorphismAlert
-          v-if="banner"
-          class="shell__banner"
-          :type="banner.type"
-          :title="banner.title"
-          :message="banner.message"
-          closable
-          @close="banner = null"
-        />
-
-
-        <!-- 待审批卡片：压在消息流上方，因为它是"阻塞 wait"的——Agent 停在这里等回答 -->
-        <section v-if="pendingApprovals.length > 0" class="shell__approvals" aria-label="待审批的工具调用">
-          <span class="shell__approvals-title">
-            <NeumorphismIcon name="warning" size="xs" />
-            有 {{ pendingApprovals.length }} 个工具调用在等待你的决定
-          </span>
-          <ApprovalCard
-            v-for="approval in pendingApprovals"
-            :key="approval.id"
-            :approval="approval"
-            :agent-name="nameOf(approval.agent_id)"
-            :decider-name="nameOf(approval.decided_by)"
-            :busy="isDeciding(approval.id)"
-            @decide="(approved: boolean, note?: string) => handleDecide(approval.id, approved, note)"
+        <!--
+          主栏的左列：banner / 审批 / 消息流 / 输入区（原来直接挂在 <main> 上）。
+          拆出来是为了给桌面端的竖排工具条 .shell__rail 让出一条固定的窄列——
+          工具条不压在消息上，滚动条也不会被它盖住。
+        -->
+        <div class="shell__main-col">
+          <NeumorphismAlert
+            v-if="banner"
+            class="shell__banner"
+            :type="banner.type"
+            :title="banner.title"
+            :message="banner.message"
+            closable
+            @close="banner = null"
           />
-        </section>
 
-        <template v-if="currentChannel">
-          <MessageList :channel-id="currentChannel.id" />
-          <ComposerBar :connected="connected" @error="showBanner('error', '发送提示', $event)" />
-        </template>
-        <div v-else class="shell__placeholder">
-          <NeumorphismEmpty
-            description="还没有可用的频道。点左下角「组织设置」新建一个频道，然后 @ 一下 Agent。"
-            :size="110"
-          />
+          <!-- 待审批卡片：压在消息流上方，因为它是"阻塞 wait"的——Agent 停在这里等回答 -->
+          <section v-if="pendingApprovals.length > 0" class="shell__approvals" aria-label="待审批的工具调用">
+            <span class="shell__approvals-title">
+              <NeumorphismIcon name="warning" size="xs" />
+              有 {{ pendingApprovals.length }} 个工具调用在等待你的决定
+            </span>
+            <ApprovalCard
+              v-for="approval in pendingApprovals"
+              :key="approval.id"
+              :approval="approval"
+              :agent-name="nameOf(approval.agent_id)"
+              :decider-name="nameOf(approval.decided_by)"
+              :busy="isDeciding(approval.id)"
+              @decide="(approved: boolean, note?: string) => handleDecide(approval.id, approved, note)"
+            />
+          </section>
+
+          <template v-if="currentChannel">
+            <MessageList :channel-id="currentChannel.id" />
+            <ComposerBar :connected="connected" @error="showBanner('error', '发送提示', $event)" />
+          </template>
+          <div v-else class="shell__placeholder">
+            <NeumorphismEmpty
+              description="还没有可用的频道。点左下角「组织设置」新建一个频道，然后 @ 一下 Agent。"
+              :size="110"
+            />
+          </div>
+        </div>
+
+        <!--
+          桌面端：主栏最右端的竖排工具条（搜索 / 成员栏开关）。
+          独立于顶栏、独立成列：两颗按钮上下排列，占一条 44px 的窄列（按钮 32 +
+          右侧 12 呼吸），不随消息滚动，也不压住消息内容。
+          移动端不渲染（那两颗在顶栏里，见 <header>）。
+        -->
+        <div
+          v-if="!isMobile"
+          class="shell__rail"
+          role="toolbar"
+          aria-label="搜索与成员栏"
+          aria-orientation="vertical"
+        >
+          <NeumorphismButton
+            variant="ghost"
+            shape="square"
+            :size="32"
+            title="搜索消息"
+            aria-label="搜索消息"
+            @click="openSearch"
+          >
+            <NeumorphismIcon name="search" size="sm" />
+          </NeumorphismButton>
+          <!-- `pressed` 表示「成员栏当前是否展开」（aria-pressed 也跟着走）。 -->
+          <NeumorphismButton
+            class="shell__members-toggle"
+            variant="ghost"
+            shape="square"
+            :size="32"
+            :pressed="!memberPanelCollapsed"
+            :title="memberPanelCollapsed ? '展开成员栏' : '折叠成员栏'"
+            :aria-label="memberPanelCollapsed ? '展开成员栏' : '折叠成员栏'"
+            @click="toggleMemberPanel"
+          >
+            <NeumorphismIcon name="users" size="sm" />
+          </NeumorphismButton>
         </div>
       </main>
 
@@ -1293,19 +1317,22 @@ onBeforeUnmount(() => {
 }
 
 /*
- * 顶栏最右端的一组工具按钮（搜索 / 成员栏开关）。
+ * 主栏最右端的竖排工具条（桌面端：搜索 / 成员栏开关）。
  *
- * 和左边的在线数、连接状态之间隔一条竖线（.shell__channel 那条的分隔线同款）：
- * 前者是状态信息，这里是页面操作。两颗按钮自己用 --et-gap-inline（8）靠紧，
- * 是「同一组」；与状态信息之间用 --et-gap-block（12）+ 竖线拉开，是「不同组」。
+ * 不进顶栏，也不浮在消息上：它是 .shell__main（flex row）里的独立一列，
+ * 只占自己的 44px（按钮 32 + 右侧 12 呼吸 = --et-pad-panel）——消息列
+ * 让出这条窄列，滚动条、气泡都不会被它盖住。
+ * 两颗按钮上下排列（纵向），间距 --et-gap-block（12）：它们是两件独立
+ * 的事，不是分段控件，所以不贴在一起。
+ * 顶部留 12（--et-pad-panel），与消息列的第一条内容线齐平。
  */
-.shell__top-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--et-gap-inline);
+.shell__rail {
   flex: none;
-  padding-left: var(--et-gap-block);
-  border-left: 1px solid var(--nm-shadow-dark);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--et-gap-block);
+  padding: var(--et-pad-panel) var(--et-pad-panel) 0 0;
 }
 
 .shell__body {
@@ -1353,7 +1380,7 @@ onBeforeUnmount(() => {
   --et-content-max: 1000px;
 
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   min-height: 0;
   min-width: 0;
   /*
@@ -1366,6 +1393,18 @@ onBeforeUnmount(() => {
   box-shadow:
     inset 2px 2px 6px var(--nm-shadow-dark),
     inset -1px -1px 4px var(--nm-shadow-light);
+}
+
+/*
+ * 主栏的左列（占满余下宽度）：banner / 审批 / 消息流 / 输入区。
+ * 它自己仍是竖向 flex——和拆出 .shell__rail 之前的 .shell__main 一模一样。
+ */
+.shell__main-col {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 // 系统消息区（banner / 更新条 / 审批区）共用同一条竖骨架线 x=12，
@@ -1515,23 +1554,6 @@ onBeforeUnmount(() => {
   .shell__conn {
     padding: 0;
     min-width: 0;
-    order: 2;
-  }
-
-  /*
-   * 移动端顶栏顺序保持原样：返回 / 频道名 / 搜索 / 连接点 / 成员。
-   * 桌面端「搜索 + 成员栏开关」在最右端独立成组（DOM 里排在连接状态之后），
-   * 手机上没有成员栏可折叠（那是个抽屉，入口是下面那颗 40px 的按钮），
-   * 用 order 把它们摆回原位，免得连接点跑到搜索前面去。
-   */
-  .shell__top-actions {
-    order: 1;
-    padding-left: 0;
-    border-left: 0;
-  }
-
-  .shell__top > .shell__members-toggle {
-    order: 3;
   }
 
   /*
