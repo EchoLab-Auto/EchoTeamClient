@@ -41,7 +41,7 @@ import {
 } from '../api/http'
 import type { AgentStatusSummary, Member, Role } from '../api/types'
 import { channelState, upsertMember } from '../stores/channels'
-import { session } from '../stores/session'
+import { isAdminRole, session } from '../stores/session'
 import { initialsOf } from '../utils/format'
 import { writeClipboardText } from '../utils/clipboard'
 
@@ -58,7 +58,7 @@ const open = computed({
 
 const me = computed(() => session.me)
 const isOwner = computed(() => me.value?.role === 'owner')
-const canManage = computed(() => me.value?.role === 'owner' || me.value?.role === 'admin')
+const canManage = computed(() => isAdminRole(me.value?.role))
 
 const members = computed<Member[]>(() => channelState.members)
 

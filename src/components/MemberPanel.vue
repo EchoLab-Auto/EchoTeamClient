@@ -26,7 +26,7 @@ import {
 import { changePassword, errorMessage } from '../api/http'
 import type { AgentCapabilities, Channel, Member } from '../api/types'
 import { agentActivityOf, membersOfChannel } from '../stores/channels'
-import { session } from '../stores/session'
+import { isAdminRole, session } from '../stores/session'
 import { initialsOf } from '../utils/format'
 import MemberManageModal from './MemberManageModal.vue'
 import TeamManageModal from './TeamManageModal.vue'
@@ -99,7 +99,7 @@ function activeTasksOf(member: Member): number {
 // ─────────────────────────── 成员管理入口 ───────────────────────────
 
 const me = computed(() => session.me)
-const canManageMembers = computed(() => me.value?.role === 'owner' || me.value?.role === 'admin')
+const canManageMembers = computed(() => isAdminRole(me.value?.role))
 const showManage = ref(false)
 /** 组织架构弹窗（子组织树）。 */
 const showTeams = ref(false)

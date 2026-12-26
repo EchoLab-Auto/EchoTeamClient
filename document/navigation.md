@@ -43,7 +43,8 @@ link: ["overlay-stack | 覆盖层与返回栈"]
 - 分组**只改展示**：可见性仍由 `visible_channels` / `isChannelVisible` 决定，组织结构不是权限边界。
 - 手机 `MobileShell` 的「频道」筛选页签复用同一份 `channelTreeRows`（子组织头 `.team-head`）；「全部 / 未读 / 单聊」仍是平铺。
 - 侧栏底部（「我」那一行上面）有常驻的「组织设置」入口（`sidebar__org-settings`，`network` 图标）→ 打开 `TeamManageModal`：组织名称 / 描述、子组织树、负责人、成员、用户组。手机端走「组织」tab → 组织结构 → 详情页（`OrgManagePage`）。
-- 创建是「先点再填」：树下方一行虚线按钮「添加子组织」（用户组 tab 是「添加用户组」）→ 右栏切成创建表单（名称 / 描述 / 上级组织，默认挂在当前选中的节点下）→ 创建 / 取消。不再在树里常驻输入框（`newTeamOpen` / `newGroupOpen` 两个开关）。
+- **新建频道在组织设置里**（侧栏顶部那颗「新建频道」按钮已去掉）：子组织树的「添加子组织」下面一行「新建频道」（`canCreateChannel = role !== 'guest'`）→ 打开 `NewChannelModal` → 建完 `PATCH /api/channels/{id}` 把 `team_id` 设成当前选中的子组织（私聊不挂）→ `channel-created` 事件经 `ChannelSidebar` 转给 `AppShell.handleChannelCreated`（并入列表、订阅、切过去）。侧栏的搜索按钮并进了页头那一行（`sidebar__search`，28px），原本和「新建频道」共占的 `sidebar__actions` 行已删。
+- 创建是「先点再填」：树下方一行虚线按钮「添加子组织」（用户组 tab 是「添加用户组」）→ 右栏切成创建表单（名称 / 描述 / 上级组织，默认挂在当前选中的节点下）→ 创建 / 取消。不再在树里常驻输入框（`newTeamOpen` / `newGroupOpen` / `newChannelOpen` 三个开关）。
 
 ### 成员栏折叠
 
@@ -139,4 +140,4 @@ graph LR
 
 ## 没有频道的空态
 
-`currentChannel === null` → `main` 显示 `NeumorphismEmpty`：「还没有可用的频道。点左侧「新建频道」创建一个，然后 @ 一下 Agent。」
+`currentChannel === null` → `main` 显示 `NeumorphismEmpty`：「还没有可用的频道。点左下角「组织设置」新建一个频道，然后 @ 一下 Agent。」

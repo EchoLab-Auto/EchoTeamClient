@@ -38,11 +38,20 @@ import {
   NeumorphismTag,
   useToast,
 } from '@echolab-auto/ui-frame'
+import { errorMessage, updateChannel } from '../api/http'
+import type { Channel } from '../api/types'
 import { useOrgAdmin } from '../composables/useOrgAdmin'
+import { upsertChannel } from '../stores/channels'
+import { session } from '../stores/session'
 import { initialsOf } from '../utils/format'
+import NewChannelModal from './NewChannelModal.vue'
 
 const props = defineProps<{ modelValue: boolean }>()
-const emit = defineEmits<{ (e: 'update:modelValue', value: boolean): void }>()
+const emit = defineEmits<{
+  (e: 'update:modelValue', value: boolean): void
+  /** 在这里新建的频道（已挂到选中的子组织下）→ 交给宿主并入列表并切过去 */
+  (e: 'channel-created', channel: Channel): void
+}>()
 
 const toast = useToast({ maxCount: 4 })
 
@@ -187,6 +196,43 @@ async function createGroupNow(): Promise<void> {
   if (groupDraftError.value === '') newGroupOpen.value = false
 }
 
+// ─────────────────────────── 新建频道 ───────────────────────────
+//
+// 「新建频道」的入口搬到了这里（侧栏那颗按钮已去掉）：频道按「组织 → 子组织 →
+// 频道」挂在某个子组织下面，所以它的创建属于组织设置的一部分。
+//
+// 建频道直接复用 `NewChannelModal`（类型 / 成员 / 加密那一整套都还在）。
+// 建完把 `team_id` 补成当前选中的子组织——服务端的建频道接口不收 team_id，
+// 只能建完再 PATCH 一次（同 `ChannelSettingsModal` 改归属的路子）。
+
+/** 访客不能建频道（服务端 `Capability::CreateChannel`）；成员可以。 */
+const canCreateChannel = computed<boolean>(() => session.me?.role !== 'guest')
+
+const newChannelOpen = ref(false)
+
+async function onChannelCreated(channel: Channel): Promise<void> {
+  newChannelOpen.value = false
+  let created = channel
+  const target = selected.value
+  // 私聊不是组织里的频道，不挂 team_id（侧栏的树也按 kind !== 'dm' 过滤）
+  if (target !== null && channel.kind !== 'dm') {
+    try {
+      created = await updateChannel(channel.id, { team_id: target.id })
+    } catch (cause) {
+      toast.addToast({
+        message: `频道已创建，但挂到「${target.name}」失败：${errorMessage(cause)}`,
+        type: 'error',
+      })
+    }
+  }
+  // 先写进 store：WS 的 `channel_changed` 可能已经把"还没挂子组织"的那份塞进来了，
+  // 宿主那边看到"已存在"就会跳过 upsert —— 这里补一次，保证树里立刻归到选中的
+  // 子组织下面（随后的第二个 `channel_changed` 帧带的就是更新后的一份）。
+  upsertChannel(created)
+  emit('channel-created', created)
+  open.value = false
+}
+
 watch(
   () => props.modelValue,
   isOpen => {
@@ -196,6 +242,7 @@ watch(
       newDescription.value = ''
       newTeamOpen.value = false
       newGroupOpen.value = false
+      newChannelOpen.value = false
       // 默认挂在组织下面（组织只有一个，子组织都挂在它下面）
       newParent.value = orgTeamId.value ?? ''
       void reload()
@@ -234,8 +281,8 @@ watch(
         <p v-else-if="loading && teams.length === 0" class="org__hint">加载中…</p>
 
         <p v-else-if="teams.length === 0" class="org__hint">
-          还没有子组织。用左下的输入框建第一个——子组织是组织的一层，成员可以
-          同时属于多个子组织。
+          还没有子组织。点下面的「添加子组织」建第一个——子组织是组织的一层，
+          成员可以同时属于多个子组织。
         </p>
 
         <ul v-else class="org__tree-list">
@@ -277,6 +324,16 @@ watch(
         >
           <NeumorphismIcon name="plus" size="xs" />
           添加子组织
+        </button>
+        <button
+          v-if="canCreateChannel"
+          type="button"
+          class="org__add"
+          title="新建的频道会挂在当前选中的子组织下面"
+          @click="newChannelOpen = true"
+        >
+          <NeumorphismIcon name="plus" size="xs" />
+          新建频道
         </button>
       </aside>
 
@@ -728,6 +785,9 @@ watch(
   >
     <p class="org__confirm">{{ deleteWarning }}</p>
   </NeumorphismModal>
+
+  <!-- 新建频道：复用主弹窗那套（类型 / 成员 / 加密） -->
+  <NewChannelModal v-model="newChannelOpen" initial-kind="public" @created="onChannelCreated" />
 </template>
 
 <style scoped lang="scss">
@@ -980,12 +1040,6 @@ watch(
 
 .org__note--inline {
   font-size: var(--nm-font-xs);
-}
-
-.org__error {
-  margin: 0;
-  font-size: var(--nm-font-xs);
-  color: var(--nm-color-error, #d1534b);
 }
 
 .org__confirm {

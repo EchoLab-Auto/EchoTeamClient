@@ -51,8 +51,6 @@ interface MessageUiState {
   editingId: string | null
   /** 正在查看的线程根消息 id；null = 线程面板关闭 */
   threadRootId: string | null
-  /** 搜索命中需要短暂高亮的消息 id（AppShell 负责滚动与闪烁） */
-  highlightId: string | null
   /** 线程根消息 id → 已知回复数（"查看线程 (N)" 用） */
   replyCount: Record<string, number>
   /**
@@ -78,7 +76,6 @@ export const messageUi = reactive<MessageUiState>({
   replyTo: null,
   editingId: null,
   threadRootId: null,
-  highlightId: null,
   replyCount: {},
   actionsOpenId: null,
 })
@@ -119,11 +116,6 @@ export function openThread(rootMessageId: string): void {
 
 export function closeThread(): void {
   messageUi.threadRootId = null
-}
-
-/** 搜索命中后短暂高亮：给 AppShell 的滚动逻辑用，2.4s 后由 UI 自动清掉。 */
-export function flashMessage(messageId: string | null): void {
-  messageUi.highlightId = messageId
 }
 
 export function replyCountOf(messageId: string): number {
@@ -420,7 +412,6 @@ export function resetMessages(): void {
   messageUi.replyTo = null
   messageUi.editingId = null
   messageUi.threadRootId = null
-  messageUi.highlightId = null
   messageUi.replyCount = {}
   countedReplies.clear()
 }

@@ -85,10 +85,17 @@ export interface ChannelTreeNode {
   channelCount: number
 }
 
-/** `parent_id → 子组织`（按 position、created_at 排，与组织管理页一致）。 */
-const childrenByParent = computed<Map<string | null, TeamView[]>>(() => {
+// ─────────────────────────── 纯函数（侧栏与组织管理共用） ───────────────────────────
+
+/**
+ * `parent_id → 子节点`，同级按 position、created_at 排。
+ *
+ * 侧栏（这里）与组织管理（`useOrgAdmin`）各要一份同样的分组——放一个纯函数，
+ * 免得一边改了排序、另一边没改（两边显示的顺序就对不上了）。
+ */
+export function groupTeamsByParent(teams: TeamView[]): Map<string | null, TeamView[]> {
   const map = new Map<string | null, TeamView[]>()
-  for (const team of teamState.teams) {
+  for (const team of teams) {
     const key = team.parent_id
     const bucket = map.get(key)
     if (bucket === undefined) map.set(key, [team])
@@ -98,7 +105,23 @@ const childrenByParent = computed<Map<string | null, TeamView[]>>(() => {
     bucket.sort((a, b) => a.position - b.position || a.created_at - b.created_at)
   }
   return map
-})
+}
+
+/**
+ * 组织：`parent_id === null` 里最早创建的那一个（多个时按 created_at、position 取第一）。
+ *
+ * 数据里没有「组织」标记，所以只能这么认；一个都没有时返回 `null`（侧栏顶部
+ * 退回显示工作区，组织管理里就没有"不可删"的那个节点）。
+ */
+export function resolveOrgTeam(teams: TeamView[]): TeamView | null {
+  const tops = teams.filter(team => team.parent_id === null)
+  if (tops.length === 0) return null
+  return [...tops].sort((a, b) => a.created_at - b.created_at || a.position - b.position)[0] ?? null
+}
+
+const childrenByParent = computed<Map<string | null, TeamView[]>>(() =>
+  groupTeamsByParent(teamState.teams)
+)
 
 /** 子组织 id → 直属频道（保持侧栏的频道顺序：置顶 → 最近消息时间 → 名字）。 */
 const channelsByTeam = computed<Map<string, Channel[]>>(() => {
@@ -121,11 +144,7 @@ const channelsByTeam = computed<Map<string, Channel[]>>(() => {
  * 数据里没有「组织」标记，所以「有多个没有上级的子组织」时取最早创建的那个；
  * 一个都没有时是 `null`（侧栏顶部退回显示工作区，树形分组也回到普通样子）。
  */
-export const orgTeam = computed<TeamView | null>(() => {
-  const tops = teamState.teams.filter(team => team.parent_id === null)
-  if (tops.length === 0) return null
-  return [...tops].sort((a, b) => a.created_at - b.created_at || a.position - b.position)[0] ?? null
-})
+export const orgTeam = computed<TeamView | null>(() => resolveOrgTeam(teamState.teams))
 
 /** 子组织树（只含「子树里有频道」的：空子组织在侧栏里只是噪音）。 */
 export const channelTree = computed<ChannelTreeNode[]>(() => {

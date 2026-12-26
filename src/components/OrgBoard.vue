@@ -54,7 +54,8 @@ import {
 } from '../api/http'
 import type { AgentStatusSummary, GroupView, Member, TeamView } from '../api/types'
 import { agentMembers, humanMembers, setAgentActivity, upsertMember } from '../stores/channels'
-import { session } from '../stores/session'
+import { isAdminRole, session } from '../stores/session'
+import { groupTeamsByParent } from '../stores/teams'
 import { initialsOf } from '../utils/format'
 import { writeClipboardText } from '../utils/clipboard'
 import OrgManagePage from './OrgManagePage.vue'
@@ -72,7 +73,7 @@ const BOARD_TABS: Array<{ key: BoardTab; label: string }> = [
 
 const me = computed(() => session.me)
 /** 写操作的权限闸门。服务端仍会再校验一次——这里只用来"别让人点了才被拒"。 */
-const canManage = computed(() => me.value?.role === 'owner' || me.value?.role === 'admin')
+const canManage = computed(() => isAdminRole(me.value?.role))
 const workspaceName = computed(() => session.workspace?.name ?? 'EchoTeam')
 
 // ─────────────────────────── 数据 ───────────────────────────
@@ -124,26 +125,27 @@ interface FlatTeam {
   team: TeamView
   depth: number
 }
-const flatTeams = computed<FlatTeam[]>(() => {
-  const byParent = new Map<string, TeamView[]>()
-  for (const team of teams.value) {
-    const key = team.parent_id ?? ''
-    const list = byParent.get(key) ?? []
-    list.push(team)
-    byParent.set(key, list)
-  }
-  for (const list of byParent.values()) list.sort((a, b) => a.position - b.position)
+
+/** 分组（同级排序）与侧栏 / 组织管理同一个纯函数 `groupTeamsByParent`。 */
+const teamsByParent = computed(() => groupTeamsByParent(teams.value))
+
+/**
+ * 拍平成带 depth 的数组。`collapsed` 传 `null` = 不折叠（概览里那份全展开）。
+ * 深度上限 8 是防御环：数据坏了也不该把页面卡死。
+ */
+function flattenTeams(collapsed: Set<string> | null): FlatTeam[] {
   const out: FlatTeam[] = []
-  const walk = (parentId: string, depth: number): void => {
-    for (const team of byParent.get(parentId) ?? []) {
+  const walk = (parentId: string | null, depth: number): void => {
+    for (const team of teamsByParent.value.get(parentId) ?? []) {
       out.push({ team, depth })
-      // 防御环：数据坏了也不该把页面卡死
-      if (depth < 8) walk(team.id, depth + 1)
+      if (depth < 8 && (collapsed === null || !collapsed.has(team.id))) walk(team.id, depth + 1)
     }
   }
-  walk('', 0)
+  walk(null, 0)
   return out
-})
+}
+
+const flatTeams = computed<FlatTeam[]>(() => flattenTeams(null))
 
 function statusOf(member: Member): AgentStatusSummary | undefined {
   return agentStatus.value.find(item => item.member.id === member.id)
@@ -320,26 +322,8 @@ function toggleTeamCollapsed(teamId: string): void {
   collapsedTeams.value = next
 }
 
-/** 折叠后的子组织树（拍平 + 缩进，与 flatTeams 同一套走法） */
-const visibleTeams = computed<FlatTeam[]>(() => {
-  const byParent = new Map<string, TeamView[]>()
-  for (const team of teams.value) {
-    const key = team.parent_id ?? ''
-    const list = byParent.get(key) ?? []
-    list.push(team)
-    byParent.set(key, list)
-  }
-  for (const list of byParent.values()) list.sort((a, b) => a.position - b.position)
-  const out: FlatTeam[] = []
-  const walk = (parentId: string, depth: number): void => {
-    for (const team of byParent.get(parentId) ?? []) {
-      out.push({ team, depth })
-      if (depth < 8 && !collapsedTeams.value.has(team.id)) walk(team.id, depth + 1)
-    }
-  }
-  walk('', 0)
-  return out
-})
+/** 折叠后的子组织树（与 flatTeams 同一个 flattenTeams，只是带上折叠集） */
+const visibleTeams = computed<FlatTeam[]>(() => flattenTeams(collapsedTeams.value))
 
 /*
  * 从组织管理页退回列表（orgStack 清空）时刷新一次：在详情页里改过名字 / 成员数 /

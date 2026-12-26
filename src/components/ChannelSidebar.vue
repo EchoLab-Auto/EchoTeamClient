@@ -1,6 +1,9 @@
 <script setup lang="ts">
 /**
- * 左栏：工作区 + 搜索入口 + 频道列表 + "我"。
+ * 左栏：组织 + 搜索入口 + 频道列表 + "我"。
+ *
+ * 这里**没有**「新建频道」——它属于组织结构的范畴（频道挂在哪个子组织下），
+ * 入口统一在底部的「组织设置」（`TeamManageModal`）里；侧栏只负责"看"和"切"。
  *
  * 频道按 kind 分组用图标区分（公开=消息气泡 / 私有=锁 / 单聊=人），
  * 而不是给每行加一段文字标签——列表要能一眼扫过，标签会挤占名字宽度。
@@ -62,6 +65,8 @@ const showOrgSettings = ref(false)
 
 const emit = defineEmits<{
   (e: 'new-channel', kind?: 'dm'): void
+  /** 组织设置里新建了频道：交给 AppShell 统一接管（并入列表 / 订阅 / 切过去） */
+  (e: 'channel-created', channel: Channel): void
   /** 打开搜索：面板由 AppShell 挂（它才知道怎么切频道 + 高亮命中消息） */
   (e: 'search'): void
   /** 打开设置抽屉（工作区/审计/Webhook/通知/加密身份）：同样由 AppShell 挂 */
@@ -122,30 +127,20 @@ function channelHint(channel: Channel): string {
         <span class="sidebar__workspace-name">{{ orgName }}</span>
         <span class="sidebar__workspace-desc">{{ orgDesc }}</span>
       </div>
-    </header>
-
-    <div class="sidebar__actions">
+      <!-- 搜索：并进页头那一行。以前它和「新建频道」共占一整行（`sidebar__actions`），
+           频道的新建搬进组织设置后，那一行只剩一个按钮，白占 32px 高度。 -->
       <NeumorphismButton
-        class="sidebar__new"
-        variant="raised"
-        :size="32"
-        aria-label="新建频道"
-        @click="emit('new-channel')"
-      >
-        <NeumorphismIcon name="plus" size="sm" />
-        新建频道
-      </NeumorphismButton>
-      <NeumorphismButton
-        variant="raised"
+        class="sidebar__search"
+        variant="ghost"
         shape="square"
-        :size="32"
+        :size="28"
         aria-label="搜索消息"
         title="搜索消息"
         @click="emit('search')"
       >
         <NeumorphismIcon name="search" size="sm" />
       </NeumorphismButton>
-    </div>
+    </header>
 
     <nav class="sidebar__nav" aria-label="频道列表">
       <div class="sidebar__group">
@@ -287,7 +282,7 @@ function channelHint(channel: Channel): string {
       :channel="settingsTarget"
       @update:model-value="value => { if (!value) settingsTarget = null }"
     />
-    <TeamManageModal v-model="showOrgSettings" />
+    <TeamManageModal v-model="showOrgSettings" @channel-created="emit('channel-created', $event)" />
   </aside>
 </template>
 
@@ -324,6 +319,7 @@ function channelHint(channel: Channel): string {
 .sidebar__workspace-text {
   display: flex;
   flex-direction: column;
+  flex: 1;
   min-width: 0;
 }
 
@@ -344,17 +340,8 @@ function channelHint(channel: Channel): string {
   white-space: nowrap;
 }
 
-.sidebar__actions {
-  display: flex;
-  align-items: center;
-  gap: var(--et-gap-inline);
-  margin: 0 var(--et-pad-gutter);
-}
-
-.sidebar__new {
-  flex: 1;
-  min-width: 0;
-  justify-content: center;
+.sidebar__search {
+  flex: none;
 }
 
 .sidebar__nav {

@@ -47,7 +47,7 @@ graph LR
 |---|---|---|---|---|
 | 1 | 设置抽屉（桌面） | `showSettings` | 侧栏「设置」按钮（`@open-settings`） | ✕ / 遮罩 / 返回手势 |
 | 2 | 搜索抽屉 | `showSearch` | 顶栏搜索 / 侧栏搜索 / 手机首页搜索 → `openSearch()` | `closeSearch()`（同时清 `searchQuery` 与 `searchHits`） |
-| 3 | 新建频道弹窗 | `showNewChannel` | 侧栏「新建频道」、手机首页「＋」→ `startConversation(kind)` | v-model 置 false / 返回手势 |
+| 3 | 新建频道 / 发起私聊弹窗 | `showNewChannel` | 手机首页「＋」、侧栏「发起私聊」→ `startConversation(kind)`。桌面「新建频道」在组织设置里（`TeamManageModal` 自带一份 `NewChannelModal`，不进这个栈） | v-model 置 false / 返回手势 |
 | 4 | 编辑消息弹窗 | `messageUi.editingId`（computed `editOpen`） | `MessageRow`「编辑」→ `openEditor(id)` | `closeEditor()` |
 | 5 | 线程抽屉 | `messageUi.threadRootId`（computed `threadOpen`） | `MessageRow`「查看线程」→ `openThread(rootId)` | `closeThread()` |
 | 6 | 成员抽屉（手机聊天页） | `membersOpen` | 聊天页右上角「成员」 | 点遮罩 `membersOpen = false` / 返回手势 |

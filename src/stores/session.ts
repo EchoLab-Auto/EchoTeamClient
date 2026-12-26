@@ -12,12 +12,23 @@
 
 import { reactive } from 'vue'
 import * as http from '../api/http'
-import type { Member, ServerInfo, Workspace } from '../api/types'
+import type { Member, Role, ServerInfo, Workspace } from '../api/types'
 import { applySnapshot as applyChannelSnapshot, resetChannels } from './channels'
 import { resetMessages } from './messages'
 import { resetTeams } from './teams'
 
 export type SessionStatus = 'anonymous' | 'restoring' | 'authenticating' | 'authenticated'
+
+/**
+ * 管理角色（owner / admin）：能改工作区、管成员 / 频道 / 子组织 / 审计 / Webhook。
+ *
+ * 六处各写一遍 `role === 'owner' || role === 'admin'` 时，只要有一处漏了 admin
+ * 就是"管理员点不动"的 bug——收成一处。**服务端仍会再校验一次**：这里只用来
+ * "别让人点了才被拒"。
+ */
+export function isAdminRole(role: Role | null | undefined): boolean {
+  return role === 'owner' || role === 'admin'
+}
 
 interface SessionState {
   status: SessionStatus

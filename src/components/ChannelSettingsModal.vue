@@ -43,7 +43,7 @@ import {
 import type { Channel, ChannelGrantView, GroupView, TeamView } from '../api/types'
 import { channelState } from '../stores/channels'
 import { upsertChannel } from '../stores/channels'
-import { session } from '../stores/session'
+import { isAdminRole, session } from '../stores/session'
 import { setTeams } from '../stores/teams'
 
 const props = defineProps<{ modelValue: boolean; channel: Channel | null }>()
@@ -56,10 +56,7 @@ const open = computed({
   set: (value: boolean) => emit('update:modelValue', value),
 })
 
-const canManage = computed(() => {
-  const role = session.me?.role
-  return role === 'owner' || role === 'admin'
-})
+const canManage = computed(() => isAdminRole(session.me?.role))
 
 /**
  * 本地副本。

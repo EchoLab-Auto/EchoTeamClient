@@ -1528,18 +1528,6 @@ function stageShot(shot: Shot): void {
   gap: var(--et-gap-stack);
 }
 
-.list--audit {
-  gap: var(--et-gap-tight);
-  max-height: 360px;
-  overflow-y: auto;
-  padding: var(--et-pad-gutter);
-  border-radius: var(--nm-border-radius-sm);
-  box-shadow:
-    inset 1px 1px 4px var(--nm-shadow-dark),
-    inset -1px -1px 3px var(--nm-shadow-light);
-  scrollbar-width: thin;
-}
-
 /*
  * 行高固定 44：原来只有 padding 4/8，行高由内容撑（实测 44.8 / 36.8 / 33.6
  * 三种），列表里每一行都不一样高。固定 min-height 之后行与行才对得上，
@@ -1635,48 +1623,6 @@ function stageShot(shot: Shot): void {
   color: var(--nm-text-secondary);
   cursor: pointer;
   background-color: var(--nm-surface-color);
-}
-
-.audit-row {
-  display: flex;
-  flex-direction: column;
-  gap: var(--et-gap-tight);
-  padding: var(--et-gap-stack) var(--et-pad-row);
-  border-radius: var(--nm-border-radius-sm);
-}
-
-.audit-row__head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--et-gap-inline);
-}
-
-.audit-row__action {
-  font-size: var(--nm-font-xs);
-  font-weight: 600;
-  color: var(--nm-text-primary);
-  font-family: var(--nm-font-mono);
-}
-
-.audit-row__time {
-  font-size: var(--nm-font-xs);
-  color: var(--nm-text-disabled);
-  font-variant-numeric: tabular-nums;
-}
-
-.audit-row__sub {
-  font-size: var(--nm-font-xs);
-  color: var(--nm-text-secondary);
-}
-
-.audit-row__detail {
-  font-size: var(--nm-font-xs);
-  color: var(--nm-text-placeholder);
-  font-family: var(--nm-font-mono);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .secret {

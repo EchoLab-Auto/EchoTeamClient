@@ -47,7 +47,7 @@ import {
   setReplyTo,
   upsertMessage,
 } from '../stores/messages'
-import { session } from '../stores/session'
+import { isAdminRole, session } from '../stores/session'
 import { formatClock, formatFullTime, initialsOf } from '../utils/format'
 import BlockView from './BlockView.vue'
 
@@ -93,10 +93,7 @@ const delivery = computed(() => deliveryOf(props.message))
 const isDeleted = computed(() => props.message.state === 'deleted')
 
 /** 管理员可撤回他人消息（服务端允许，用于治理；见 http_channels.rs 的 recall_message）。 */
-const canModerate = computed(() => {
-  const role = session.me?.role
-  return role === 'owner' || role === 'admin'
-})
+const canModerate = computed(() => isAdminRole(session.me?.role))
 
 const canEdit = computed(() => isMine.value && props.message.state === 'final')
 const canRecall = computed(() => !isDeleted.value && (isMine.value || canModerate.value))

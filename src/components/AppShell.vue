@@ -61,7 +61,6 @@ import {
   clearReplyTo,
   closeEditor,
   closeThread,
-  flashMessage,
   messageState,
   messageUi,
   messagesOf,
@@ -680,8 +679,9 @@ function closeSearch(): void {
 /**
  * 选中一条命中：切频道 → 关抽屉 → 滚动到那条消息并闪一下。
  *
- * 高亮走 DOM 而不是把 highlightId 传进 MessageList（那个组件由别人维护），
- * 用 `data-message-id` 属性定位；class 由 MessageRow 自己的 scoped 样式定义。
+ * 高亮不走 store（以前有个 `messageUi.highlightId`，写了没人读，已删）而是
+ * 直接改 DOM：用 `data-message-id` 属性定位，加/摘 `chat-row--flash` /
+ * `system-row--flash`（class 由 MessageRow 自己的 scoped 样式定义）。
  */
 async function revealMessage(messageId: string): Promise<void> {
   // 两帧：一帧等 MessageList 的 channelId watcher 完成渲染，一帧等浏览器布局
@@ -710,7 +710,6 @@ interface SearchHitRef {
 function onSearchSelect(hit: SearchHitRef): void {
   setCurrentChannel(hit.message.channel_id)
   closeSearch()
-  flashMessage(hit.message.id)
   void revealMessage(hit.message.id)
 }
 
@@ -1050,6 +1049,7 @@ onBeforeUnmount(() => {
       <ChannelSidebar
         v-if="!isMobile"
         @new-channel="startConversation"
+        @channel-created="handleChannelCreated"
         @search="openSearch"
         @open-settings="showSettings = true"
       />
@@ -1114,7 +1114,7 @@ onBeforeUnmount(() => {
         </template>
         <div v-else class="shell__placeholder">
           <NeumorphismEmpty
-            description="还没有可用的频道。点左侧「新建频道」创建一个，然后 @ 一下 Agent。"
+            description="还没有可用的频道。点左下角「组织设置」新建一个频道，然后 @ 一下 Agent。"
             :size="110"
           />
         </div>

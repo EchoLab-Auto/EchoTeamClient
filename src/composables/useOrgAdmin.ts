@@ -41,8 +41,8 @@ import {
 } from '../api/http'
 import type { GroupView, Member, TeamView } from '../api/types'
 import { channelState } from '../stores/channels'
-import { session } from '../stores/session'
-import { setTeams } from '../stores/teams'
+import { isAdminRole, session } from '../stores/session'
+import { groupTeamsByParent, resolveOrgTeam, setTeams } from '../stores/teams'
 
 export interface ToastSink {
   addToast: (input: { message: string; type: 'success' | 'error' | 'warning' | 'info' }) => void
@@ -50,7 +50,7 @@ export interface ToastSink {
 
 export function useOrgAdmin(toast: ToastSink) {
   const me = computed(() => session.me)
-  const canManage = computed(() => me.value?.role === 'owner' || me.value?.role === 'admin')
+  const canManage = computed(() => isAdminRole(me.value?.role))
   /** 组织里全部成员（子组织成员的候选池）。 */
   const allMembers = computed<Member[]>(() => channelState.members)
 
@@ -61,34 +61,18 @@ export function useOrgAdmin(toast: ToastSink) {
   const loadError = ref('')
 
   /**
-   * 组织：子组织里没有上级的那一个（与侧栏 `stores/teams.orgTeam` 同一口径）。
+   * 组织：子组织里没有上级的那一个（与侧栏同一个纯函数 `resolveOrgTeam`）。
    * 层级是「组织 → 子组织 → 频道」：组织是顶层，下面是可堆叠的子组织。
    * 它不能删、不能改上级。
    */
-  const orgTeamId = computed<string | null>(() => {
-    const tops = teams.value.filter(team => team.parent_id === null)
-    if (tops.length === 0) return null
-    return [...tops].sort((a, b) => a.created_at - b.created_at || a.position - b.position)[0]?.id ?? null
-  })
+  const orgTeamId = computed<string | null>(() => resolveOrgTeam(teams.value)?.id ?? null)
 
   function isOrgTeam(id: string | null | undefined): boolean {
     return id != null && id === orgTeamId.value
   }
 
-  /** `id → 子组织`（已按 position 排好）。 */
-  const childrenOf = computed<Map<string | null, TeamView[]>>(() => {
-    const map = new Map<string | null, TeamView[]>()
-    for (const team of teams.value) {
-      const key = team.parent_id
-      const bucket = map.get(key)
-      if (bucket === undefined) map.set(key, [team])
-      else bucket.push(team)
-    }
-    for (const bucket of map.values()) {
-      bucket.sort((a, b) => a.position - b.position || a.created_at - b.created_at)
-    }
-    return map
-  })
+  /** `id → 子组织`（已按 position 排好；分组逻辑与侧栏共用 `groupTeamsByParent`）。 */
+  const childrenOf = computed<Map<string | null, TeamView[]>>(() => groupTeamsByParent(teams.value))
 
   /** 折叠的子组织 id。默认全展开——组织树通常不大，藏着反而要点开。 */
   const collapsed = ref<Set<string>>(new Set())
