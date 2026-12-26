@@ -60,6 +60,20 @@ export function useOrgAdmin(toast: ToastSink) {
   const loading = ref(false)
   const loadError = ref('')
 
+  /**
+   * 根组织：顶层团队里最早创建的那一个（与侧栏 `stores/teams.rootTeam`
+   * 同一口径）。它是组织本身，不是普通团队：不能删、不能改上级。
+   */
+  const rootTeamId = computed<string | null>(() => {
+    const tops = teams.value.filter(team => team.parent_id === null)
+    if (tops.length === 0) return null
+    return [...tops].sort((a, b) => a.created_at - b.created_at || a.position - b.position)[0]?.id ?? null
+  })
+
+  function isRootTeam(id: string | null | undefined): boolean {
+    return id != null && id === rootTeamId.value
+  }
+
   /** `id → 子团队`（已按 position 排好）。 */
   const childrenOf = computed<Map<string | null, TeamView[]>>(() => {
     const map = new Map<string | null, TeamView[]>()
@@ -147,6 +161,8 @@ export function useOrgAdmin(toast: ToastSink) {
       if (selectedId.value === null && teams.value.length > 0) {
         selectedId.value = teams.value[0]!.id
       }
+      // 新建团队的默认上级：根组织（根组织是唯一的顶层，不再建平级顶层团队）
+      if (newParent.value === '' && rootTeamId.value !== null) newParent.value = rootTeamId.value
     } catch (cause) {
       loadError.value = errorMessage(cause)
     } finally {
@@ -183,14 +199,16 @@ export function useOrgAdmin(toast: ToastSink) {
   const creating = ref(false)
   const draftError = ref('')
 
-  /** 「建在哪个团队下面」的候选：全部团队（顶层用空字符串表示）。 */
-  const parentOptions = computed(() => [
-    { label: '（顶层团队）', value: '' },
-    ...teams.value.map(team => ({
-      label: `${'　'.repeat(depthOf(team.id))}${team.name}`,
-      value: team.id,
-    })),
-  ])
+  /**
+   * 「建在哪个团队下面」的候选：全部团队。
+   *
+   * 不再有「顶层团队」这一项——根组织是唯一的顶层，新团队只能挂在某个
+   * 团队下面（不选时默认挂到根组织）。
+   */
+  const parentOptions = computed(() => teams.value.map(team => ({
+    label: `${'　'.repeat(depthOf(team.id))}${team.name}`,
+    value: team.id,
+  })))
 
   async function submitCreate(): Promise<void> {
     if (creating.value) return
@@ -204,7 +222,8 @@ export function useOrgAdmin(toast: ToastSink) {
     try {
       const created = await createTeam({
         name,
-        parent_id: newParent.value === '' ? null : newParent.value,
+        // 没选上级 → 挂到根组织下面（不建第二个顶层团队）
+        parent_id: newParent.value === '' ? rootTeamId.value : newParent.value,
       })
       newName.value = ''
       await reload()
@@ -299,29 +318,32 @@ export function useOrgAdmin(toast: ToastSink) {
     }
   }
 
-  /** 移动候选：排除自己与自己的全部后代（那些落点必然成环）。 */
+  /**
+   * 移动候选：排除自己与自己的全部后代（那些落点必然成环）。
+   *
+   * 根组织不能改上级（它没有上级）；其它团队也不能移成顶层——根组织是
+   * 唯一的顶层，所以候选里没有「顶层团队」这一项。
+   */
   const moveOptions = computed(() => {
     const team = selected.value
-    if (team === null) return [{ label: '（顶层团队）', value: '' }]
+    if (team === null || isRootTeam(team.id)) return []
     const banned = new Set<string>([team.id, ...descendantsOf(team.id)])
-    return [
-      { label: '（顶层团队）', value: '' },
-      ...teams.value
-        .filter(candidate => !banned.has(candidate.id))
-        .map(candidate => ({
-          label: `${'　'.repeat(depthOf(candidate.id))}${candidate.name}`,
-          value: candidate.id,
-        })),
-    ]
+    return teams.value
+      .filter(candidate => !banned.has(candidate.id))
+      .map(candidate => ({
+        label: `${'　'.repeat(depthOf(candidate.id))}${candidate.name}`,
+        value: candidate.id,
+      }))
   })
 
   async function moveTo(value: string | number | (string | number)[] | undefined): Promise<void> {
     const team = selected.value
-    if (team === null) return
+    if (team === null || isRootTeam(team.id)) return
     const parentId = typeof value === 'string' ? value : ''
+    if (parentId === '') return
     if ((team.parent_id ?? '') === parentId) return
     try {
-      await updateTeam(team.id, { parent_id: parentId === '' ? null : parentId })
+      await updateTeam(team.id, { parent_id: parentId })
       await reload()
       toast.addToast({ message: '已移动', type: 'success' })
     } catch (cause) {
@@ -594,6 +616,10 @@ export function useOrgAdmin(toast: ToastSink) {
   function askDelete(): void {
     const team = selected.value
     if (team === null) return
+    if (isRootTeam(team.id)) {
+      toast.addToast({ message: '根组织不能删除', type: 'error' })
+      return
+    }
     pendingDelete.value = team
     confirmingDelete.value = true
   }
@@ -634,6 +660,8 @@ export function useOrgAdmin(toast: ToastSink) {
     teams,
     loading,
     loadError,
+    rootTeamId,
+    isRootTeam,
     childrenOf,
     collapsed,
     toggleCollapsed,

@@ -78,6 +78,8 @@ const {
   teams,
   loading,
   loadError,
+  rootTeamId,
+  isRootTeam,
   childrenOf,
   collapsed,
   toggleCollapsed,
@@ -142,7 +144,8 @@ watch(
     if (isOpen) {
       draftError.value = ''
       newName.value = ''
-      newParent.value = ''
+      // 默认挂在根组织下面（根组织是唯一的顶层，不再建平级顶层团队）
+      newParent.value = rootTeamId.value ?? ''
       void reload()
       void loadSelectedMembers()
       void reloadGroups()
@@ -248,11 +251,14 @@ watch(
         <template v-else>
           <header class="org__detail-head">
             <h3 class="org__detail-title">{{ selected.name }}</h3>
-            <NeumorphismTag v-if="selected.parent_id === null" variant="primary" :size="10" rounded>
+            <NeumorphismTag v-if="isRootTeam(selected.id)" variant="primary" :size="10" rounded>
+              根组织
+            </NeumorphismTag>
+            <NeumorphismTag v-else-if="selected.parent_id === null" variant="primary" :size="10" rounded>
               顶层
             </NeumorphismTag>
             <NeumorphismButton
-              v-if="canManage"
+              v-if="canManage && !isRootTeam(selected.id)"
               class="org__danger"
               variant="ghost"
               :size="26"
@@ -294,11 +300,14 @@ watch(
                 :model-value="selected.parent_id ?? ''"
                 :size="34"
                 :options="moveOptions"
-                :disabled="!canManage"
+                :disabled="!canManage || isRootTeam(selected.id)"
                 @update:model-value="moveTo"
               />
             </div>
-            <p v-if="selected.parent_id !== null" class="org__note">
+            <p v-if="isRootTeam(selected.id)" class="org__note">
+              根组织是组织本身：不能删除，也不能改上级。
+            </p>
+            <p v-else-if="selected.parent_id !== null" class="org__note">
               移动的候选里不含它自己与它的子团队——那些落点会成环。
             </p>
 

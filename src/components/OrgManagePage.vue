@@ -41,6 +41,8 @@ const {
   canManage,
   allMembers,
   teams,
+  rootTeamId,
+  isRootTeam,
   groups,
   loadError,
   selectedId,
@@ -164,18 +166,19 @@ const screenTitle = computed<string>(() => {
   }
 })
 
-/** 团队详情页的上级团队名（没设上级 = 顶层） */
+/** 团队详情页的上级团队名（根组织没有上级；没设上级的老数据 = 顶层） */
 const currentParentName = computed<string>(() => {
   const team = selected.value
   if (team === null) return ''
+  if (isRootTeam(team.id)) return '根组织'
   if (team.parent_id === null) return '顶层团队'
   return parentOptions.value.find(opt => opt.value === team.parent_id)?.label.trim() ?? '顶层团队'
 })
 
 /** 新建团队页上「上级团队」那一行显示什么 */
 const newTeamParentLabel = computed<string>(() => {
-  if (newParent.value === '') return '顶层团队'
-  return parentOptions.value.find(opt => opt.value === newParent.value)?.label.trim() ?? '顶层团队'
+  if (newParent.value === '') return '根组织'
+  return parentOptions.value.find(opt => opt.value === newParent.value)?.label.trim() ?? '根组织'
 })
 
 /** 删这个团队会连带删掉几个子团队（0 则确认文案不提级联） */
@@ -317,7 +320,8 @@ watch(
      * new-team 时不能重置——那样刚选好的上级会被立刻抹回「顶层团队」。
      */
     if (screen?.name === 'new-team' && cameFrom !== 'pick-parent') {
-      newParent.value = screen.parentId ?? ''
+      // 没指定上级 → 默认挂到根组织（根组织是唯一的顶层）
+      newParent.value = screen.parentId ?? rootTeamId.value ?? ''
       newName.value = ''
       draftError.value = ''
     }
@@ -441,7 +445,7 @@ async function doDeleteGroup(): Promise<void> {
             <button
               type="button"
               class="row"
-              :disabled="!canManage"
+              :disabled="!canManage || isRootTeam(selected.id)"
               @click="pushOrg({ name: 'pick-parent', teamId: selected.id })"
             >
               <span class="row__icon">
@@ -547,7 +551,7 @@ async function doDeleteGroup(): Promise<void> {
             </button>
           </div>
 
-          <div v-if="canManage" class="group">
+          <div v-if="canManage && !isRootTeam(selected.id)" class="group">
             <h2 class="group__title">危险操作</h2>
 
             <NeumorphismButton

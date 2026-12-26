@@ -32,6 +32,7 @@ import { countOf } from '../stores/unread'
 import {
   channelTreeRows,
   hasChannelTree,
+  rootTeam,
   toggleTeamCollapsed,
   type ChannelTreeRow,
 } from '../stores/teams'
@@ -69,6 +70,18 @@ const { theme, setTheme } = useTheme()
 const workspaceName = computed(() => session.workspace?.name ?? 'EchoTeam')
 const me = computed(() => session.me)
 
+/**
+ * 侧栏顶部那块显示**根组织**（团队树顶层团队）——它是这个组织的身份，
+ * 不是普通团队：树里不再重复出现它，直属频道和子团队直接从它下面起步。
+ * 没有团队时退回显示工作区。
+ */
+const orgName = computed(() => rootTeam.value?.name ?? workspaceName.value)
+const orgDesc = computed(() => {
+  const root = rootTeam.value
+  if (root !== null) return root.description || '根组织'
+  return session.workspace?.description || 'Agent 也是一等成员'
+})
+
 function selectChannel(channel: Channel): void {
   setCurrentChannel(channel.id)
 }
@@ -93,18 +106,16 @@ function channelHint(channel: Channel): string {
 
 <template>
   <aside class="sidebar">
-    <header class="sidebar__workspace">
+    <header class="sidebar__workspace" :title="orgName">
       <NeumorphismAvatar
-        :initials="initialsOf(workspaceName)"
+        :initials="initialsOf(orgName)"
         :size="34"
         shape="rounded"
         class="sidebar__workspace-avatar"
       />
       <div class="sidebar__workspace-text">
-        <span class="sidebar__workspace-name">{{ workspaceName }}</span>
-        <span class="sidebar__workspace-desc">
-          {{ session.workspace?.description || 'Agent 也是一等成员' }}
-        </span>
+        <span class="sidebar__workspace-name">{{ orgName }}</span>
+        <span class="sidebar__workspace-desc">{{ orgDesc }}</span>
       </div>
     </header>
 
