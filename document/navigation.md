@@ -28,10 +28,11 @@ link: ["overlay-stack | 覆盖层与返回栈"]
 桌面端的「搜索」与「成员栏开关」**不在顶栏**：它们是主栏最右端的竖排工具条 `.shell__rail`（`.shell__main` 是 flex row，左列 `.shell__main-col` 放 banner / 审批 / 消息流 / 输入区，右列就是这条 44px 窄列：按钮 32 + 右侧 12 呼吸）。两颗按钮**纵向**排列（`flex-direction: column`，间距 `--et-gap-block` 12px，顶部 `--et-pad-panel` 12px），占的是自己的列 → 不压消息、不盖滚动条。成员按钮 `shell__members-toggle`（`aria-pressed` = 成员栏是否展开）就在这条里；`role="toolbar" aria-orientation="vertical"`。
 手机（≤768px）不渲染 `.shell__rail`：搜索按钮（32px）与成员抽屉按钮（40px）仍在顶栏里，DOM 顺序即「返回 / 频道名 / 搜索 / 连接点 / 成员」。
 
-桌面端**右栏（第三列）搜索 ↔ 成员 二选一，共用同一列**（宽度变量 `--et-side-col`：平时 = `--et-members-col`，搜索打开 = `--et-search-col` 420px，中间档 340px）：
+桌面端**右栏（第三列）搜索 ↔ 成员 二选一，共用同一列、同一宽度**：`--et-members-col` 是基准宽度（296px，中间档 240px），`--et-side-col` 是右栏实际宽度（折叠 0 / 平时与搜索打开都是 `--et-members-col`）——搜索栏和成员栏**一样宽**：
 
 - 平时是 `MemberPanel`（或折叠成 0，见下「成员栏折叠」）；
-- 点 🔍（`shell__search-toggle`，`aria-pressed` / `pressed` = 搜索是否打开，`toggleSearch()`）→ `showSearch = true` → 右栏换成 `aside.search-col`（头部 56px：标题「搜索」+ 关闭 ✕；body 里是 `SearchPanel`），列宽从 0/296 伸缩到 420；再点 🔍 / ✕ / Esc → `closeSearch()`，回到成员栏；
+- 点 🔍（`shell__search-toggle`，`aria-pressed` / `pressed` = 搜索是否打开，`toggleSearch()`）→ `showSearch = true` → 右栏换成 `aside.search-col`（头部 56px：标题「搜索」+ 折叠按钮 `.search-col__collapse`；body 里是 `SearchPanel`），列宽伸缩到 296（中间档 240）——哪怕成员栏是折叠的也展开成这个宽度；
+- 搜索栏头部那颗折叠按钮**和成员栏的 `.member-panel__collapse` 是同一颗**（ghost square 26、`chevrons-right` 图标、header 最右）：点了 `collapseSearch()` = `closeSearch()` + `setMemberPanelCollapsed(true)` → 右栏整列 296 → 0（和折叠成员栏的过渡一样）。再点 🔍 / Esc 是 `closeSearch()` → 回到成员栏（不折叠）；
 - 两者伸缩走**同一条** `grid-template-columns 0.2s ease`（`.shell__body`）→ 点 🔍 和点 👥 的展开效果完全一样（内容让位、没有遮罩），不是抽屉/弹窗；
 - 搜索占着右栏时点 👥（`toggleMemberPanel`）：先 `closeSearch()` 再 `setMemberPanelCollapsed(false)`，把右栏还给成员；
 - 移动端不用这一列：搜索仍是 `NeumorphismDrawer`（右侧滑入，460），见 `document/message.md`。
@@ -61,7 +62,7 @@ link: ["overlay-stack | 覆盖层与返回栈"]
 
 `memberPanelCollapsed`（`AppShell.vue`，存 localStorage 的 `echoteam.membersCollapsed`，默认展开）。
 
-- 折叠：`.shell__body--members-collapsed` → 第三列 `--et-members-col: 0px`，`.member-panel` 不显示；
+- 折叠：`.shell__body--members-collapsed` → `--et-side-col: 0px`（基准宽度 `--et-members-col` 留着，搜索打开时还要用），`.member-panel` 不显示；
   消息区吃掉这 296px（中间档 240px）。
 - 入口：主栏右列竖排工具条 `.shell__rail` 里的成员按钮 `shell__members-toggle`（`aria-pressed` = 成员栏是否展开），
   或成员栏头部的折叠按钮（`MemberPanel` 的 `collapse` 事件 → 同一份状态）。

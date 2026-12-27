@@ -690,6 +690,16 @@ function closeSearch(): void {
 }
 
 /**
+ * 搜索栏头部那颗折叠按钮（和成员栏的折叠按钮同一颗）：把右栏整列收起来。
+ * 搜索占着右栏时先关掉搜索，再把「右栏折叠」这个状态置上——列宽 296 → 0，
+ * 和点成员栏那颗折叠按钮的过渡完全一样。
+ */
+function collapseSearch(): void {
+  closeSearch()
+  setMemberPanelCollapsed(true)
+}
+
+/**
  * 选中一条命中：切频道 → 关抽屉 → 滚动到那条消息并闪一下。
  *
  * 高亮不走 store（以前有个 `messageUi.highlightId`，写了没人读，已删）而是
@@ -1176,22 +1186,29 @@ onBeforeUnmount(() => {
 
       <!--
         桌面端右栏：搜索打开时这一列显示搜索结果，否则显示成员面板。
-        两者共用同一列 → 伸缩动画和成员栏完全一样（grid-template-columns
-        0.2s ease，内容让位，没有遮罩），这是用户要的「一样」。
+        两者共用同一列、同一个宽度（--et-members-col：296 / 中间档 240）和同一条
+        `grid-template-columns 0.2s ease`（内容让位、没有遮罩）；搜索栏头部的
+        折叠按钮也是和成员栏那一颗一样的（chevrons-right，26px）。
       -->
       <aside v-if="!isMobile && showSearch" class="search-col" aria-label="搜索消息">
         <header class="search-col__head">
           <span class="search-col__title">搜索</span>
           <span class="search-col__spacer" />
+          <!--
+            和成员栏头部那颗折叠按钮（MemberPanel 的 .member-panel__collapse）一模一样：
+            同 26px ghost square、同 chevrons-right 图标、同位置（header 最右）。
+            点了把右栏整列收起来（并关掉搜索）——和折叠成员栏的动画/结果完全相同。
+          -->
           <NeumorphismButton
+            class="search-col__collapse"
             variant="ghost"
             shape="square"
             :size="26"
-            title="关闭搜索（Esc）"
-            aria-label="关闭搜索"
-            @click="closeSearch"
+            title="折叠搜索栏"
+            aria-label="折叠搜索栏"
+            @click="collapseSearch"
           >
-            <NeumorphismIcon name="close" size="xs" />
+            <NeumorphismIcon name="chevrons-right" size="xs" />
           </NeumorphismButton>
         </header>
         <div class="search-col__body">
@@ -1410,29 +1427,32 @@ onBeforeUnmount(() => {
    * （见 .shell__body--members-collapsed）。中间档媒体查询只改这个变量，
    * 两档的折叠逻辑共用同一处，不用各写一遍 grid-template-columns。
    *
-   * --et-side-col 是「右栏现在该多宽」：平时跟成员栏（--et-members-col，
-   * 折叠就是 0）；搜索打开时换成搜索的宽度（--et-search-col）。两件事共用一个
-   * 宽度变量 → 伸缩动画走的是同一条 `grid-template-columns 0.2s ease`，
+   * `--et-members-col` 是右栏的**基准宽度**（成员栏 / 搜索栏共用，用户明确要
+   * 两者一样宽）：≥1101px 296，中间档 240（见媒体查询）。
+   * `--et-side-col` 是「右栏现在实际多宽」：折叠 = 0，平时 = 基准宽度，
+   * 搜索打开 = 基准宽度（哪怕成员栏是折叠的也展开成同一宽度）。
+   * 共用一个宽度变量 → 伸缩动画走的是同一条 `grid-template-columns 0.2s ease`，
    * 点 🔍 和点 👥 的展开效果完全一样（内容让位、没有遮罩）。
    */
   --et-members-col: 296px;
-  --et-search-col: 420px;
   --et-side-col: var(--et-members-col);
   grid-template-columns: 264px minmax(0, 1fr) var(--et-side-col);
   transition: grid-template-columns 0.2s ease;
 }
 
 /*
- * 折叠右侧成员栏：第三列收成 0，消息区自然变宽。
+ * 折叠右栏：第三列收成 0，消息区自然变宽。
  *
  * 面板要 `display: none` 而不是只靠列宽 0：它自带 padding 与 border-left，
  * 0 宽的一格里那些东西照样会溢到消息区上。
  *
+ * 只动 `--et-side-col`、不清零 `--et-members-col`：基准宽度留着，搜索打开
+ * （见下一条）还要用它把列撑回同一宽度。
  * 选择器带上 `.shell__body` 是为了压过中间档媒体查询里的 `--et-members-col`
  * ——媒体查询不增加特异性，靠源码顺序赢太脆。
  */
 .shell__body.shell__body--members-collapsed {
-  --et-members-col: 0px;
+  --et-side-col: 0px;
 }
 
 .shell__body.shell__body--members-collapsed :deep(.member-panel) {
@@ -1440,11 +1460,11 @@ onBeforeUnmount(() => {
 }
 
 /*
- * 搜索打开：右栏换成搜索的宽度（哪怕成员栏是折叠的）。
- * 必须写在 --members-collapsed 之后：同特异性下靠顺序压过它。
+ * 搜索打开：右栏换成搜索列，宽度 = 成员栏的基准宽度（296 / 中间档 240）。
+ * 必须写在 --members-collapsed 之后：同特异性下靠顺序压过它（成员栏折叠着也展开）。
  */
 .shell__body.shell__body--search-open {
-  --et-side-col: var(--et-search-col);
+  --et-side-col: var(--et-members-col);
 }
 
 /*
@@ -1626,7 +1646,6 @@ onBeforeUnmount(() => {
 @media (min-width: 769px) and (max-width: 1100px) {
   .shell__body {
     --et-members-col: 240px;
-    --et-search-col: 340px;
     grid-template-columns: 208px minmax(0, 1fr) var(--et-side-col);
   }
 }

@@ -118,7 +118,7 @@ graph LR
 
 ## 搜索（SearchPanel）
 
-桌面端的弹出方式是**右栏那一列的展开**：`showSearch` 打开时 `.shell__body` 第三列（`--et-side-col`）伸缩到 `--et-search-col`（420；中间档 340），列里是 `aside.search-col`（头部 56px：标题「搜索」+ ✕；body 里是 `SearchPanel`）——和成员栏共用同一列、同一条 `grid-template-columns 0.2s ease`，内容让位、没有遮罩（点 🔍 和点 👥 的展开效果一样）。移动端仍是 `NeumorphismDrawer`（`position="right"`、`:width="460"`、`destroy-on-close`）。`SearchPanel` 只管输入 + 结果：撑满容器高度（`height: 100%`），结果列表自己滚、输入框留在顶上。
+桌面端的弹出方式是**右栏那一列的展开**：`showSearch` 打开时 `.shell__body` 第三列（`--et-side-col`）伸缩到 `--et-members-col`（296；中间档 240）——**和成员栏一样宽**，列里是 `aside.search-col`（头部 56px：标题「搜索」+ 折叠按钮 `.search-col__collapse`；body 里是 `SearchPanel`）——和成员栏共用同一列、同一条 `grid-template-columns 0.2s ease`，内容让位、没有遮罩（点 🔍 和点 👥 的展开效果一样）。头部那颗折叠按钮和成员栏的 `.member-panel__collapse` 是同一颗（ghost square 26、`chevrons-right`、header 最右）：`collapseSearch()` = `closeSearch()` + `setMemberPanelCollapsed(true)`，把整列收到 0。移动端仍是 `NeumorphismDrawer`（`position="right"`、`:width="460"`、`destroy-on-close`）。`SearchPanel` 只管输入 + 结果：撑满容器高度（`height: 100%`），结果列表自己滚、输入框留在顶上。
 
 | 状态 | 触发 |
 |---|---|
