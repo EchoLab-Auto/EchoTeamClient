@@ -151,6 +151,24 @@ body {
   overflow-x: hidden;
 }
 
+/*
+ * 主界面（AppShell）挂载期间：文档级一律不许滚（<html> 上会挂 .et-shell）。
+ *
+ * 为什么要单独一条：body 上的 `overflow-x: hidden` 按规范会把 `overflow-y`
+ * 从 visible 算成 **auto**（「一轴 hidden、另一轴 visible → 变 auto」）——
+ * 于是 body 成了一个纵向滚动容器。主界面里只要有任何一丁点溢出（不同引擎 /
+ * 缩放 / 字体回退下的几个像素），整页就能上下滑：顶栏会跟着滑出去、macOS 的
+ * WKWebView 上还会整页回弹（「UI 整体上下滑动」）。
+ * 主界面是一块 100% 高的三栏外壳，所有滚动都在内部容器里（消息流、侧栏、
+ * 搜索结果、成员列表……），文档级不需要也不该滚。
+ * 登录页没有 .et-shell：手机键盘弹起时登录表单仍然要能纵向滚。
+ */
+html.et-shell,
+html.et-shell body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
 ::selection {
   background-color: var(--nm-selection-bg);
 }

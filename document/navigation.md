@@ -21,6 +21,17 @@ link: ["overlay-stack | 覆盖层与返回栈"]
 | `769–1100px` | 三栏 `208 / 1fr / 240` |
 | `≤ 768px` | 页面式导航（`MobileShell` 接管） |
 
+### 文档级不滚动（`html.et-shell`）
+
+`AppShell` 挂载时给 `<html>` 加 `et-shell`（`onMounted`），卸载时摘掉（`onBeforeUnmount`）。`app.scss` 里：
+
+```scss
+html.et-shell,
+html.et-shell body { overflow: hidden; overscroll-behavior: none; }
+```
+
+为什么需要：`body { overflow-x: hidden }` 按规范会把 `overflow-y` 从 `visible` 算成 **auto**（一轴 hidden → 另一轴 visible 变 auto），body 就成了纵向滚动容器。主界面里只要有任何一点溢出（不同引擎 / 缩放 / 字体回退下的几像素），整页就能上下滑——顶栏跟着滑出去，macOS 的 WKWebView 上还会整页回弹（「UI 整体上下滑动」）。主界面是一块 100% 高的外壳 `.shell`，滚动都在内部容器里（消息流 `.message-list__scroll`、侧栏、`.search-panel__body`、成员列表 `.member-panel__scroll`、审批区、手机 `page__scroll`……）。登录页没有 `.et-shell`，手机上键盘弹起时表单仍可纵向滚。
+
 ## 桌面：三栏常驻（成员栏可折叠）
 
 `ChannelSidebar`（频道列表）｜`main`（`MessageList` + `ComposerBar`）｜`MemberPanel`（成员）。

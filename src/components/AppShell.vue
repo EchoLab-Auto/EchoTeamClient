@@ -868,6 +868,10 @@ watch(mobileTab, tab => {
 })
 
 onMounted(() => {
+  // 主界面挂载期间把 <html> 标成 .et-shell：文档级不许滚（见 app.scss）。
+  // 主界面的滚动都在内部容器里；body 上的 overflow-x:hidden 会把 overflow-y
+  // 算成 auto，哪怕只溢出几像素，整页也能上下滑（macOS 上还会整页回弹）。
+  document.documentElement.classList.add('et-shell')
   mobileQuery.addEventListener('change', syncMobile)
   if (macOverlayTitlebar) {
     syncMacFullscreen()
@@ -906,6 +910,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  // 卸掉外壳（退出登录 / 切工作区）就交还文档滚动：登录页仍要能纵向滚。
+  document.documentElement.classList.remove('et-shell')
   mobileQuery.removeEventListener('change', syncMobile)
   window.removeEventListener('resize', handleWindowResize)
   if (fullscreenTimer !== null) {
