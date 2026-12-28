@@ -13,7 +13,7 @@
  * Slack 移动版的同一套结构。
  * 底部四项是同级页面，进入聊天详情后隐藏。
  */
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   NeumorphismAlert,
   NeumorphismAvatar,
@@ -22,6 +22,7 @@ import {
   NeumorphismInput,
   NeumorphismModal,
   NeumorphismThemeToggle,
+  squircleClipPath,
   useToast,
 } from '@echolab-auto/ui-frame'
 import { useTheme } from '@echolab-auto/ui-frame/composables/useTheme'
@@ -205,6 +206,59 @@ const TAB_ITEMS = [
 function switchTab(tab: MobileTab): void {
   if (tab !== props.tab) emit('update:tab', tab)
 }
+
+// ─────────────────────── 悬浮底栏：连续曲率（超椭圆）轮廓 ───────────────────────
+
+/*
+ * 底栏是浮在内容上的一枚胶囊（见 .tabbar-dock）。CSS 的 `border-radius` 只能画
+ * 圆弧，而 iOS 原生角是**连续曲率**的超椭圆（x^n + y^n = R^n：直边到角曲率连续，
+ * 没有突变点）。ui-frame 的 squircle 内核（squircleClipPath）按实测盒尺寸算出
+ * 折线 path，交给 `clip-path`——Chromium / WebKit 都认，SVG 里也画得出来。
+ *
+ * 尺寸为什么要实测：`clip-path: path()` 用的是像素坐标，不能写百分比。转屏、
+ * 改字号、以及 ≤480 高度那档（.tabbar__item 改成横排）都会改盒尺寸，所以挂
+ * ResizeObserver 跟着重算。
+ */
+const tabbarRef = ref<HTMLElement | null>(null)
+const tabbarBox = ref({ width: 0, height: 0 })
+let tabbarObserver: ResizeObserver | null = null
+
+function measureTabbar(): void {
+  const el = tabbarRef.value
+  if (el === null) return
+  const rect = el.getBoundingClientRect()
+  if (tabbarBox.value.width !== rect.width || tabbarBox.value.height !== rect.height) {
+    tabbarBox.value = { width: rect.width, height: rect.height }
+  }
+}
+
+onMounted(() => {
+  measureTabbar()
+  if (typeof ResizeObserver === 'undefined' || tabbarRef.value === null) return
+  tabbarObserver = new ResizeObserver(() => measureTabbar())
+  tabbarObserver.observe(tabbarRef.value)
+})
+
+onBeforeUnmount(() => {
+  tabbarObserver?.disconnect()
+  tabbarObserver = null
+})
+
+/**
+ * 底栏的内联样式：超椭圆轮廓 + 把 `border-radius` 归零。
+ *
+ * clip-path 与 border-radius 是**取交集**关系——留着圆弧会把超椭圆又裁回圆角
+ * 矩形（ui-frame 的 NeumorphismCard 踩过），所以轮廓生效时圆角必须是 0。
+ * 还没量到尺寸的首帧返回 undefined：那时用样式表里给的兜底胶囊圆角（32px）。
+ */
+const tabbarShapeStyle = computed<Record<string, string> | undefined>(() => {
+  const { width, height } = tabbarBox.value
+  if (width < 1 || height < 1) return undefined
+  return {
+    clipPath: squircleClipPath({ width, height, radius: height / 2, exponent: 2.5 }),
+    borderRadius: '0px',
+  }
+})
 </script>
 
 <template>
@@ -340,25 +394,31 @@ function switchTab(tab: MobileTab): void {
       </div>
     </section>
 
-    <!-- ═══════════════ 底部导航 ═══════════════ -->
-    <!-- 四项都是页面切换：同一套渲染、同一个 switchTab、同一个高亮态 -->
-    <nav class="tabbar" aria-label="主导航">
-      <button
-        v-for="item in TAB_ITEMS"
-        :key="item.key"
-        type="button"
-        class="tabbar__item"
-        :class="{ 'tabbar__item--active': tab === item.key }"
-        :aria-current="tab === item.key ? 'page' : undefined"
-        @click="switchTab(item.key)"
-      >
-        <span class="nav-icon">
-          <NeumorphismIcon :name="item.icon" size="sm" :tone="tab === item.key ? 'accent' : 'muted'" />
-          <span v-if="item.key === 'chats' && unreadRooms && tab !== 'chats'" class="nav-dot" aria-label="有未读消息" />
-        </span>
-        <span class="tabbar__label">{{ item.label }}</span>
-      </button>
-    </nav>
+    <!-- ═══════════════ 底部导航（悬浮 dock） ═══════════════ -->
+    <!--
+      四项都是页面切换：同一套渲染、同一个 switchTab、同一个高亮态。
+      外面多一层 .tabbar-dock：底栏浮在内容之上（不贴屏幕底），阴影画在 wrapper
+      上用 drop-shadow —— clip-path 会把 nav 自己的 box-shadow 一起裁掉。
+    -->
+    <div class="tabbar-dock">
+      <nav ref="tabbarRef" class="tabbar" :style="tabbarShapeStyle" aria-label="主导航">
+        <button
+          v-for="item in TAB_ITEMS"
+          :key="item.key"
+          type="button"
+          class="tabbar__item"
+          :class="{ 'tabbar__item--active': tab === item.key }"
+          :aria-current="tab === item.key ? 'page' : undefined"
+          @click="switchTab(item.key)"
+        >
+          <span class="nav-icon">
+            <NeumorphismIcon :name="item.icon" size="sm" :tone="tab === item.key ? 'accent' : 'muted'" />
+            <span v-if="item.key === 'chats' && unreadRooms && tab !== 'chats'" class="nav-dot" aria-label="有未读消息" />
+          </span>
+          <span class="tabbar__label">{{ item.label }}</span>
+        </button>
+      </nav>
+    </div>
 
     <!-- 改密码：只有账号页会触发，但挂在根上——弹窗是 teleport 的，位置无关 -->
     <NeumorphismModal
@@ -429,11 +489,17 @@ function switchTab(tab: MobileTab): void {
  * 所以样式里不再写媒体查询——宽度条件由挂载与否表达，避免"两条判据"。
  * 唯一按设备变化的是安全区，用 @supports 式的 env() 兜底（桌面下取 0）。
  */
-/* 底栏参与布局，列表不会滚到它下面。 */
+/*
+ * 底栏浮在内容上（.tabbar-dock 是绝对定位，不占布局）→ 滚动区 / 底部动作区要自己
+ * 留出它占的底部空间：dock 高 64 + 底距 12 = 76，再叠一条安全区（刘海机的手势条）。
+ * 见 _mobile-page.scss 的 .page__scroll / .page__foot（读 var(--et-dock-space)）。
+ */
 .mobile {
+  --et-dock-space: calc(76px + env(safe-area-inset-bottom, 0px));
   --line: color-mix(in srgb, var(--nm-text-primary) 10%, transparent);
   --soft: color-mix(in srgb, var(--nm-accent-text) 12%, transparent);
   --secondary: color-mix(in srgb, var(--nm-text-primary) 74%, var(--nm-surface-color));
+  position: relative;
   background: var(--nm-surface-color);
   display: flex; flex-direction: column; grid-column: 1 / -1;
   min-width: 0; min-height: 0; height: 100%;
@@ -466,7 +532,7 @@ function switchTab(tab: MobileTab): void {
   button { position: relative; font-size: 14px; border-radius: 16px; }
   button[aria-pressed=true] { color: var(--nm-accent-text); font-weight: 700; }
 }
-.inbox { display: block; padding: 0 0 12px; }
+.inbox { display: block; padding: 0 0 calc(var(--et-pad-panel) + var(--et-dock-space, 0px)); }
 .thread {
   background: transparent; border-radius: 0; gap: 12px; padding: 0 16px;
   &:active { background: var(--soft); }
@@ -501,12 +567,33 @@ function switchTab(tab: MobileTab): void {
 .team-head__count { flex: none; font-variant-numeric: tabular-nums; }
 .empty { text-align: center; padding: 12vh 16px 0; color: var(--secondary); }
 .empty button { border: 0; background: none; color: var(--nm-accent-text); font-size: 15px; min-height: 44px; }
+/*
+ * 悬浮底栏（dock）：不再贴屏幕底 / 左右边，而是浮在内容之上的一枚胶囊。
+ * - 位置：左右各 16、底部 12 + 安全区；内容从它下面滚过去（滚动区底部留了
+ *   --et-dock-space 的余量）。
+ * - 形状：连续曲率角（超椭圆，见 tabbarShapeStyle）—— clip-path 会把 nav 自己的
+ *   box-shadow 一起裁掉，所以阴影画在 wrapper 上用 drop-shadow（跟着轮廓走）。
+ * - 底色比页面（--nm-surface-color）亮一档（--nm-surface-raised）：浮起来的那块。
+ */
+.tabbar-dock {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  z-index: 5;
+  pointer-events: none;
+  filter:
+    drop-shadow(0 6px 14px var(--nm-shadow-dark))
+    drop-shadow(-1px -1px 4px var(--nm-shadow-light));
+}
+
 .tabbar {
-  flex: none; display: grid; grid-template-columns: repeat(4, 1fr);
-  padding: 6px 8px max(6px, env(safe-area-inset-bottom, 0px));
-  border-radius: 22px 22px 0 0;
-  box-shadow: 0 -3px 10px var(--nm-shadow-light), inset 0 1px var(--nm-shadow-light);
-  background: var(--nm-surface-color);
+  pointer-events: auto;
+  display: grid; grid-template-columns: repeat(4, 1fr);
+  padding: 6px 8px;
+  /* 兜底：首帧还没量到尺寸时用胶囊圆角；量到之后由 clip-path 接管（JS 里把圆角归零） */
+  border-radius: 32px;
+  background: var(--nm-surface-raised);
 }
 .tabbar__item {
   flex-direction: column; gap: 3px; font-size: 12px; min-height: 52px;

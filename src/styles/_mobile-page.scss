@@ -76,6 +76,10 @@
  *
  * `overscroll-behavior: contain` 阻止"滚到底继续拖"把事件传给外层——手机上
  * 那会让整页跟着弹一下，而这一页本身不该动。
+ *
+ * 底部多留 `--et-dock-space`：手机底栏现在是**悬浮**在内容上的（MobileShell 的
+ * .tabbar-dock，绝对定位、不占布局），不留这一截最后一行就永远被它压着滚不出来。
+ * 无 dock 的场合变量未定义 → 取兜底 0，退回原来的 `--et-pad-panel`。
  */
 .page__scroll {
   flex: 1;
@@ -87,19 +91,21 @@
   flex-direction: column;
   gap: var(--et-gap-section);
   padding: var(--et-pad-panel);
+  padding-bottom: calc(var(--et-pad-panel) + var(--et-dock-space, 0px));
   scrollbar-width: thin;
 }
 
 /*
- * 底部固定动作区（"新建频道"这类主操作）。
+ * 底部固定动作区（"新建 Agent"这类主操作）。
  *
- * 这里**不再**让 `env(safe-area-inset-bottom)`：底栏是悬浮的，那块安全区
- * 已经由 `.mobile` 的 padding-bottom 让过一遍，再让一次会看到两段留白叠加
- * （按钮与底栏之间空出 30+ px，看起来像没对齐）。
+ * 悬浮底栏浮在内容上 → 这里同样要留出 `--et-dock-space`（dock 高 64 + 底距 12，
+ * 已含安全区），否则按钮会被 dock 盖住。安全区不再单独加：它已经在
+ * `--et-dock-space` 里算过一次了。
  */
 .page__foot {
   flex: none;
   padding: var(--et-pad-panel);
+  padding-bottom: calc(var(--et-pad-panel) + var(--et-dock-space, 0px));
   border-top: 1px solid var(--nm-shadow-dark);
 }
 

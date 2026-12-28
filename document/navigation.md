@@ -125,16 +125,20 @@ graph LR
 - 底栏的「非会话」标签整体算**一个**返回层（详见 [overlay-stack.md](./overlay-stack.md)）；返回手势从任一非会话页回到会话页。
 - 从组织页切走：`watch(mobileTab)` 里 `unwindOrgTo(0)` 逐层弹完页面栈（否则返回时退掉的是组织的历史条目、界面什么都不变）。
 
-### 会话列表页的筛选
+### 悬浮底栏（dock）与连续曲率圆角
 
+- **悬浮**：底栏不再贴屏幕底/左右边。`MobileShell` 里多了一层 `.tabbar-dock`（`position: absolute; left/right: 16px; bottom: calc(12px + env(safe-area-inset-bottom))`，`z-index: 5`，`pointer-events: none`；内部 `nav.tabbar` `pointer-events: auto`）→ 底栏浮在内容之上，内容从它下面滚过去。`.mobile` 加 `position: relative`。
+- **形状 = 连续曲率（超椭圆）胶囊**：`squircleClipPath({ width, height, radius: height/2, exponent: 2.5 })`（ui-frame 的 squircle 内核）按实测盒尺寸生成 `clip-path: path(...)`，`ResizeObserver` 跟着重算（转屏 / 高度 ≤480 那档盒高 64 → 56）。`border-radius` 只是**首帧兜底**（32px）：clip-path 与 border-radius 取交集，轮廓生效时 JS 把 `border-radius` 置 0。指数 2.5 与 ui-frame 的 `--nm-corner-shape` 同族（`x^n + y^n = R^n`，直边到角曲率连续）。
+- **阴影**：clip-path 会把 element 自己的 box-shadow 一起裁掉 → 外阴影画在 `.tabbar-dock` 上（`filter: drop-shadow(0 6px 14px var(--nm-shadow-dark)) drop-shadow(-1px -1px 4px var(--nm-shadow-light))`），跟着轮廓走。底色 `--nm-surface-raised`（比页面 `--nm-surface-color` 亮一档）。
+- **内容让位**：`.mobile` 上定义 `--et-dock-space: calc(76px + env(safe-area-inset-bottom, 0px))`（dock 高 64 + 底距 12，含安全区）。`_mobile-page.scss` 的 `.page__scroll` / `.page__foot`、`SettingsDrawer` 页面模式的 `.nm-tabs__panel`、`MobileShell` 的 `.inbox` 都在 `padding-bottom` 里加上它——否则最后一行 / 底部主按钮会被浮在前面的 dock 压住。
+
+### 会话列表页的筛选
 `filters = ['全部', '未读', '频道', '单聊']`，`filter` 是页内状态；空态文案随之变化，并给「查看全部会话」的回头路。
 
 ### 组织页：`OrgBoard` 三个 tab + 页面栈
+### 会话列表页的筛选
 
-`tab: 'overview' | 'agents' | 'org'`（概览 / Agent / 组织结构）。`org` tab 的子页面**不是弹窗**，是 `stores/orgNav.ts` 里的 `orgStack`（模块级 `ref<OrgScreen[]>`）：
-
-| screen 名 | 含义 |
-|---|---|
+`filters = ['全部', '未读', '频道', '单聊']`，
 | `team` | 子组织详情（`id`） |
 | `group` | 用户组详情（`id`） |
 | `new-team` | 新建子组织（`parentId` 可空：从详情页进来上级已定） |
