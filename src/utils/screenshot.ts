@@ -405,6 +405,99 @@ function usesOverlayScrollbars(): boolean {
   return gutter === 0
 }
 
+/** box-shadow 的一层（已解析）。 */
+interface ShadowLayer {
+  inset: boolean
+  x: number
+  y: number
+  blur: number
+  spread: number
+  color: string
+}
+
+/** 按括号深度切逗号：`rgba(0, 0, 0, .5) 0 0 0 3px, ...` 里的颜色自带逗号。 */
+function splitShadowLayers(value: string): string[] {
+  const layers: string[] = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < value.length; i += 1) {
+    const ch = value[i]
+    if (ch === '(') depth += 1
+    else if (ch === ')') depth -= 1
+    else if (ch === ',' && depth === 0) {
+      layers.push(value.slice(start, i).trim())
+      start = i + 1
+    }
+  }
+  const tail = value.slice(start).trim()
+  if (tail !== '') layers.push(tail)
+  return layers
+}
+
+function parseShadowLayer(layer: string): ShadowLayer | null {
+  const inset = /\binset\b/.test(layer)
+  const body = layer.replace(/\binset\b/g, ' ').trim()
+  const match = body.match(/(-?[\d.]+px)\s+(-?[\d.]+px)\s+(-?[\d.]+px)\s+(-?[\d.]+px)\s*$/)
+  if (match === null) return null
+  const color = body.slice(0, match.index).trim()
+  return {
+    inset,
+    x: Number.parseFloat(match[1] ?? '0'),
+    y: Number.parseFloat(match[2] ?? '0'),
+    blur: Number.parseFloat(match[3] ?? '0'),
+    spread: Number.parseFloat(match[4] ?? '0'),
+    color,
+  }
+}
+
+/**
+ * WebKit 的 `<foreignObject>` 栅格化会把**外层 box-shadow 只画右半边**（实测
+ * WebKitGTK：`box-shadow: 0 0 0 3px 主色` 的聚焦环从元素中线才出现，左半整块缺；
+ * 带 blur 的外阴影也一样被裁）。Chromium 没这毛病。`outline` 两边（Chromium /
+ * WebKit）都按 border-radius 完整画出，所以快照里把「外阴影硬环」换成 outline：
+ *   box-shadow: inset ..., inset ..., 0 0 0 3px 主色   →   box-shadow: inset ..., inset ... + outline: 3px solid 主色
+ * 环的判据：非 inset、x/y 偏移 0、blur 0、spread > 0。
+ * 只在快照的 clone 上做（不改真实页面）。
+ */
+function convertRingShadowsToOutline(liveRoot: ParentNode, cloneRoot: ParentNode): void {
+  const liveEls = liveRoot.querySelectorAll('*')
+  const cloneEls = cloneRoot.querySelectorAll('*')
+  const count = Math.min(liveEls.length, cloneEls.length)
+  for (let index = 0; index < count; index += 1) {
+    const live = liveEls[index]
+    const target = cloneEls[index]
+    if (live === undefined || target === undefined || !(target instanceof HTMLElement)) continue
+    const style = getComputedStyle(live)
+    const shadow = style.boxShadow
+    if (shadow === '' || shadow === 'none') continue
+    const layers = splitShadowLayers(shadow)
+    let ringIndex = -1
+    let ring: ShadowLayer | null = null
+    for (let k = layers.length - 1; k >= 0; k -= 1) {
+      const parsed = parseShadowLayer(layers[k] ?? '')
+      if (
+        parsed !== null &&
+        !parsed.inset &&
+        parsed.blur === 0 &&
+        parsed.x === 0 &&
+        parsed.y === 0 &&
+        parsed.spread > 0
+      ) {
+        ringIndex = k
+        ring = parsed
+        break
+      }
+    }
+    if (ring === null) continue
+    // outline 一次只能画一圈：已经有 outline 的（:focus-visible 的 2px 描边）就别叠了
+    if (style.outlineStyle !== 'none' && style.outlineStyle !== '') continue
+    target.style.outline = `${ring.spread}px solid ${ring.color}`
+    target.style.outlineOffset = '0px'
+    const rest = layers.filter((_, idx) => idx !== ringIndex)
+    target.style.boxShadow = rest.length === 0 ? 'none' : rest.join(', ')
+  }
+}
+
 /**
  * 截一张：返回 PNG blob 与像素尺寸。
  * 失败时抛出带中文 message 的 Error（调用方直接 toast 即可）。
@@ -416,6 +509,9 @@ export async function capturePage(): Promise<PageShot> {
   if (width === 0 || height === 0) throw new Error('页面尺寸为 0，无法截图')
 
   const clone = document.body.cloneNode(true) as HTMLElement
+  // 外阴影硬环 → outline（WebKit 的 foreignObject 只会把外阴影画右半边）。
+  // 必须赶在两棵树的结构还没动的时候做（元素按下标一一对应）。
+  convertRingShadowsToOutline(document.body, clone)
   // 先处理滚动（这时两棵树的节点还是一一对应的），再做其它会改结构的处理
   syncScroll(document.body.querySelectorAll('*'), clone.querySelectorAll('*'))
   // 悬浮球 / toast（ui-frame 的 toast 容器是 Teleport 到 body 的）
