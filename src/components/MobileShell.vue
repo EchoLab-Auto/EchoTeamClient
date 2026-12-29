@@ -716,7 +716,10 @@ const tabbarDockStyle = computed<Record<string, string>>(() => {
   position: relative;
   z-index: 2;
   display: grid; grid-template-columns: repeat(4, 1fr);
-  padding: 6px 8px;
+  /* 横向不留 padding：四列就是底栏宽度的四等分，列中心 = 玻璃片中心（玻璃片四边等距
+     4px、宽 = 100%/4 - 8 时中心在 46 + k·92）。原来 8px 的左右 padding 会让网格列
+     整体内缩 8、每列窄 4 左右——玻璃片跟图标就差 6px（越靠边差得越多）。 */
+  padding: 6px 0;
   pointer-events: none;
 }
 .tabbar__item {
