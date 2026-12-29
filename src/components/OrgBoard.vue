@@ -180,7 +180,7 @@ function statusOf(member: Member): AgentStatusSummary | undefined {
  * 能力开关只暴露两个真正影响对话行为的：
  * - `streaming`：是否流式输出。关掉的话回复会一次性出现，长回答时体验差，
  *   但某些模型/网关不支持增量，所以留开关；
- * - `proactive`：能否主动发言（订阅频道里的新消息后自行接话）。这决定了
+ * - `proactive`：能否主动发言（默认回应所有接入的频道：公开频道全员可见，私有频道看成员）。这决定了
  *   Agent 是"被 @ 才说话"还是"看到就说话"，语义差别很大，必须让人显式选。
  *
  * `reasoning` / `multi_turn` / `tool_calls` 不在这里露：前者由模型决定，

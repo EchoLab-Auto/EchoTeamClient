@@ -45,8 +45,6 @@ export interface AgentProfile {
   description: string
   model?: string
   capabilities: AgentCapabilities
-  /** 主动式 Agent 订阅的频道 id */
-  subscriptions: string[]
   tools: AgentTool[]
 }
 
@@ -734,8 +732,7 @@ function isAgentProfile(value: unknown): value is AgentProfile {
     (value.model === undefined || value.model === null || isString(value.model)) &&
     isCapabilities(value.capabilities) &&
     Array.isArray(value.tools) &&
-    value.tools.every(isAgentTool) &&
-    isStringArray(value.subscriptions)
+    value.tools.every(isAgentTool)
   )
 }
 

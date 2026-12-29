@@ -18,7 +18,6 @@ import {
   NeumorphismAlert,
   NeumorphismAvatar,
   NeumorphismButton,
-  NeumorphismCheckbox,
   NeumorphismIcon,
   NeumorphismInput,
   NeumorphismModal,
@@ -430,17 +429,16 @@ function resetInviteDraftOnly(): void {
   invite.role = 'member'
 }
 
-// ─────────────────────────── Agent：能力与订阅（编辑已有 Agent） ───────────────────────────
+// ─────────────────────────── Agent：能力（编辑已有 Agent） ───────────────────────────
 
 /*
  * 桌面端原来没有「改已有 Agent 能力」的入口：那三个开关只在**添加** Agent 时
  * 出现（「可主动发言」的勾选只在手机端的「组织」页有）。于是"让 Agent 不用被
  * @ 也能接常规消息"这件事，在桌面客户端里无处可点 —— 这个弹窗补的就是这一格。
  *
- * 两个字段一起改，因为它们是一件事的两个维度：
- * - `capabilities.proactive`：要不要主动响应（不勾 → 只有被 @ 或单聊才叫醒）；
- * - `subscriptions`：在哪些频道里响应。**空数组 = 它所在的所有频道**（服务端
- *   `agents_to_wake` 的判据），勾了就是白名单。
+ * 这里只改 `capabilities.proactive`：要不要主动响应（不勾 → 只有被 @ 或单聊才
+ * 叫醒）。proactive 的 Agent **默认回应所有接入的频道**——没有「订阅哪些频道」
+ * 这回事（2026-12 删掉了按频道订阅的白名单，之后接入新频道也不用再点添加）。
  */
 
 /** 正在编辑能力的 Agent；`null` = 弹窗关着。 */
@@ -456,36 +454,17 @@ const capsForm = reactive({
   streaming: true,
   toolCalls: true,
   proactive: false,
-  /** 订阅的频道 id；空 = 全部（服务端口径） */
-  subscriptions: [] as string[],
 })
 const savingCaps = ref(false)
 const capsError = ref('')
-
-/** 这个 Agent 所在的（非单聊）频道——订阅只能从它自己的频道里选。 */
-const capsChannels = computed(() => {
-  const agent = capsAgent.value
-  if (agent === null) return []
-  return channelState.channels.filter(
-    channel => channel.kind !== 'dm' && channel.member_ids.includes(agent.id)
-  )
-})
 
 function openCapabilities(member: Member): void {
   const capabilities = member.agent?.capabilities
   capsForm.streaming = capabilities?.streaming ?? true
   capsForm.toolCalls = capabilities?.tool_calls ?? true
   capsForm.proactive = capabilities?.proactive ?? false
-  capsForm.subscriptions = [...(member.agent?.subscriptions ?? [])]
   capsError.value = ''
   capsAgent.value = member
-}
-
-function toggleCapsChannel(channelId: string, checked: boolean): void {
-  const next = new Set(capsForm.subscriptions)
-  if (checked) next.add(channelId)
-  else next.delete(channelId)
-  capsForm.subscriptions = [...next]
 }
 
 async function submitCapabilities(): Promise<void> {
@@ -503,7 +482,6 @@ async function submitCapabilities(): Promise<void> {
         multi_turn: current?.multi_turn ?? true,
         proactive: capsForm.proactive,
       },
-      subscriptions: capsForm.subscriptions,
     })
     upsertMember(updated)
     toast.addToast({ message: `${agent.display_name} 的能力已更新`, type: 'success' })
@@ -599,8 +577,8 @@ async function submitCapabilities(): Promise<void> {
             variant="ghost"
             shape="square"
             :size="26"
-            :title="`能力与频道订阅（主动响应：${member.agent?.capabilities.proactive ? '开' : '关'}）`"
-            aria-label="能力与订阅"
+            :title="`能力（主动响应：${member.agent?.capabilities.proactive ? '开' : '关'}）`"
+            aria-label="能力"
             @click="openCapabilities(member)"
           >
             <NeumorphismIcon name="gear" size="xs" />
@@ -763,12 +741,12 @@ async function submitCapabilities(): Promise<void> {
   </NeumorphismModal>
 
   <!--
-    已有 Agent 的能力与频道订阅（只有管理员 / 所有者能打开 —— 入口按钮 v-if 已挡一层，
+    已有 Agent 的能力（只有管理员 / 所有者能打开 —— 入口按钮 v-if 已挡一层，
     服务端 update_agent 还会再校验一次）。
   -->
   <NeumorphismModal
     v-model="capsOpen"
-    :title="`能力与订阅 · ${capsAgent?.display_name ?? ''}`"
+    :title="`能力 · ${capsAgent?.display_name ?? ''}`"
     :size="440"
     :footer="true"
     confirm-label="保存"
@@ -791,30 +769,9 @@ async function submitCapabilities(): Promise<void> {
         </label>
         <p class="invite__note">
           不勾「主动响应」时，只有被 <code>@</code> 或单聊才会叫醒它；
-          勾上之后，它所在频道里的每一条消息都会派给它（每条都开一轮推理）。
+          勾上之后，<strong>它接入的所有频道</strong>里的每一条消息都会派给它
+          （包括之后新接入的频道，不用再逐个「添加」）。每条都开一轮推理。
         </p>
-      </section>
-
-      <section class="caps__block" aria-label="频道订阅">
-        <h4 class="caps__title">在哪些频道里主动响应</h4>
-        <p class="invite__note">
-          <template v-if="capsForm.subscriptions.length === 0">
-            当前不勾选 = <strong>它所在的所有频道</strong>都响应。
-          </template>
-          <template v-else>
-            只在这些频道里响应（别的频道仍然只有被 @ 或单聊才响应）。
-          </template>
-        </p>
-        <p v-if="capsChannels.length === 0" class="caps__empty">它还没加入任何频道。</p>
-        <NeumorphismCheckbox
-          v-for="channel in capsChannels"
-          :key="channel.id"
-          class="caps__channel"
-          :model-value="capsForm.subscriptions.includes(channel.id)"
-          :size="16"
-          :label="channel.name"
-          @update:model-value="checked => toggleCapsChannel(channel.id, checked)"
-        />
       </section>
 
       <NeumorphismAlert
@@ -1025,7 +982,7 @@ async function submitCapabilities(): Promise<void> {
   color: var(--nm-text-secondary);
 }
 
-/* 能力与订阅弹窗：两块内容（能力开关 / 频道订阅）上下排 */
+/* 能力弹窗：能力开关纵向排 */
 .caps {
   display: flex;
   flex-direction: column;
@@ -1038,21 +995,4 @@ async function submitCapabilities(): Promise<void> {
   gap: var(--et-gap-stack);
 }
 
-.caps__title {
-  margin: 0;
-  font-size: var(--nm-font-xs);
-  font-weight: 600;
-  color: var(--nm-text-placeholder);
-  letter-spacing: 0.06em;
-}
-
-.caps__channel {
-  align-self: flex-start;
-}
-
-.caps__empty {
-  margin: 0;
-  font-size: var(--nm-font-xs);
-  color: var(--nm-text-placeholder);
-}
 </style>

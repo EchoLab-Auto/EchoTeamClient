@@ -509,7 +509,6 @@ export function createAgent(input: {
   model?: string
   capabilities?: Record<string, boolean>
   tools?: Array<{ name: string; description: string; requires_approval: boolean }>
-  subscriptions?: string[]
 }): Promise<{ me: Member; token: string }> {
   return request<{ me: Member; token: string }>('/api/agents', { method: 'POST', body: input })
 }
@@ -521,7 +520,6 @@ export function updateAgent(
     model?: string
     capabilities?: Record<string, boolean>
     tools?: Array<{ name: string; description: string; requires_approval: boolean }>
-    subscriptions?: string[]
   },
 ): Promise<Member> {
   return request<Member>(`/api/agents/${encodeURIComponent(memberId)}`, {
