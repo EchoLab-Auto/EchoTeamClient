@@ -28,6 +28,7 @@ import { useTheme } from '@echolab-auto/ui-frame/composables/useTheme'
 import { createTeam, errorMessage } from '../api/http'
 import type { Channel } from '../api/types'
 import ChannelSettingsModal from './ChannelSettingsModal.vue'
+import DocSpaceModal from './DocSpaceModal.vue'
 import TeamManageModal from './TeamManageModal.vue'
 import {
   channelTitle,
@@ -71,6 +72,11 @@ const settingsTarget = ref<Channel | null>(null)
 
 /** 组织管理弹窗（组织名 / 描述、子组织树、负责人、成员、用户组、频道） */
 const showOrgSettings = ref(false)
+/**
+ * 文档空间弹窗：侧栏「文档」入口点开的——默认是**当前组织**（`orgTeam`）的文档。
+ * 组织管理里选中的子组织也能打开它（那一份挂在 TeamManageModal 内）。
+ */
+const showDocs = ref(false)
 /**
  * 从「＋ 新建」菜单直接进某个新建表单（'new-team' / 'new-group'）：作为
  * `initial-action` 传给 TeamManageModal，弹窗关掉时清回 null（消费一次即止）。
@@ -492,6 +498,19 @@ function channelHint(channel: Channel): string {
       </div>
     </nav>
 
+    <!-- 文档：侧栏的常驻入口（在「组织管理」**上方**）——打开当前组织的文档空间。
+         组织 / 子组织自己的文档都在里面（子组织的文档从组织管理里点进去）。 -->
+    <button
+      type="button"
+      class="sidebar__org-settings sidebar__docs"
+      aria-label="文档"
+      title="文档：当前组织的文档空间"
+      @click="showDocs = true"
+    >
+      <NeumorphismIcon name="file-text" size="xs" />
+      <span class="sidebar__org-settings-label">文档</span>
+    </button>
+
     <!-- 组织管理：侧栏最下方的常驻入口。点开就是「组织管理」那套页面
          （组织名称与描述、子组织树、负责人、成员、用户组、频道）—— 桌面端除了
          成员栏里那颗小图标，这里是唯一明显的入口。 -->
@@ -583,6 +602,12 @@ function channelHint(channel: Channel): string {
       @update:model-value="value => { if (!value) orgSettingsRequest = null }"
       @channel-created="emit('channel-created', $event)"
       @channel-open="onOrgChannelOpen"
+    />
+    <!-- 文档：当前组织（顶层团队）的文档空间。子组织的那份从组织管理里点进去 -->
+    <DocSpaceModal
+      v-model="showDocs"
+      :team-id="orgTeam?.id ?? null"
+      :team-name="orgTeam?.name ?? orgName"
     />
   </aside>
 </template>
@@ -1020,6 +1045,11 @@ function channelHint(channel: Channel): string {
     color: var(--nm-text-primary);
     background-color: color-mix(in srgb, var(--nm-shadow-ambient-md) 70%, transparent);
   }
+}
+
+/* 「文档」入口：就在「组织管理」上面，同款行样式；多给一条分隔线让它与频道列表分开 */
+.sidebar__docs {
+  margin-bottom: calc(var(--et-gap-block) * -1);
 }
 
 .sidebar__org-settings-label {
