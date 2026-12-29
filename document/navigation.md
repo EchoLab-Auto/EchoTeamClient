@@ -36,7 +36,7 @@ html.et-shell body { overflow: hidden; overscroll-behavior: none; }
 
 `ChannelSidebar`（频道列表）｜`main`（`MessageList` + `ComposerBar`）｜`MemberPanel`（成员）。
 
-**成员面板 = 当前频道的成员**：`membersOfChannel(channel)` 读 `channel.member_ids`（按「成员 / Agent」分组），换频道列表跟着换——不是工作区全员。公开频道的成员也是**显式名单**（创建者 / 被邀请 / 发过言的人，见服务端 0.3.63）：公开频道仍然全员可读可发，但「能看」≠「是成员」；在工作区里没在频道说过话的人不在成员面板里（自己不在其中时「修改密码」入口退到面板头部，`selfInChannel`）。栏头的「管理成员」（`MemberManageModal`，owner/admin）和「组织管理」（`TeamManageModal`）仍是**工作区 / 组织级**的，不随频道变。
+**成员面板 = 当前频道的成员**：`membersOfChannel(channel)` 读 `channel.member_ids`（按「成员 / Agent」分组），换频道列表跟着换——不是工作区全员。公开频道的成员也是**显式名单**（创建者 / 被邀请 / 发过言的人，见服务端 0.3.63）：公开频道仍然全员可读可发，但「能看」≠「是成员」；在工作区里没在频道说过话的人不在成员面板里（自己不在其中时「修改密码」入口退到面板头部，`selfInChannel`）。栏头的「管理成员」（`MemberManageModal`，owner/admin）和「组织管理」（`TeamManageModal`）仍是**工作区 / 组织级**的，不随频道变。Agent 卡片之间 **12px**（`.agent-list`：`.member-group` 的 2px 是给文字行用的，卡片带 10px 模糊阴影，2px 时上下两张会糊在一起）；Agent 分组标题右侧的入口文字是「**+ 添加**」（`member-group__action`，以前叫「+ 新建」），点击开 `MemberManageModal`（其中的分区标题也叫「添加 Agent」）；手机组织看板 Agent 页底部主按钮 / 弹窗标题同为「添加 Agent」。
 顶栏从左到右：频道名 / topic ｜ 语音 / 视频按钮（仅 `callState.current === null` 时出现）｜（移动端：搜索、成员抽屉按钮）｜ Agent 在线数 ｜ `ConnectionBadge`。
 桌面端的「搜索」与「成员栏开关」**不在顶栏**：它们是主栏最右端的竖排工具条 `.shell__rail`（`.shell__main` 是 flex row，左列 `.shell__main-col` 放 banner / 审批 / 消息流 / 输入区，右列就是这条 44px 窄列：按钮 32 + 右侧 12 呼吸）。两颗按钮**纵向**排列（`flex-direction: column`，间距 `--et-gap-block` 12px，顶部 `--et-pad-panel` 12px），占的是自己的列 → 不压消息、不盖滚动条。成员按钮 `shell__members-toggle`（`aria-pressed` = 成员栏是否展开）就在这条里；`role="toolbar" aria-orientation="vertical"`。
 手机（≤768px）不渲染 `.shell__rail`：搜索按钮（32px）与成员抽屉按钮（40px）仍在顶栏里，DOM 顺序即「返回 / 频道名 / 搜索 / 连接点 / 成员」。

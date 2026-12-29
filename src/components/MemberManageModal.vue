@@ -433,7 +433,7 @@ function resetInviteDraftOnly(): void {
 // ─────────────────────────── Agent：能力与订阅（编辑已有 Agent） ───────────────────────────
 
 /*
- * 桌面端原来没有「改已有 Agent 能力」的入口：那三个开关只在**新建** Agent 时
+ * 桌面端原来没有「改已有 Agent 能力」的入口：那三个开关只在**添加** Agent 时
  * 出现（「可主动发言」的勾选只在手机端的「组织」页有）。于是"让 Agent 不用被
  * @ 也能接常规消息"这件事，在桌面客户端里无处可点 —— 这个弹窗补的就是这一格。
  *
@@ -689,11 +689,11 @@ async function submitCapabilities(): Promise<void> {
         />
       </section>
 
-      <!-- ───────────── 新建 Agent ─────────────
+      <!-- ───────────── 添加 Agent ─────────────
            Agent 与人类走两条完全不同的创建路径：这里不设密码、只签发令牌。
            令牌的展示在列表上方那个唯一的区块里（同一时刻只显示一份）。 -->
-      <section v-if="canManage" class="invite" aria-label="新建 Agent">
-        <h3 class="invite__title">新建 Agent</h3>
+      <section v-if="canManage" class="invite" aria-label="添加 Agent">
+        <h3 class="invite__title">添加 Agent</h3>
         <p class="invite__note">
           Agent 只有一条长期令牌，没有密码。创建后立刻签发，明文只显示一次。
         </p>

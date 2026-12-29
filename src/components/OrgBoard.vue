@@ -717,20 +717,20 @@ watch(
     </div>
 
     <!--
-      主操作按钮固定在页面底部（不在滚动区里）：手机上"新建 Agent"是这一页
+      主操作按钮固定在页面底部（不在滚动区里）：手机上"添加 Agent"是这一页
       最常做的事，滚到列表末尾才看得见等于藏起来了。
     -->
     <div v-if="tab === 'agents' && canManage" class="page__foot">
       <NeumorphismButton variant="primary" :size="44" class="page__new" @click="openCreate">
         <NeumorphismIcon name="plus" size="sm" />
-        新建 Agent
+        添加 Agent
       </NeumorphismButton>
     </div>
 
-    <!-- ─────────── 创建 Agent ─────────── -->
+    <!-- ─────────── 添加 Agent ─────────── -->
     <NeumorphismModal
       v-model="showCreate"
-      title="新建 Agent"
+      title="添加 Agent"
       :size="420"
       :footer="false"
       :mask-closable="false"

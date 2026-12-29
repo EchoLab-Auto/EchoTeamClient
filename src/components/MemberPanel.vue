@@ -265,68 +265,70 @@ async function submitPassword(): Promise<void> {
             v-if="canManageMembers"
             type="button"
             class="member-group__action"
-            title="新建一个 Agent（签发令牌）"
+            title="添加一个 Agent（签发令牌）"
             @click="showManage = true"
           >
-            + 新建
+            + 添加
           </button>
         </h3>
-        <article
-          v-for="agent in agents"
-          :key="agent.id"
-          class="agent"
-          :class="{ 'agent--busy': activeTasksOf(agent) > 0 }"
-        >
-          <div class="agent__head">
-            <NeumorphismAvatar :initials="initialsOf(agent.display_name)" :size="28" shape="circle" />
-            <div class="agent__text">
-              <span class="agent__name">
-                {{ agent.display_name }}
-                <NeumorphismStatusDot
-                  :status="presenceStatus(agent)"
-                  :size="7"
-                  :pulse="agent.presence === 'online'"
-                  :label="presenceLabel(agent)"
-                />
-              </span>
-              <span class="agent__username">@{{ agent.username }}</span>
+        <div v-if="agents.length > 0" class="agent-list">
+          <article
+            v-for="agent in agents"
+            :key="agent.id"
+            class="agent"
+            :class="{ 'agent--busy': activeTasksOf(agent) > 0 }"
+          >
+            <div class="agent__head">
+              <NeumorphismAvatar :initials="initialsOf(agent.display_name)" :size="28" shape="circle" />
+              <div class="agent__text">
+                <span class="agent__name">
+                  {{ agent.display_name }}
+                  <NeumorphismStatusDot
+                    :status="presenceStatus(agent)"
+                    :size="7"
+                    :pulse="agent.presence === 'online'"
+                    :label="presenceLabel(agent)"
+                  />
+                </span>
+                <span class="agent__username">@{{ agent.username }}</span>
+              </div>
+              <!--
+                私聊入口放在名字行最右，不单独占一行。
+                Agent 卡片是 flex 列，按钮以前是它的直接子节点 —— 默认 stretch
+                被拉成整行宽（实测 247px），把卡片撑高、看着像个大横条。
+              -->
+              <button
+                v-if="!agent.disabled && me?.role !== 'guest'"
+                type="button"
+                class="dm-action"
+                :aria-label="`私聊 ${agent.display_name}`"
+                :title="`私聊 ${agent.display_name}`"
+                @click="emit('direct-message', agent.id)"
+              >
+                私聊
+              </button>
             </div>
-            <!--
-              私聊入口放在名字行最右，不单独占一行。
-              Agent 卡片是 flex 列，按钮以前是它的直接子节点 —— 默认 stretch
-              被拉成整行宽（实测 247px），把卡片撑高、看着像个大横条。
-            -->
-            <button
-              v-if="!agent.disabled && me?.role !== 'guest'"
-              type="button"
-              class="dm-action"
-              :aria-label="`私聊 ${agent.display_name}`"
-              :title="`私聊 ${agent.display_name}`"
-              @click="emit('direct-message', agent.id)"
-            >
-              私聊
-            </button>
-          </div>
-          <p v-if="agent.agent?.description" class="agent__desc">{{ agent.agent.description }}</p>
+            <p v-if="agent.agent?.description" class="agent__desc">{{ agent.agent.description }}</p>
 
-          <div class="agent__caps">
-            <span
-              v-for="capability in capabilitiesOf(agent)"
-              :key="capability.key"
-              class="cap-chip"
-            >
-              {{ capability.label }}
-            </span>
-            <span v-if="capabilitiesOf(agent).length === 0" class="agent__caps-empty">未声明能力</span>
-          </div>
+            <div class="agent__caps">
+              <span
+                v-for="capability in capabilitiesOf(agent)"
+                :key="capability.key"
+                class="cap-chip"
+              >
+                {{ capability.label }}
+              </span>
+              <span v-if="capabilitiesOf(agent).length === 0" class="agent__caps-empty">未声明能力</span>
+            </div>
 
-          <div class="agent__foot">
-            <span class="agent__model">{{ agent.agent?.model ?? '未标注模型' }}</span>
-            <span class="agent__tasks" :class="{ 'agent__tasks--busy': activeTasksOf(agent) > 0 }">
-              {{ activeTasksOf(agent) > 0 ? `${activeTasksOf(agent)} 个任务执行中` : '空闲' }}
-            </span>
-          </div>
-        </article>
+            <div class="agent__foot">
+              <span class="agent__model">{{ agent.agent?.model ?? '未标注模型' }}</span>
+              <span class="agent__tasks" :class="{ 'agent__tasks--busy': activeTasksOf(agent) > 0 }">
+                {{ activeTasksOf(agent) > 0 ? `${activeTasksOf(agent)} 个任务执行中` : '空闲' }}
+              </span>
+            </div>
+          </article>
+        </div>
         <p v-if="agents.length === 0" class="member-group__empty">当前频道没有 Agent</p>
       </section>
     </div>
@@ -473,7 +475,7 @@ async function submitPassword(): Promise<void> {
   letter-spacing: 0.06em;
 }
 
-/* 「+ 新建」：贴着分组标题，用极轻的样式——它是个辅助入口，
+/* 「+ 添加」：贴着分组标题，用极轻的样式——它是个辅助入口，
    不该和成员行的按钮抢注意力。 */
 .member-group__action {
   margin-left: auto;
@@ -492,7 +494,7 @@ async function submitPassword(): Promise<void> {
 }
 
 /*
- * 触屏：这个按钮实测只有 38×16 —— 手指点不中，而且它是"新建 Agent"的唯一
+ * 触屏：这个按钮实测只有 38×16 —— 手指点不中，而且它是"添加 Agent"的唯一
  * 入口（在成员抽屉里）。把命中区抬到 44 高、左右多给一点内边距。
  */
 @media (pointer: coarse) {
@@ -553,6 +555,19 @@ async function submitPassword(): Promise<void> {
   @media (hover: none) {
     opacity: 1;
   }
+}
+
+/*
+ * Agent 卡片列表：卡片之间 12px，不用 `.member-group` 的 2px（那是给文字行用的）。
+ *
+ * 每张卡带 `3px 3px 10px` 暗影 + `-2px -2px 8px` 亮影，实测 2px 间隙时上下两张
+ * 卡的阴影叠在一起，看起来像一张卡中间被横切了一刀。12px 与卡片内边距同值，
+ * 卡片之间读得开，也不至于把一屏塞不下三张卡。
+ */
+.agent-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--et-gap-block);
 }
 
 .agent {
