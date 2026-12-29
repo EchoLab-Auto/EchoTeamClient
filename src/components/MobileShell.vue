@@ -237,6 +237,13 @@ const DOCK_SQUIRCLE_EXPONENT = 2.5
  */
 const DOCK_SHADOW_RADIUS_RATIO = 0.95
 
+/**
+ * 玻璃片到 底栏轮廓 的内缩（**四边等距**）：上 / 下 / 左 / 右都是 4px。
+ * 写进 CSS 变量 `--lens-inset` 给样式定位，同时用来算玻璃片的超椭圆轮廓
+ * （以前是上下 4、左右 12——一选中就看出玻璃片贴上下边、离左右端远）。
+ */
+const DOCK_LENS_INSET = 4
+
 function measureTabbar(): void {
   const el = tabbarRef.value
   if (el === null) return
@@ -274,20 +281,49 @@ const tabbarShapeStyle = computed<Record<string, string> | undefined>(() => {
   }
 })
 
+/**
+ * 选中项磨砂玻璃片（.tabbar-dock__lens）的轮廓：**底栏超椭圆的等距偏移曲线**。
+ *
+ * 玻璃片四边内缩 DOCK_LENS_INSET（见样式里 --lens-inset 的定位），轮廓要是底栏轮廓往里
+ * 推 4px 的那条线，四边 + 四角才处处等距。偏移曲线不留在超椭圆族内，但同族取「半径 =
+ * 外层半径 − 内缩」（28 = 32 − 4）实测与真偏移曲线最大偏差仅 ≈0.3px（R=32、d=4、指数
+ * 2.5），肉眼即等距；换成普通 border-radius: 28px 的圆弧则在 45° 处松到 ≈6.3px（偏差
+ * 2.3px）——所以这里也要 clip-path。尺寸用底栏的实测值：宽 = 底栏宽 / 4 − 2×内缩
+ * （与样式里的 width 一致），高 = 底栏高 − 2×内缩。和 __surface 一样：clip-path 生效时
+ * 把 border-radius 归零；首帧没量到用样式表的 28px 兜底。
+ */
+const tabbarLensShapeStyle = computed<Record<string, string> | undefined>(() => {
+  const { width, height } = tabbarBox.value
+  const lensWidth = width / 4 - DOCK_LENS_INSET * 2
+  const lensHeight = height - DOCK_LENS_INSET * 2
+  if (lensWidth < 1 || lensHeight < 1) return undefined
+  return {
+    clipPath: squircleClipPath({
+      width: lensWidth,
+      height: lensHeight,
+      radius: lensHeight / 2,
+      exponent: DOCK_SQUIRCLE_EXPONENT,
+    }),
+    borderRadius: '0px',
+  }
+})
+
 /** 当前选中的标签序号：选中项的磨砂玻璃片（.tabbar-dock__lens）靠它平移 */
 const activeTabSlot = computed(() =>
   Math.max(0, TAB_ITEMS.findIndex(item => item.key === props.tab)),
 )
 
 /**
- * dock 根节点的内联样式：`--slot` 交给玻璃片定位；border-radius 只给 box-shadow 定轮廓
- * （超椭圆的等效圆；wrapper 不 overflow: hidden，不裁内容）。
+ * dock 根节点的内联样式：`--slot` 交给玻璃片定位；`--lens-inset` 是玻璃片四边到轮廓的
+ * 等距内缩；border-radius 只给 box-shadow 定轮廓（超椭圆的等效圆；wrapper 不
+ * overflow: hidden，不裁内容）。
  */
 const tabbarDockStyle = computed<Record<string, string>>(() => {
   const { height } = tabbarBox.value
   const shadowRadius = height > 0 ? (height / 2) * DOCK_SHADOW_RADIUS_RATIO : 32
   return {
     '--slot': String(activeTabSlot.value),
+    '--lens-inset': `${DOCK_LENS_INSET}px`,
     borderRadius: `${shadowRadius}px`,
   }
 })
@@ -441,7 +477,7 @@ const tabbarDockStyle = computed<Record<string, string>>(() => {
     -->
     <div class="tabbar-dock" :style="tabbarDockStyle">
       <div class="tabbar-dock__surface" :style="tabbarShapeStyle" aria-hidden="true" />
-      <span class="tabbar-dock__lens" aria-hidden="true" />
+      <span class="tabbar-dock__lens" :style="tabbarLensShapeStyle" aria-hidden="true" />
       <nav ref="tabbarRef" class="tabbar" aria-label="主导航">
         <button
           v-for="item in TAB_ITEMS"
@@ -639,29 +675,42 @@ const tabbarDockStyle = computed<Record<string, string>>(() => {
 }
 /*
  * 选中项的磨砂玻璃片：盖在底栏表面上、按钮下面（「选中 = 覆盖磨砂玻璃」，不是内凹）。
- * 位置跟 --slot 走（四等分，每边留 4px）：宽 = 一列 - 8；平移步长 100% + 8 = 一列
- * （translate 的 % 是自己的宽）。玻璃材质同 ui-frame 的玻璃档位：半透明亮底 +
- * backdrop-filter + 1px 高光内描边 + 轻阴影。
+ * 位置跟 --slot 走：**四边等距**内缩 --lens-inset（= 4px，JS 的 DOCK_LENS_INSET）——
+ * 四列各占 25%，玻璃片 = 一列左右各缩 2×内缩：宽 = 100% / 4 - 2×内缩，平移步长
+ * 100% + 2×内缩 = 一列（translate 的 % 是自己的宽）。轮廓是底栏超椭圆的等距偏移曲线
+ * （clip-path，见 tabbarLensShapeStyle；首帧兜底 28px 圆角）——不只是上下 / 左右留白
+ * 相等，四个角也跟着平行。
+ * clip-path 会把元素自己的 box-shadow 一起裁掉，所以投影改由 .tabbar-dock::after
+ * 这枚同形、同步平移的伪元素来画（只画阴影，不画表面）。
+ * 玻璃材质同 ui-frame 的玻璃档位：半透明亮底 + backdrop-filter + 1px 高光内描边。
  */
-.tabbar-dock__lens {
+@mixin dock-lens-box {
   position: absolute;
+  top: var(--lens-inset, 4px);
+  bottom: var(--lens-inset, 4px);
+  left: var(--lens-inset, 4px);
+  width: calc(100% / 4 - 2 * var(--lens-inset, 4px));
+  border-radius: 28px;
+  transform: translateX(calc(var(--slot, 0) * (100% + 2 * var(--lens-inset, 4px))));
+  @media (prefers-reduced-motion: no-preference) {
+    transition: transform 305ms cubic-bezier(.25, 1.14, .4, 1);
+  }
+}
+.tabbar-dock::after {
+  content: '';
+  z-index: 0;
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--nm-shadow-dark) 60%, transparent);
+  @include dock-lens-box;
+}
+.tabbar-dock__lens {
   z-index: 1;
-  top: 4px;
-  bottom: 4px;
-  left: 12px;
-  width: calc((100% - 16px) / 4 - 8px);
-  border-radius: 20px;
-  transform: translateX(calc(var(--slot, 0) * (100% + 8px)));
   background: color-mix(in srgb, var(--nm-shadow-light) 50%, transparent);
   backdrop-filter: blur(14px) saturate(1.3);
   -webkit-backdrop-filter: blur(14px) saturate(1.3);
   box-shadow:
     inset 0 0 0 1px color-mix(in srgb, var(--nm-shadow-light) 60%, transparent),
-    inset 0 1px 0 color-mix(in srgb, var(--nm-shadow-light) 80%, transparent),
-    0 2px 6px color-mix(in srgb, var(--nm-shadow-dark) 60%, transparent);
-  @media (prefers-reduced-motion: no-preference) {
-    transition: transform 305ms cubic-bezier(.25, 1.14, .4, 1);
-  }
+    inset 0 1px 0 color-mix(in srgb, var(--nm-shadow-light) 80%, transparent);
+  @include dock-lens-box;
 }
 .tabbar {
   position: relative;
