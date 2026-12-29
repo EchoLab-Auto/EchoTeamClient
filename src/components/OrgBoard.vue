@@ -53,7 +53,7 @@ import {
   updateAgent,
 } from '../api/http'
 import type { AgentStatusSummary, GroupView, Member, TeamView } from '../api/types'
-import { agentMembers, humanMembers, setAgentActivity, upsertMember } from '../stores/channels'
+import { agentMembers, humanMembers, setAgentActivity, setCurrentChannel, upsertMember } from '../stores/channels'
 import { isAdminRole, session } from '../stores/session'
 import { groupTeamsByParent } from '../stores/teams'
 import { initialsOf } from '../utils/format'
@@ -63,17 +63,37 @@ import { orgStack, pushOrg } from '../stores/orgNav'
 
 const toast = useToast({ maxCount: 3 })
 
+const emit = defineEmits<{
+  /** 在这个子组织下新建频道（带 teamId → NewChannelModal 的「归属子组织」预选） */
+  (e: 'new-channel', kind: 'public', teamId: string): void
+  /** 点了一个频道 → 打开聊天页 */
+  (e: 'open-channel', channelId: string): void
+}>()
+
 type BoardTab = 'overview' | 'agents' | 'org'
 const tab = ref<BoardTab>('overview')
 const BOARD_TABS: Array<{ key: BoardTab; label: string }> = [
   { key: 'overview', label: '概览' },
   { key: 'agents', label: 'Agent' },
-  { key: 'org', label: '组织结构' },
+  { key: 'org', label: '组织管理' },
 ]
 
 const me = computed(() => session.me)
 /** 写操作的权限闸门。服务端仍会再校验一次——这里只用来"别让人点了才被拒"。 */
 const canManage = computed(() => isAdminRole(me.value?.role))
+/** 访客不能建频道（服务端 `CreateChannel`） */
+const canCreateChannel = computed(() => me.value?.role !== 'guest')
+
+/** 在某个子组织下面新建频道：交给 AppShell 的 NewChannelModal（预选归属） */
+function newChannelInTeam(teamId: string): void {
+  emit('new-channel', 'public', teamId)
+}
+
+/** 打开聊天页（先切当前频道，再让 AppShell 打开手机聊天页） */
+function openChannel(channelId: string): void {
+  setCurrentChannel(channelId)
+  emit('open-channel', channelId)
+}
 const workspaceName = computed(() => session.workspace?.name ?? 'EchoTeam')
 
 // ─────────────────────────── 数据 ───────────────────────────
@@ -342,7 +362,11 @@ watch(
     组织管理页（详情 / 选择器 / 新建）打开时，整页让位给它：那几层是「页面」
     不是弹窗，页头与标签条都该换掉。
   -->
-  <OrgManagePage v-if="orgStack.length > 0" />
+  <OrgManagePage
+    v-if="orgStack.length > 0"
+    @new-channel="(kind, teamId) => emit('new-channel', kind, teamId)"
+    @open-channel="openChannel"
+  />
 
   <section v-else class="page" aria-label="组织看板">
     <header class="page__head">
@@ -581,10 +605,10 @@ watch(
             子组织
             <span class="group__count">{{ teams.length }}</span>
             <button
-              v-if="canManage"
               type="button"
               class="group__add"
-              title="新建子组织"
+              :disabled="!canManage"
+              :title="canManage ? '新建子组织' : '需要管理员权限'"
               aria-label="新建子组织"
               @click="pushOrg({ name: 'new-team', parentId: null })"
             >
@@ -638,6 +662,19 @@ watch(
                 </span>
               </span>
               <span class="row__time">{{ node.team.member_count }} 人</span>
+              <!-- 在这个子组织下新建频道（嵌在整行 button 里，所以用 span role=button） -->
+              <span
+                v-if="canCreateChannel"
+                class="org-row__add"
+                role="button"
+                tabindex="0"
+                :aria-label="`在「${node.team.name}」下新建频道`"
+                :title="`在「${node.team.name}」下新建频道`"
+                @click.stop="newChannelInTeam(node.team.id)"
+                @keydown.enter.stop="newChannelInTeam(node.team.id)"
+              >
+                <NeumorphismIcon name="plus" size="xs" tone="muted" />
+              </span>
               <NeumorphismIcon name="chevron-right" size="xs" tone="muted" />
             </button>
           </template>
@@ -649,10 +686,10 @@ watch(
             用户组
             <span class="group__count">{{ groups.length }}</span>
             <button
-              v-if="canManage"
               type="button"
               class="group__add"
-              title="新建用户组"
+              :disabled="!canManage"
+              :title="canManage ? '新建用户组' : '需要管理员权限'"
               aria-label="新建用户组"
               @click="pushOrg({ name: 'new-group' })"
             >
@@ -1073,14 +1110,34 @@ watch(
   color: var(--nm-text-secondary);
   cursor: pointer;
 
-  &:active {
+  &:not(:disabled):active {
     background-color: var(--nm-surface-color);
+  }
+
+  &:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
   }
 }
 
 /* 子组织行：比普通 .row 矮一点（树行要一屏塞得下十来个），折叠箭头占 24px 宽 */
 .org-row {
   min-height: 56px;
+}
+
+.org-row__add {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--nm-border-radius-sm);
+  color: var(--nm-text-placeholder);
+
+  &:active {
+    background-color: var(--nm-surface-color);
+  }
 }
 
 .org-row__twisty {

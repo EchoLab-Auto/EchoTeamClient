@@ -47,7 +47,8 @@ graph LR
 |---|---|---|---|---|
 | 1 | 设置抽屉（桌面） | `showSettings` | 侧栏「设置」按钮（`@open-settings`） | ✕ / 遮罩 / 返回手势 |
 | 2 | 搜索：桌面 = 右栏展开的搜索列 `aside.search-col`（和成员栏同一列、同一条 `grid-template-columns 0.2s ease` 伸缩，无遮罩）；手机 = `NeumorphismDrawer` position="right" 460 | `showSearch` | 工具条 🔍 / 侧栏搜索 / 手机顶栏搜索 → `openSearch()` | ✕ / Esc / 再点 🔍 → `closeSearch()`（同时清 `searchQuery` 与 `searchHits`）／手机抽屉另可点遮罩 / 返回手势 |
-| 3 | 新建频道 / 发起私聊弹窗 | `showNewChannel` | 手机首页「＋」、侧栏「发起私聊」→ `startConversation(kind)`。桌面「新建频道」在组织设置里（`TeamManageModal` 自带一份 `NewChannelModal`，不进这个栈） | v-model 置 false / 返回手势 |
+| 3 | 新建频道 / 发起私聊弹窗 | `showNewChannel` | 手机首页「＋」、侧栏「＋ 新建」菜单 / 「发起私聊」、手机组织页「＋ / 新建频道」→ `startConversation(kind, teamId?)`。桌面「组织管理」里的新建（`TeamManageModal` 自带一份 `NewChannelModal`，不进这个栈） | v-model 置 false / 返回手势 |
+| 3b | 手机频道设置弹窗 | `mobileChannelSettingsOpen` | 手机聊天页顶栏齿轮 → `ChannelSettingsModal`（桌面端挂在 `ChannelSidebar`，不进这个栈） | v-model 置 false / 返回手势 |
 | 4 | 编辑消息弹窗 | `messageUi.editingId`（computed `editOpen`） | `MessageRow`「编辑」→ `openEditor(id)` | `closeEditor()` |
 | 5 | 线程抽屉 | `messageUi.threadRootId`（computed `threadOpen`） | `MessageRow`「查看线程」→ `openThread(rootId)` | `closeThread()` |
 | 6 | 成员抽屉（手机聊天页） | `membersOpen` | 聊天页右上角「成员」 | 点遮罩 `membersOpen = false` / 返回手势 |
@@ -68,7 +69,7 @@ graph LR
 
 ## 不在返回栈里的弹窗
 
-`NeumorphismModal` 家族——成员管理（`MemberManageModal`）、组织架构（`TeamManageModal`）、频道设置（`ChannelSettingsModal`）、修改密码、新建工作区（`NewWorkspaceModal`）——**没有**登记 `useBackLayer`：靠 Esc / 遮罩 / 按钮关闭，返回手势不会关它们。
+`NeumorphismModal` 家族——成员管理（`MemberManageModal`）、组织管理（`TeamManageModal`）、桌面侧栏的频道设置（`ChannelSettingsModal`）、修改密码、新建工作区（`NewWorkspaceModal`）——**没有**登记 `useBackLayer`：靠 Esc / 遮罩 / 按钮关闭，返回手势不会关它们。（手机聊天页的频道设置是挂在 `AppShell` 的另一份实例，已登记。）
 （`NewChannelModal`、`EditMessageModal` 虽然也是 modal，但它们在 AppShell 里被 v-model 托管，所以登记了。搜索（`showSearch`）同样登记了——桌面端它虽然只是右栏的一列，仍然是一个可返回手势关掉的层。）
 
 ## 关层时顺带做的事

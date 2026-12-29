@@ -24,20 +24,28 @@ import {
   NeumorphismInput,
   NeumorphismModal,
   NeumorphismRadio,
+  NeumorphismSelect,
   NeumorphismSwitch,
   useToast,
 } from '@echolab-auto/ui-frame'
-import type { Channel, ChannelKind, Member } from '../api/types'
-import { createChannel, errorMessage } from '../api/http'
+import type { NeumorphismSelectOption } from '@echolab-auto/ui-frame'
+import type { Channel, ChannelKind, Member, TeamView } from '../api/types'
+import { createChannel, errorMessage, listTeams } from '../api/http'
 import { channelState } from '../stores/channels'
 import { distributeChannelKey, e2eeState } from '../stores/e2ee'
 import { session } from '../stores/session'
+import { setTeams, teamState } from '../stores/teams'
 import { initialsOf } from '../utils/format'
 
 const props = defineProps<{
   modelValue: boolean
   /** 打开时预选的类型；缺省保持原有行为（公开频道）。 */
   initialKind?: 'dm' | 'private' | 'public'
+  /**
+   * 打开时预选的「归属子组织」（组织管理里点某个子组织的「＋ 新建频道」时传进来）。
+   * 缺省 = 不归属；每次打开都是干净表单，宿主不需要额外的重置 API。
+   */
+  initialTeamId?: string
 }>()
 
 const emit = defineEmits<{
@@ -54,8 +62,31 @@ const kind = ref<ChannelKind>('public')
 const encrypted = ref(false)
 const selectedMemberIds = ref<string[]>([])
 const memberQuery = ref('')
+/** 归属子组织（'' = 不归属；单聊忽略） */
+const teamId = ref('')
+const teams = ref<TeamView[]>([])
 const error = ref('')
 const submitting = ref(false)
+
+/**
+ * 归属子组织候选：`（不归属）` + 全部子组织（按层级缩进）。
+ *
+ * 拉不到时退回 store 里已有的那份（侧栏/组织管理通常已经拉过）——选不了归属
+ * 不该挡住建频道。
+ */
+const teamOptions = computed<NeumorphismSelectOption[]>(() => [
+  { label: '（不归属任何子组织）', value: '' },
+  ...teams.value.map(team => ({ label: team.name, value: team.id })),
+])
+
+async function reloadTeams(): Promise<void> {
+  try {
+    teams.value = await listTeams()
+    setTeams(teams.value)
+  } catch {
+    teams.value = teamState.teams
+  }
+}
 
 const open = computed({
   get: () => props.modelValue,
@@ -142,8 +173,10 @@ watch(
     encrypted.value = false
     selectedMemberIds.value = []
     memberQuery.value = ''
+    teamId.value = props.initialTeamId ?? ''
     error.value = ''
     submitting.value = false
+    void reloadTeams()
   },
   { immediate: true }
 )
@@ -245,6 +278,8 @@ async function submit(): Promise<void> {
       encrypted: encrypted.value && canEncrypt.value,
       // 服务端会自动补齐发起人，但显式带上自己更直观
       member_ids: memberIds,
+      // 归属子组织：一次请求带过去（服务端建频道时校验并落库），不再「建完再 PATCH」
+      ...(requestKind === 'dm' || teamId.value === '' ? {} : { team_id: teamId.value }),
     })
     // 加密频道：创建后立刻生成频道密钥并给每个成员写入信封。
     // 这一步失败不算创建失败（频道已经存在），但要明确告知——否则用户以为
@@ -288,6 +323,7 @@ async function submit(): Promise<void> {
           placeholder="例如 product-design"
           :size="40"
           :maxlength="48"
+          required
         />
         <NeumorphismInput
           v-model="topic"
@@ -344,6 +380,21 @@ async function submit(): Promise<void> {
               </span>
             </span>
           </template>
+        </span>
+      </div>
+
+      <!-- 归属子组织：建的时候一次带上（以前只能建完再去频道设置里挂） -->
+      <div v-if="kind !== 'dm'" class="new-channel__team">
+        <span class="new-channel__label">归属子组织</span>
+        <NeumorphismSelect
+          v-model="teamId"
+          :size="36"
+          :options="teamOptions"
+          :disabled="submitting"
+          aria-label="频道归属的子组织"
+        />
+        <span class="new-channel__hint">
+          频道挂在哪个子组织下面——只是归属标签，不改变谁能看到它；可以不选。
         </span>
       </div>
 
@@ -454,7 +505,8 @@ async function submit(): Promise<void> {
   color: var(--nm-accent-text);
 }
 
-.new-channel__kind {
+.new-channel__kind,
+.new-channel__team {
   display: flex;
   flex-direction: column;
 }

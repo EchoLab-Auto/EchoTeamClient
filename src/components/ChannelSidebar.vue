@@ -2,8 +2,8 @@
 /**
  * 左栏：组织 + 搜索入口 + 频道列表 + "我"。
  *
- * 这里**没有**「新建频道」——它属于组织结构的范畴（频道挂在哪个子组织下），
- * 入口统一在底部的「组织设置」（`TeamManageModal`）里；侧栏只负责"看"和"切"。
+ * 新建入口集中在页头的「＋ 新建」菜单（新建频道 / 子组织 / 用户组 / 发起私聊），
+ * 深处的结构管理在侧栏底部的「组织管理」（`TeamManageModal`）里；侧栏只负责"看"和"切"。
  *
  * 频道按 kind 分组用图标区分（公开=消息气泡 / 私有=锁 / 单聊=人），
  * 而不是给每行加一段文字标签——列表要能一眼扫过，标签会挤占名字宽度。
@@ -69,12 +69,30 @@ const channelRows = computed<ChannelTreeRow[]>(() =>
  */
 const settingsTarget = ref<Channel | null>(null)
 
-/** 组织设置弹窗（组织名 / 描述、子组织树、负责人、成员、用户组） */
+/** 组织管理弹窗（组织名 / 描述、子组织树、负责人、成员、用户组、频道） */
 const showOrgSettings = ref(false)
+/**
+ * 从「＋ 新建」菜单直接进某个新建表单（'new-team' / 'new-group'）：作为
+ * `initial-action` 传给 TeamManageModal，弹窗关掉时清回 null（消费一次即止）。
+ */
+const orgSettingsRequest = ref<'new-team' | 'new-group' | null>(null)
+
+function openOrgManage(action: 'new-team' | 'new-group' | null = null): void {
+  orgSettingsRequest.value = action
+  showOrgSettings.value = true
+  newMenuOpen.value = false
+  orgMenuOpen.value = false
+}
+
+/** 组织管理里点了某个频道：关弹窗、切过去（与新建后的处理同一条路） */
+function onOrgChannelOpen(channel: Channel): void {
+  showOrgSettings.value = false
+  emit('channel-created', channel)
+}
 
 const emit = defineEmits<{
-  (e: 'new-channel', kind?: 'dm'): void
-  /** 组织设置里新建了频道：交给 AppShell 统一接管（并入列表 / 订阅 / 切过去） */
+  (e: 'new-channel', kind?: 'dm' | 'public', teamId?: string): void
+  /** 新建 / 打开了频道：交给 AppShell 统一接管（并入列表 / 订阅 / 切过去） */
   (e: 'channel-created', channel: Channel): void
   /** 打开搜索：面板由 AppShell 挂（它才知道怎么切频道 + 高亮命中消息） */
   (e: 'search'): void
@@ -109,15 +127,32 @@ const orgDesc = computed(() => {
 
 const toast = useToast({ maxCount: 3 })
 const orgMenuOpen = ref(false)
-/** 只有 owner / admin 能新建组织（服务端 `ManageTeams` 权限） */
+/** 页头的「＋ 新建」菜单（新建频道 / 新建子组织 / 新建用户组 / 发起私聊） */
+const newMenuOpen = ref(false)
+/** 只有 owner / admin 能新建组织 / 子组织 / 用户组（服务端 `ManageTeams` 权限） */
 const canManageOrgs = computed<boolean>(() => isAdminRole(me.value?.role))
+/** 访客不能建频道 / 发起私聊（服务端 `CreateChannel` / `CreateDm` 能力位） */
+const canCreateChannel = computed<boolean>(() => me.value?.role !== 'guest')
 
 function toggleOrgMenu(): void {
   orgMenuOpen.value = !orgMenuOpen.value
+  if (orgMenuOpen.value) newMenuOpen.value = false
 }
 
-function closeOrgMenu(): void {
+function toggleNewMenu(): void {
+  newMenuOpen.value = !newMenuOpen.value
+  if (newMenuOpen.value) orgMenuOpen.value = false
+}
+
+function closeMenus(): void {
   orgMenuOpen.value = false
+  newMenuOpen.value = false
+}
+
+/** 「＋ 新建」菜单：新建频道（可选归属子组织由弹窗里的「归属子组织」字段决定） */
+function newChannelFromMenu(): void {
+  newMenuOpen.value = false
+  emit('new-channel', 'public')
 }
 
 /** 选中一个组织：切过去（`currentOrgId` 决定侧栏那棵树画谁），收起下拉。 */
@@ -134,14 +169,14 @@ function pickOrg(teamId: string): void {
  */
 function onDocClick(event: MouseEvent): void {
   if (isFromOutsideClickIgnoredZone(event)) return
-  closeOrgMenu()
+  closeMenus()
 }
 function onDocKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape') closeOrgMenu()
+  if (event.key === 'Escape') closeMenus()
 }
 
-watch(orgMenuOpen, open => {
-  if (open) {
+watch([orgMenuOpen, newMenuOpen], ([org, menu]) => {
+  if (org || menu) {
     document.addEventListener('click', onDocClick)
     document.addEventListener('keydown', onDocKeydown)
   } else {
@@ -285,6 +320,70 @@ function channelHint(channel: Channel): string {
         </div>
       </div>
 
+      <!-- 「＋ 新建」：一个入口把四种「新建」收在一起（新建频道 / 子组织 / 用户组 / 发起私聊）。
+           以前桌面端新建频道只能进「组织管理」弹窗里点，路径长、归属还藏在"选中谁"里。 -->
+      <div class="sidebar__new">
+        <NeumorphismButton
+          class="sidebar__new-btn"
+          variant="ghost"
+          shape="square"
+          :size="28"
+          aria-haspopup="menu"
+          :aria-expanded="newMenuOpen"
+          aria-label="新建"
+          title="新建：频道 / 子组织 / 用户组 / 发起私聊"
+          @click.stop="toggleNewMenu"
+        >
+          <NeumorphismIcon name="plus" size="sm" />
+        </NeumorphismButton>
+        <div v-if="newMenuOpen" class="sidebar__new-menu" role="menu" aria-label="新建" @click.stop>
+          <button
+            type="button"
+            role="menuitem"
+            class="sidebar__new-item"
+            :disabled="!canCreateChannel"
+            :title="canCreateChannel ? '新建一个频道（可指定归属子组织）' : '访客不能新建频道'"
+            @click="newChannelFromMenu"
+          >
+            <NeumorphismIcon name="message" size="xs" />
+            <span>新建频道</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            class="sidebar__new-item"
+            :disabled="!canManageOrgs"
+            :title="canManageOrgs ? '新建一个子组织（部门）' : '需要管理员权限'"
+            @click="openOrgManage('new-team')"
+          >
+            <NeumorphismIcon name="grid" size="xs" />
+            <span>新建子组织</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            class="sidebar__new-item"
+            :disabled="!canManageOrgs"
+            :title="canManageOrgs ? '新建一个用户组' : '需要管理员权限'"
+            @click="openOrgManage('new-group')"
+          >
+            <NeumorphismIcon name="users" size="xs" />
+            <span>新建用户组</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            class="sidebar__new-item"
+            :disabled="!canCreateChannel"
+            :title="canCreateChannel ? '和某位成员发起私聊' : '访客不能发起私聊'"
+            @click="newMenuOpen = false; emit('new-channel', 'dm')"
+          >
+            <NeumorphismIcon name="user" size="xs" />
+            <span>发起私聊</span>
+          </button>
+        </div>
+      </div>
+
       <!-- 搜索：并进页头那一行。以前它和「新建频道」共占一整行（`sidebar__actions`），
            频道的新建搬进组织设置后，那一行只剩一个按钮，白占 32px 高度。 -->
       <NeumorphismButton
@@ -393,18 +492,18 @@ function channelHint(channel: Channel): string {
       </div>
     </nav>
 
-    <!-- 组织设置：侧栏最下方的常驻入口。点开就是「组织架构」那套页面
-         （组织名称与描述、子组织树、负责人、成员、用户组）—— 桌面端除了
+    <!-- 组织管理：侧栏最下方的常驻入口。点开就是「组织管理」那套页面
+         （组织名称与描述、子组织树、负责人、成员、用户组、频道）—— 桌面端除了
          成员栏里那颗小图标，这里是唯一明显的入口。 -->
     <button
       type="button"
       class="sidebar__org-settings"
-      aria-label="组织设置"
-      title="组织设置：组织名称与描述、子组织、成员、用户组"
-      @click="showOrgSettings = true"
+      aria-label="组织管理"
+      title="组织管理：组织名称与描述、子组织、成员、用户组、频道"
+      @click="openOrgManage()"
     >
       <NeumorphismIcon name="network" size="xs" />
-      <span class="sidebar__org-settings-label">组织设置</span>
+      <span class="sidebar__org-settings-label">组织管理</span>
     </button>
 
     <footer class="sidebar__me">
@@ -452,7 +551,7 @@ function channelHint(channel: Channel): string {
           :maxlength="48"
           @keydown.enter="createOrg"
         />
-        <p class="org-new__hint">新组织是一个空的顶层组织：建完切过去，可在「组织设置」里添加子组织与频道。</p>
+        <p class="org-new__hint">新组织是一个空的顶层组织：建完切过去，可在「组织管理」里添加子组织与频道。</p>
         <NeumorphismAlert
           v-if="newOrgError !== ''"
           type="error"
@@ -478,7 +577,13 @@ function channelHint(channel: Channel): string {
         </div>
       </template>
     </NeumorphismModal>
-    <TeamManageModal v-model="showOrgSettings" @channel-created="emit('channel-created', $event)" />
+    <TeamManageModal
+      v-model="showOrgSettings"
+      :initial-action="orgSettingsRequest"
+      @update:model-value="value => { if (!value) orgSettingsRequest = null }"
+      @channel-created="emit('channel-created', $event)"
+      @channel-open="onOrgChannelOpen"
+    />
   </aside>
 </template>
 
@@ -649,6 +754,56 @@ function channelHint(channel: Channel): string {
   flex: none;
 }
 
+/* 页头「＋ 新建」：按钮 + 下拉菜单（菜单贴在按钮右下方） */
+.sidebar__new {
+  position: relative;
+  flex: none;
+}
+
+.sidebar__new-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  min-width: 168px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--nm-border-radius-md, 10px);
+  background: var(--nm-surface-color);
+  box-shadow:
+    0 8px 20px var(--nm-shadow-ambient-xl, rgba(0, 0, 0, 0.14)),
+    3px 3px 8px var(--nm-shadow-dark),
+    -3px -3px 8px var(--nm-shadow-light);
+}
+
+.sidebar__new-item {
+  appearance: none;
+  border: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--et-gap-inline);
+  width: 100%;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: var(--nm-border-radius-sm);
+  background: transparent;
+  color: var(--nm-text-primary);
+  font-size: var(--nm-font-sm);
+  text-align: left;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--nm-shadow-ambient-md) 70%, transparent);
+  }
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+}
+
 .sidebar__nav {
   flex: 1;
   min-height: 0;
@@ -776,26 +931,22 @@ function channelHint(channel: Channel): string {
   white-space: nowrap;
 }
 
-/* 频道行的设置按钮：默认隐藏，hover / 聚焦时淡入。
-   不占额外宽度——它覆盖在时间/未读那一格上（`position: absolute` 由 .channel
-   的 position: relative 提供定位基准）。 */
+/* 频道行的设置按钮：**常显**（以前 hover 才出现——触屏 / 新手根本找不到
+   频道设置入口）。它现在是行内的最后一个 flex 子项，不再盖住时间/未读。 */
 .channel__gear {
-  position: absolute;
-  right: 6px;
-  top: 50%;
-  transform: translateY(-50%);
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   border-radius: var(--nm-border-radius-xs, 4px);
-  opacity: 0;
+  opacity: 0.55;
   color: var(--nm-text-placeholder);
-  background: var(--nm-surface-sunken, rgba(0, 0, 0, 0.12));
   cursor: pointer;
 
   &:hover {
+    opacity: 1;
     color: var(--nm-color-primary, #6b8afd);
   }
 }

@@ -87,6 +87,7 @@ import {
 import { applyUnreadSummary, markRead, noteIncomingMessage, resetUnread } from '../stores/unread'
 import { notifyMessage } from '../stores/desktop-notify'
 import ChannelSidebar from './ChannelSidebar.vue'
+import ChannelSettingsModal from './ChannelSettingsModal.vue'
 import ComposerBar from './ComposerBar.vue'
 import ConnectionBadge from './ConnectionBadge.vue'
 import DevFloatBall from './DevFloatBall.vue'
@@ -118,10 +119,22 @@ const connection = ref<ConnectionState>(realtime.connectionState)
 const banner = ref<Banner | null>(null)
 const showNewChannel = ref(false)
 const initialKind = ref<ChannelKind>('public')
-function startConversation(kind: ChannelKind = 'public'): void {
+/**
+ * 新建频道时的「归属子组织」预选：从某个子组织的「＋ 新建频道」进来时带上它
+ * （桌面组织管理 / 手机子组织详情）；普通入口传空串 = 不归属。
+ */
+const initialTeamId = ref('')
+function startConversation(kind: ChannelKind = 'public', teamId = ''): void {
   initialKind.value = kind
+  initialTeamId.value = teamId
   showNewChannel.value = true
 }
+
+/**
+ * 移动端「频道设置」弹窗：桌面端这个弹窗挂在侧栏（ChannelSidebar），手机
+ * 没有侧栏 → 从聊天页顶栏的齿轮打开，弹窗挂在 AppShell。
+ */
+const mobileChannelSettingsOpen = ref(false)
 
 /*
  * ─────────────── 移动端：页面式导航 ───────────────
@@ -539,7 +552,11 @@ function handleChannelCreated(channel: Channel): void {
   setCurrentChannel(channel.id)
   subscribeKnownChannels()
   membersOpen.value = false
-  if (isMobile.value && !mobileChatOpen.value) void nextTick(openMobileChannel)
+  // 手机：从「会话」页新建频道 → 直接进这个频道（原来的行为）。
+  // 从「组织管理」（带了归属子组织）新建的则留在组织页：用户是在整理结构，
+  // 建完立刻被拽进聊天页会找不到自己刚建的频道在哪。
+  const fromOrgContext = initialTeamId.value !== ''
+  if (isMobile.value && !mobileChatOpen.value && !fromOrgContext) void nextTick(openMobileChannel)
 }
 
 const openingDm = ref(false)
@@ -792,6 +809,9 @@ useBackLayer(showSearch, () => {
 useBackLayer(showNewChannel, () => {
   showNewChannel.value = false
 })
+useBackLayer(mobileChannelSettingsOpen, () => {
+  mobileChannelSettingsOpen.value = false
+})
 useBackLayer(editOpen, () => {
   closeEditor()
 })
@@ -987,6 +1007,19 @@ onBeforeUnmount(() => {
         </span>
       </div>
       <span class="shell__spacer" />
+      <!-- 移动端：频道设置（桌面端在侧栏每一行的齿轮上；手机没有侧栏） -->
+      <NeumorphismButton
+        v-if="isMobile && currentChannel"
+        class="shell__channel-settings"
+        variant="ghost"
+        shape="square"
+        :size="40"
+        title="频道设置"
+        aria-label="打开频道设置"
+        @click="mobileChannelSettingsOpen = true"
+      >
+        <NeumorphismIcon name="gear" size="sm" />
+      </NeumorphismButton>
       <!--
         通话入口：只有在频道里且没有正在进行时的通话时才显示，
         避免出现"点了没反应"（store 会拒绝第二通）。
@@ -1142,7 +1175,7 @@ onBeforeUnmount(() => {
           </template>
           <div v-else class="shell__placeholder">
             <NeumorphismEmpty
-              description="还没有可用的频道。点左下角「组织设置」新建一个频道，然后 @ 一下 Agent。"
+              description="还没有可用的频道。点左下角「组织管理」或左上角「＋」新建一个频道，然后 @ 一下 Agent。"
               :size="110"
             />
           </div>
@@ -1269,7 +1302,20 @@ onBeforeUnmount(() => {
       @click="membersOpen = false"
     />
 
-    <NewChannelModal v-model="showNewChannel" :initial-kind="initialKind" @created="handleChannelCreated" />
+    <NewChannelModal
+      v-model="showNewChannel"
+      :initial-kind="initialKind"
+      :initial-team-id="initialTeamId"
+      @created="handleChannelCreated"
+    />
+
+    <!-- 移动端频道设置（桌面端那份挂在 ChannelSidebar） -->
+    <ChannelSettingsModal
+      v-if="isMobile"
+      :model-value="mobileChannelSettingsOpen"
+      :channel="currentChannel"
+      @update:model-value="(value: boolean) => (mobileChannelSettingsOpen = value)"
+    />
 
     <!--
       搜索（移动端）：抽屉从右侧滑入（桌面端是右栏那一列 .search-col，见 .shell__body）。

@@ -56,7 +56,15 @@ const open = computed({
   set: (value: boolean) => emit('update:modelValue', value),
 })
 
-const canManage = computed(() => isAdminRole(session.me?.role))
+/**
+ * 能不能管这个频道：管理员 / 所有者，**或者**在该频道上被授予了 `manage` 的成员。
+ *
+ * 授权名单接口（`GET /api/channels/{id}/grants`）的权限判定就是服务端那条
+ * `allow_manage_channel`（管理员或 manage 授权）：拉得到 = 能管，403 = 不能管。
+ * 以前这里只认 `isAdminRole`——于是被授权 manage 的频道管理者打开设置满屏都是灰的。
+ */
+const canManageByGrant = ref(false)
+const canManage = computed(() => isAdminRole(session.me?.role) || canManageByGrant.value)
 
 /**
  * 本地副本。
@@ -201,12 +209,15 @@ const grantsError = ref('')
 async function reloadGrants(): Promise<void> {
   const channel = current.value
   grantsError.value = ''
+  canManageByGrant.value = false
   if (channel === null) {
     grants.value = []
     return
   }
   try {
     grants.value = await listChannelGrants(channel.id)
+    // 服务端放行（管理员 或 manage 授权）→ 我也能管这个频道
+    canManageByGrant.value = true
   } catch (cause) {
     // 普通成员看不到授权名单（服务端 403）——这不是错误，是设计
     grantsError.value = errorMessage(cause)
@@ -380,7 +391,7 @@ async function syncMembers(): Promise<void> {
           />
         </label>
         <p v-if="isDm" class="ch-set__note">单聊的名字由双方决定，不在这里改。</p>
-        <p v-else-if="!canManage" class="ch-set__note">改名与改主题需要管理员权限。</p>
+        <p v-else-if="!canManage" class="ch-set__note">改名与改主题需要管理员、或该频道的管理者权限。</p>
 
         <NeumorphismAlert
           v-if="saveError"

@@ -32,12 +32,24 @@ import {
   useToast,
 } from '@echolab-auto/ui-frame'
 import { errorMessage } from '../api/http'
+import type { Channel } from '../api/types'
 import { useOrgAdmin } from '../composables/useOrgAdmin'
+import { channelState } from '../stores/channels'
+import { session } from '../stores/session'
 import { orgStack, popOrg, pushOrg, replaceOrg, unwindOrgTo, type OrgScreen } from '../stores/orgNav'
 import { squareImageDataUrl } from '../utils/avatar'
+import { channelIcon } from '../utils/channel'
 import { initialsOf } from '../utils/format'
 
 const toast = useToast({ maxCount: 4 })
+
+/** 向宿主（OrgBoard → MobileShell → AppShell）要 NewChannelModal / 打开聊天页 */
+const emit = defineEmits<{
+  /** 在某个子组织下新建频道（预选「归属子组织」） */
+  (e: 'new-channel', kind: 'public', teamId: string): void
+  /** 点了一个频道 → 切当前频道并打开聊天页（AppShell 会把手机切到聊天页） */
+  (e: 'open-channel', channelId: string): void
+}>()
 
 const {
   canManage,
@@ -64,6 +76,7 @@ const {
   parentOptions,
   newParent,
   newName,
+  newDescription,
   creating,
   draftError,
   submitCreate,
@@ -93,6 +106,26 @@ const {
   reload,
   reloadGroups,
 } = useOrgAdmin(toast)
+
+/* ─────────────────────────── 频道（子组织详情里） ─────────────────────────── */
+
+/** 访客不能建频道（服务端 `CreateChannel`） */
+const canCreateChannel = computed<boolean>(() => session.me?.role !== 'guest')
+
+/** 当前子组织名下挂着的频道（单聊不进组织树） */
+const teamChannels = computed<Channel[]>(() => {
+  const id = selected.value?.id
+  if (id === undefined) return []
+  return channelState.channels.filter(channel => channel.kind !== 'dm' && channel.team_id === id)
+})
+
+function createChannelInTeam(teamId: string): void {
+  emit('new-channel', 'public', teamId)
+}
+
+function openChannel(channel: Channel): void {
+  emit('open-channel', channel.id)
+}
 
 /* ─────────────────────────── 栈顶 ─────────────────────────── */
 
@@ -364,6 +397,7 @@ watch(
       // 没指定上级 → 默认挂到组织（组织只有一个，子组织都挂在它下面）
       newParent.value = screen.parentId ?? orgTeamId.value ?? ''
       newName.value = ''
+      newDescription.value = ''
       draftError.value = ''
     }
     if (screen?.name === 'new-group') {
@@ -554,6 +588,77 @@ async function doDeleteGroup(): Promise<void> {
             </button>
           </div>
 
+          <!-- 频道：这个子组织下面挂着哪些频道（以前手机端组织页完全看不到频道） -->
+          <div class="group">
+            <h2 class="group__title">
+              频道
+              <span class="group__count">{{ teamChannels.length }}</span>
+            </h2>
+
+            <p v-if="teamChannels.length === 0" class="group__empty">这个子组织下面还没有频道。</p>
+            <button
+              v-for="channel in teamChannels"
+              :key="channel.id"
+              type="button"
+              class="row"
+              @click="openChannel(channel)"
+            >
+              <span class="row__icon">
+                <NeumorphismIcon :name="channelIcon(channel)" size="sm" tone="muted" />
+              </span>
+              <span class="row__body">
+                <span class="row__title">{{ channel.name }}</span>
+                <span class="row__sub">
+                  {{ channel.kind === 'private' ? '私有' : '公开' }} · {{ channel.member_ids.length }} 人{{ channel.readonly ? ' · 只读' : '' }}
+                </span>
+              </span>
+              <NeumorphismIcon name="chevron-right" size="xs" tone="muted" />
+            </button>
+
+            <button
+              type="button"
+              class="row"
+              :disabled="!canCreateChannel"
+              :title="canCreateChannel ? '' : '访客不能新建频道'"
+              @click="createChannelInTeam(selected.id)"
+            >
+              <span class="row__icon">
+                <NeumorphismIcon name="plus" size="sm" tone="muted" />
+              </span>
+              <span class="row__body">
+                <span class="row__title">新建频道</span>
+                <span class="row__sub">
+                  {{ canCreateChannel ? `建在「${selected.name}」下面` : '访客不能新建频道' }}
+                </span>
+              </span>
+              <NeumorphismIcon name="chevron-right" size="xs" tone="muted" />
+            </button>
+          </div>
+
+          <!-- 子组织操作：从「成员」分组里挪出来，单独一组（以前它夹在成员列表中间） -->
+          <div class="group">
+            <h2 class="group__title">子组织</h2>
+
+            <button
+              type="button"
+              class="row"
+              :disabled="!canManage"
+              :title="canManage ? '' : '需要管理员权限'"
+              @click="pushOrg({ name: 'new-team', parentId: selected.id })"
+            >
+              <span class="row__icon">
+                <NeumorphismIcon name="plus" size="sm" tone="muted" />
+              </span>
+              <span class="row__body">
+                <span class="row__title">新建子组织</span>
+                <span class="row__sub">
+                  {{ canManage ? `建在「${selected.name}」下面` : '需要管理员权限' }}
+                </span>
+              </span>
+              <NeumorphismIcon name="chevron-right" size="xs" tone="muted" />
+            </button>
+          </div>
+
           <div class="group">
             <h2 class="group__title">
               成员
@@ -614,20 +719,6 @@ async function doDeleteGroup(): Promise<void> {
               <NeumorphismIcon name="chevron-right" size="xs" tone="muted" />
             </button>
 
-            <button
-              v-if="canManage"
-              type="button"
-              class="row"
-              @click="pushOrg({ name: 'new-team', parentId: selected.id })"
-            >
-              <span class="row__icon">
-                <NeumorphismIcon name="plus" size="sm" tone="muted" />
-              </span>
-              <span class="row__body">
-                <span class="row__title">新建子组织</span>
-              </span>
-              <NeumorphismIcon name="chevron-right" size="xs" tone="muted" />
-            </button>
           </div>
 
           <div v-if="canManage && canDeleteTeam(selected.id)" class="group">
@@ -813,6 +904,17 @@ async function doDeleteGroup(): Promise<void> {
                 v-model="newName"
                 :size="44"
                 placeholder="例如：前端组"
+                required
+                @keydown.enter="createTeamAndOpen"
+              />
+            </label>
+
+            <label class="field">
+              <span class="field__label">描述（可选）</span>
+              <NeumorphismInput
+                v-model="newDescription"
+                :size="44"
+                placeholder="这个子组织负责什么"
                 @keydown.enter="createTeamAndOpen"
               />
             </label>
@@ -865,6 +967,7 @@ async function doDeleteGroup(): Promise<void> {
                 v-model="newGroupName"
                 :size="44"
                 placeholder="例如：值班组"
+                required
                 @keydown.enter="createGroupAndOpen"
               />
             </label>

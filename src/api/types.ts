@@ -323,6 +323,11 @@ export interface CreateChannelRequest {
   member_ids?: string[]
   /** M4：加密频道（只允许 private/dm；Agent 不能加入）。 */
   encrypted?: boolean
+  /**
+   * 归属子组织（可选）：建的时候直接带上，服务端校验「存在且同组织」后一并落库。
+   * 缺省 / null = 不归属；单聊忽略。见 `http_channels.rs::create_channel`。
+   */
+  team_id?: string | null
 }
 
 export interface PostMessageRequest {

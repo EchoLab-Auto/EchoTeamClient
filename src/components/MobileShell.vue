@@ -58,7 +58,7 @@ const emit = defineEmits<{
   /** 进入聊天页：由 AppShell 渲染（它掌握 banner / 审批 / 输入区） */
   (e: 'open-channel', channelId: string): void
   (e: 'search'): void
-  (e: 'new-channel', kind?: 'dm' | 'public'): void
+  (e: 'new-channel', kind?: 'dm' | 'public', teamId?: string): void
 }>()
 
 const { theme, setTheme } = useTheme()
@@ -367,7 +367,11 @@ const tabbarDockStyle = computed<Record<string, string>>(() => {
       症状会是"点组织结果显示了账号页"，很难一眼看出是漏了分支。
       显式列举之后漏掉的分支表现为**空白**，一眼可见。
     -->
-    <OrgBoard v-else-if="tab === 'org'" />
+    <OrgBoard
+      v-else-if="tab === 'org'"
+      @new-channel="(kind, teamId) => emit('new-channel', kind, teamId)"
+      @open-channel="emit('open-channel', $event)"
+    />
 
     <!-- ═══════════════ 设置页 ═══════════════ -->
     <!--

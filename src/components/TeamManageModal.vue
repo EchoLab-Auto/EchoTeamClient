@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 组织架构：子组织（部门）树 + 子组织详情。
+ * 组织管理：子组织（部门）树 + 子组织详情 + 频道。
  *
  * ## 模型对照（对齐飞书）
  *
@@ -38,20 +38,30 @@ import {
   NeumorphismTag,
   useToast,
 } from '@echolab-auto/ui-frame'
-import { errorMessage, updateChannel } from '../api/http'
+import { errorMessage } from '../api/http'
 import type { Channel } from '../api/types'
 import { useOrgAdmin } from '../composables/useOrgAdmin'
-import { upsertChannel } from '../stores/channels'
+import { channelState, upsertChannel } from '../stores/channels'
 import { session } from '../stores/session'
 import { squareImageDataUrl } from '../utils/avatar'
+import { channelIcon } from '../utils/channel'
 import { initialsOf } from '../utils/format'
 import NewChannelModal from './NewChannelModal.vue'
 
-const props = defineProps<{ modelValue: boolean }>()
+const props = defineProps<{
+  modelValue: boolean
+  /**
+   * 打开时要直接进入的动作：侧栏「＋ 新建」菜单要求「一打开就是新建表单」，
+   * 不用再点一次树底的按钮。消费一次即止（宿主要在关闭时清掉它）。
+   */
+  initialAction?: 'new-team' | 'new-group' | null
+}>()
 const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void
-  /** 在这里新建的频道（已挂到选中的子组织下）→ 交给宿主并入列表并切过去 */
+  /** 在这里新建的频道（已挂到子组织下）→ 交给宿主并入列表并切过去 */
   (e: 'channel-created', channel: Channel): void
+  /** 在组织管理的频道列表里点了一个频道 → 关掉弹窗并切过去（宿主转成 channel-created） */
+  (e: 'channel-open', channel: Channel): void
 }>()
 
 const toast = useToast({ maxCount: 4 })
@@ -161,13 +171,27 @@ const {
 const newTeamOpen = ref(false)
 const newGroupOpen = ref(false)
 
-function openNewTeam(): void {
+/**
+ * 打开「添加子组织」表单。
+ *
+ * 草稿保留：点一下别的树节点再回来，已经敲进去的名字不该消失（以前每次
+ * `openNewTeam` 都清空 → 切走等于静默丢草稿）。只有「取消」或建成才清。
+ */
+function openNewTeam(parentId?: string): void {
+  if (newName.value.trim() === '' && newDescription.value.trim() === '') {
+    newName.value = ''
+    newDescription.value = ''
+  }
   draftError.value = ''
-  newName.value = ''
-  newDescription.value = ''
-  // 默认挂到当前选中的子组织下面（没选 = 组织）
-  newParent.value = selected.value?.id ?? orgTeamId.value ?? ''
+  // 指定了上级（树节点行的 ＋）就用它；否则挂到当前选中的子组织下面（没选 = 组织）
+  newParent.value = parentId ?? selected.value?.id ?? orgTeamId.value ?? ''
   newTeamOpen.value = true
+}
+
+/** 树节点行的「＋」：在该节点下新建子组织（先选中它，再开表单） */
+function openNewTeamUnder(teamId: string): void {
+  selectedId.value = teamId
+  openNewTeam(teamId)
 }
 
 function cancelNewTeam(): void {
@@ -202,7 +226,7 @@ async function createGroupNow(): Promise<void> {
 // ─────────────────────────── 新建频道 ───────────────────────────
 //
 // 「新建频道」的入口搬到了这里（侧栏那颗按钮已去掉）：频道按「组织 → 子组织 →
-// 频道」挂在某个子组织下面，所以它的创建属于组织设置的一部分。
+// 频道」挂在某个子组织下面，所以它的创建属于组织管理的一部分。
 //
 // 建频道直接复用 `NewChannelModal`（类型 / 成员 / 加密那一整套都还在）。
 // 建完把 `team_id` 补成当前选中的子组织——服务端的建频道接口不收 team_id，
@@ -213,28 +237,32 @@ const canCreateChannel = computed<boolean>(() => session.me?.role !== 'guest')
 
 const newChannelOpen = ref(false)
 
-async function onChannelCreated(channel: Channel): Promise<void> {
+/**
+ * 建完频道：不再关弹窗、也不再补一次 PATCH。
+ *
+ * `team_id` 已经在创建请求里一次带上（服务端校验并落库，见 http_channels.rs）——
+ * 以前是「建完再 PATCH team_id」，一旦 PATCH 失败就留下一个没归属的孤儿频道。
+ * 现在弹窗留在原地：右边的「频道」区立刻多出这一条，可以接着「再建一个」，
+ * 也可以点它「打开」。
+ */
+function onChannelCreated(channel: Channel): void {
   newChannelOpen.value = false
-  let created = channel
-  const target = selected.value
-  // 私聊不是组织里的频道，不挂 team_id（侧栏的树也按 kind !== 'dm' 过滤）
-  if (target !== null && channel.kind !== 'dm') {
-    try {
-      created = await updateChannel(channel.id, { team_id: target.id })
-    } catch (cause) {
-      toast.addToast({
-        message: `频道已创建，但挂到「${target.name}」失败：${errorMessage(cause)}`,
-        type: 'error',
-      })
-    }
-  }
-  // 先写进 store：WS 的 `channel_changed` 可能已经把"还没挂子组织"的那份塞进来了，
-  // 宿主那边看到"已存在"就会跳过 upsert —— 这里补一次，保证树里立刻归到选中的
-  // 子组织下面（随后的第二个 `channel_changed` 帧带的就是更新后的一份）。
-  upsertChannel(created)
-  emit('channel-created', created)
-  open.value = false
+  upsertChannel(channel)
+  emit('channel-created', channel)
 }
+
+/** 频道区里点一条频道：关掉组织管理，切过去 */
+function openChannel(channel: Channel): void {
+  open.value = false
+  emit('channel-open', channel)
+}
+
+/** 当前选中子组织名下的频道（群聊；单聊不进组织树） */
+const selectedChannels = computed<Channel[]>(() => {
+  const id = selected.value?.id
+  if (id === undefined) return []
+  return channelState.channels.filter(channel => channel.kind !== 'dm' && channel.team_id === id)
+})
 
 // ─────────────────────────── 头像 ───────────────────────────
 //
@@ -288,6 +316,9 @@ watch(
       newChannelOpen.value = false
       // 默认挂在组织下面（组织只有一个，子组织都挂在它下面）
       newParent.value = orgTeamId.value ?? ''
+      // 侧栏「＋ 新建」菜单：一打开就进对应的新建表单
+      if (props.initialAction === 'new-team') openNewTeam()
+      else if (props.initialAction === 'new-group') { tab.value = 'groups'; openNewGroup() }
       void reload()
       void loadSelectedMembers()
       void reloadGroups()
@@ -297,7 +328,7 @@ watch(
 </script>
 
 <template>
-  <NeumorphismModal v-model="open" title="组织架构" :size="820" :footer="false">
+  <NeumorphismModal v-model="open" title="组织管理" :size="820" :footer="false">
     <div class="org-wrap">
       <NeumorphismTabs v-model="tab" :tabs="ORG_TABS" :size="13">
         <template #default>
@@ -355,29 +386,46 @@ watch(
             <NeumorphismTag v-if="node.team.member_count > 0" variant="info" :size="10" rounded>
               {{ node.team.member_count }}
             </NeumorphismTag>
+            <!-- 就地新建：在这个子组织下面加一个下级（不用先点底部「添加子组织」再挑上级） -->
+            <button
+              v-if="canManage"
+              type="button"
+              class="org__node-add"
+              :title="`在「${node.team.name}」下新建子组织`"
+              :aria-label="`在「${node.team.name}」下新建子组织`"
+              @click.stop="openNewTeamUnder(node.team.id)"
+            >
+              <NeumorphismIcon name="plus" size="xs" />
+            </button>
           </li>
         </ul>
 
         <button
-          v-if="canManage"
           type="button"
           class="org__add"
           :class="{ 'org__add--active': newTeamOpen }"
-          @click="openNewTeam"
+          :disabled="!canManage"
+          :title="canManage ? '新建子组织，挂到当前选中的子组织或组织下' : '需要管理员权限'"
+          @click="openNewTeam()"
         >
           <NeumorphismIcon name="plus" size="xs" />
           添加子组织
         </button>
         <button
-          v-if="canCreateChannel"
           type="button"
           class="org__add"
-          title="新建的频道会挂在当前选中的子组织下面"
+          :disabled="!canCreateChannel"
+          :title="canCreateChannel
+            ? '新建的频道会挂在当前选中的子组织下面'
+            : '访客不能新建频道'"
           @click="newChannelOpen = true"
         >
           <NeumorphismIcon name="plus" size="xs" />
           新建频道
         </button>
+        <p v-if="!canManage" class="org__note">
+          只有所有者或管理员能新建子组织；{{ canCreateChannel ? '成员可以新建频道。' : '访客不能新建频道。' }}
+        </p>
       </aside>
 
       <!-- ─── 右：详情 ─── -->
@@ -395,6 +443,7 @@ watch(
                 v-model="newName"
                 :size="34"
                 placeholder="例如：前端组"
+                required
                 @keydown.enter="createTeamNow"
               />
             </div>
@@ -636,6 +685,43 @@ watch(
               组织里所有人都在这个子组织里了。
             </p>
           </div>
+
+          <!-- 频道：这个子组织下面挂着哪些频道（以前组织管理里完全看不到） -->
+          <div class="org__section">
+            <div class="org__section-head">
+              <span class="org__section-title">频道 · {{ selectedChannels.length }}</span>
+              <NeumorphismButton
+                v-if="canCreateChannel"
+                variant="ghost"
+                :size="28"
+                title="新建频道，挂在当前选中的子组织下面"
+                @click="newChannelOpen = true"
+              >
+                <NeumorphismIcon name="plus" size="xs" />
+                新建频道
+              </NeumorphismButton>
+            </div>
+
+            <p v-if="selectedChannels.length === 0" class="org__hint">
+              这个子组织下面还没有频道。点「新建频道」建一个，它会直接挂在这里。
+            </p>
+            <div v-else class="org__channel-list">
+              <button
+                v-for="channel in selectedChannels"
+                :key="channel.id"
+                type="button"
+                class="org__channel"
+                :title="`打开「${channel.name}」`"
+                @click="openChannel(channel)"
+              >
+                <NeumorphismIcon :name="channelIcon(channel)" size="xs" tone="muted" />
+                <span class="org__channel-name">{{ channel.name }}</span>
+                <span v-if="channel.readonly" class="org__channel-tag">只读</span>
+                <span v-if="channel.kind === 'private'" class="org__channel-tag">私有</span>
+                <span class="org__channel-count">{{ channel.member_ids.length }} 人</span>
+              </button>
+            </div>
+          </div>
         </template>
       </section>
       </div>
@@ -677,10 +763,11 @@ watch(
           </ul>
 
           <button
-            v-if="canManage"
             type="button"
             class="org__add"
             :class="{ 'org__add--active': newGroupOpen }"
+            :disabled="!canManage"
+            :title="canManage ? '新建用户组' : '需要管理员权限'"
             @click="openNewGroup"
           >
             <NeumorphismIcon name="plus" size="xs" />
@@ -702,6 +789,7 @@ watch(
                   v-model="newGroupName"
                   :size="34"
                   placeholder="例如：值班组"
+                  required
                   @keydown.enter="createGroupNow"
                 />
               </div>
@@ -875,7 +963,13 @@ watch(
   </NeumorphismModal>
 
   <!-- 新建频道：复用主弹窗那套（类型 / 成员 / 加密） -->
-  <NewChannelModal v-model="newChannelOpen" initial-kind="public" @created="onChannelCreated" />
+  <!-- 新建频道：归属子组织默认就是当前选中的这个子组织（建频道 = 一次请求带上 team_id） -->
+  <NewChannelModal
+    v-model="newChannelOpen"
+    initial-kind="public"
+    :initial-team-id="selected?.id ?? ''"
+    @created="onChannelCreated"
+  />
 </template>
 
 <style scoped lang="scss">
@@ -950,6 +1044,76 @@ watch(
   color: var(--nm-color-primary, #6b8afd);
 }
 
+/* 树节点行的「＋」：hover / 聚焦才出现（平时不抢缩进与名字） */
+.org__node-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--nm-border-radius-xs, 4px);
+  background: transparent;
+  color: var(--nm-text-placeholder);
+  opacity: 0;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--nm-accent-text);
+    background-color: color-mix(in srgb, var(--nm-shadow-ambient-md) 70%, transparent);
+  }
+}
+
+.org__node:hover .org__node-add,
+.org__node-add:focus-visible {
+  opacity: 1;
+}
+
+/* 详情里的「频道」列表 */
+.org__channel-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--et-gap-tight);
+}
+
+.org__channel {
+  appearance: none;
+  border: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--et-gap-inline);
+  padding: 6px 8px;
+  border-radius: var(--nm-border-radius-sm);
+  background: transparent;
+  color: var(--nm-text-primary);
+  font: inherit;
+  font-size: var(--nm-font-xs);
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background-color: color-mix(in srgb, var(--nm-shadow-ambient-md) 60%, transparent);
+  }
+}
+
+.org__channel-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.org__channel-tag,
+.org__channel-count {
+  flex: none;
+  font-size: 10px;
+  color: var(--nm-text-placeholder);
+}
+
 .org__twisty {
   display: inline-flex;
   align-items: center;
@@ -998,11 +1162,16 @@ watch(
     background-color var(--nm-transition-fast),
     border-color var(--nm-transition-fast);
 
-  &:hover,
+  &:not(:disabled):hover,
   &--active {
     color: var(--nm-color-primary, #6b8afd);
     border-color: currentColor;
     background-color: color-mix(in srgb, var(--nm-color-primary, #6b8afd) 8%, transparent);
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
 }
 
