@@ -1711,7 +1711,7 @@ function stageShot(shot: Shot): void {
   overscroll-behavior: contain;
   scrollbar-width: thin;
   padding: var(--et-pad-panel);
-  /* 悬浮底栏（MobileShell 的 .tabbar-dock）压在内容上：面板底部留出它占的空间 */
+  /* 突起底栏（MobileShell 的 .tabbar-dock）压在内容上：面板底部留出它占的空间 */
   padding-bottom: calc(var(--et-pad-panel) + var(--et-dock-space, 0px));
 }
 

@@ -77,7 +77,7 @@
  * `overscroll-behavior: contain` 阻止"滚到底继续拖"把事件传给外层——手机上
  * 那会让整页跟着弹一下，而这一页本身不该动。
  *
- * 底部多留 `--et-dock-space`：手机底栏现在是**悬浮**在内容上的（MobileShell 的
+ * 底部多留 `--et-dock-space`：手机底栏是从屏幕底**凸起**的磨砂玻璃 dock（MobileShell 的
  * .tabbar-dock，绝对定位、不占布局），不留这一截最后一行就永远被它压着滚不出来。
  * 无 dock 的场合变量未定义 → 取兜底 0，退回原来的 `--et-pad-panel`。
  */
@@ -98,9 +98,8 @@
 /*
  * 底部固定动作区（"新建 Agent"这类主操作）。
  *
- * 悬浮底栏浮在内容上 → 这里同样要留出 `--et-dock-space`（dock 高 64 + 底距 12，
- * 已含安全区），否则按钮会被 dock 盖住。安全区不再单独加：它已经在
- * `--et-dock-space` 里算过一次了。
+ * 突起底栏压在内容上 → 这里同样要留出 `--et-dock-space`（dock 高 64 + 安全区），
+ * 否则按钮会被 dock 盖住。安全区不再单独加：它已经在 `--et-dock-space` 里算过一次了。
  */
 .page__foot {
   flex: none;

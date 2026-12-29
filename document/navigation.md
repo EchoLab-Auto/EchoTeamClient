@@ -125,12 +125,13 @@ graph LR
 - 底栏的「非会话」标签整体算**一个**返回层（详见 [overlay-stack.md](./overlay-stack.md)）；返回手势从任一非会话页回到会话页。
 - 从组织页切走：`watch(mobileTab)` 里 `unwindOrgTo(0)` 逐层弹完页面栈（否则返回时退掉的是组织的历史条目、界面什么都不变）。
 
-### 悬浮底栏（dock）与连续曲率圆角
+### 突起底栏（dock）与磨砂玻璃
 
-- **悬浮**：底栏不再贴屏幕底/左右边。`MobileShell` 里多了一层 `.tabbar-dock`（`position: absolute; left/right: 16px; bottom: calc(12px + env(safe-area-inset-bottom))`，`z-index: 5`，`pointer-events: none`；内部 `nav.tabbar` `pointer-events: auto`）→ 底栏浮在内容之上，内容从它下面滚过去。`.mobile` 加 `position: relative`。
-- **形状 = 连续曲率（超椭圆）胶囊**：`squircleClipPath({ width, height, radius: height/2, exponent: 2.5 })`（ui-frame 的 squircle 内核）按实测盒尺寸生成 `clip-path: path(...)`，`ResizeObserver` 跟着重算（转屏 / 高度 ≤480 那档盒高 64 → 56）。`border-radius` 只是**首帧兜底**（32px）：clip-path 与 border-radius 取交集，轮廓生效时 JS 把 `border-radius` 置 0。指数 2.5 与 ui-frame 的 `--nm-corner-shape` 同族（`x^n + y^n = R^n`，直边到角曲率连续）。
-- **阴影**：clip-path 会把 element 自己的 box-shadow 一起裁掉 → 外阴影画在 `.tabbar-dock` 上（`filter: drop-shadow(0 6px 14px var(--nm-shadow-dark)) drop-shadow(-1px -1px 4px var(--nm-shadow-light))`），跟着轮廓走。底色 `--nm-surface-raised`（比页面 `--nm-surface-color` 亮一档）。
-- **内容让位**：`.mobile` 上定义 `--et-dock-space: calc(76px + env(safe-area-inset-bottom, 0px))`（dock 高 64 + 底距 12，含安全区）。`_mobile-page.scss` 的 `.page__scroll` / `.page__foot`、`SettingsDrawer` 页面模式的 `.nm-tabs__panel`、`MobileShell` 的 `.inbox` 都在 `padding-bottom` 里加上它——否则最后一行 / 底部主按钮会被浮在前面的 dock 压住。
+- **突起**（不再悬浮）：底栏从屏幕底部「凸起」——`.tabbar-dock` 是 `position: absolute; left: 0; right: 0; bottom: 0`（贴屏幕底、左右不留缝；`z-index: 5`，`pointer-events: none`，按钮 `pointer-events: auto`），内容仍从它下面滚过去。`.mobile` 是 `position: relative`。
+- **形状 = 上角连续曲率（超椭圆）**：`dockOutline()` 用 ui-frame 的 `superellipseCorner` 只给左上 / 右上两个角画超椭圆（跨度 28px、指数 2.5，`x^n + y^n = R^n`），底边两角是直角；按实测盒尺寸生成 `clip-path: path(...)`，`ResizeObserver` 跟着重算（转屏 / 高度 ≤480 那档盒高 64 → 56）。`border-radius` 只是**首帧兜底**（28px 28px 0 0）：clip-path 与 border-radius 取交集，轮廓生效时 JS 把 `border-radius` 置 0。
+- **材质 = 磨砂玻璃**，三层从下到上：`.tabbar-dock__surface`（`--nm-glass-bg` 半透明底 + `backdrop-filter: blur(var(--nm-glass-blur)) saturate(1.15)`，顶边压一条 `--nm-shadow-light` 高光渐变）→ `.tabbar-dock__lens`（**选中项**的磨砂玻璃片：`--nm-shadow-light` 半透明底 + `backdrop-filter` + 1px 高光内描边，靠 `--slot` 平移，305ms 同 `.filters` 的缓动）→ `nav.tabbar`（按钮）。玻璃面必须和 `nav` 平级：`clip-path` 会建 backdrop root，套在里面 `backdrop-filter` 就糊不到页面内容了（Chromium 实测）；原来选中项的「内凹」（`$well` 内阴影）已删掉。
+- **凸起感 / 阴影**：wrapper `.tabbar-dock` 上 `box-shadow: relief.$raised`（新拟态双阴影）。不能用 `filter: drop-shadow`（同样建 backdrop root，`backdrop-filter` 失效），也不能给 wrapper 加 `clip-path`（会把它自己的 box-shadow 一起裁掉）→ wrapper 的 `border-top-left/right-radius` 由 JS 写成超椭圆的等效圆 `DOCK_SHADOW_RADIUS = 26.6`（0.95 × 跨度，与超椭圆最大偏差 ≈1.4px；阴影本身 7~8px 模糊，看不出来）。
+- **内容让位**：`.mobile` 上 `--et-dock-space: calc(64px + env(safe-area-inset-bottom, 0px))`（dock 高 64，安全区垫在 dock 自己的 `padding-bottom` 里）。`_mobile-page.scss` 的 `.page__scroll` / `.page__foot`、`SettingsDrawer` 页面模式的 `.nm-tabs__panel`、`MobileShell` 的 `.inbox` 都在 `padding-bottom` 里加上它——否则最后一行 / 底部主按钮会被压在底下的 dock 盖住。
 
 ### 会话列表页的筛选
 `filters = ['全部', '未读', '频道', '单聊']`，`filter` 是页内状态；空态文案随之变化，并给「查看全部会话」的回头路。

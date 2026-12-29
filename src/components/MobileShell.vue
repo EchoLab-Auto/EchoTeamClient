@@ -22,7 +22,9 @@ import {
   NeumorphismInput,
   NeumorphismModal,
   NeumorphismThemeToggle,
-  squircleClipPath,
+  pointsToClipPath,
+  superellipseCorner,
+  type SquirclePoint,
   useToast,
 } from '@echolab-auto/ui-frame'
 import { useTheme } from '@echolab-auto/ui-frame/composables/useTheme'
@@ -207,21 +209,36 @@ function switchTab(tab: MobileTab): void {
   if (tab !== props.tab) emit('update:tab', tab)
 }
 
-// ─────────────────────── 悬浮底栏：连续曲率（超椭圆）轮廓 ───────────────────────
+// ─────────────────── 突起底栏：连续曲率（超椭圆）轮廓 + 玻璃片定位 ───────────────────
 
 /*
- * 底栏是浮在内容上的一枚胶囊（见 .tabbar-dock）。CSS 的 `border-radius` 只能画
- * 圆弧，而 iOS 原生角是**连续曲率**的超椭圆（x^n + y^n = R^n：直边到角曲率连续，
- * 没有突变点）。ui-frame 的 squircle 内核（squircleClipPath）按实测盒尺寸算出
- * 折线 path，交给 `clip-path`——Chromium / WebKit 都认，SVG 里也画得出来。
+ * 底栏不再是浮在内容上的胶囊，而是从屏幕底部「凸起」的一整条（见 .tabbar-dock）：
+ * 底边贴齐屏幕底、左右不留缝，只有**上角**是连续曲率的超椭圆圆角（x^n + y^n = R^n：
+ * 直边到角曲率连续，没有突变点）。CSS 的 `border-radius` 只能画圆弧，而 iOS 的原生角
+ * 是超椭圆；`corner-shape: superellipse()` Safari 还不支持，所以照旧走 clip-path: path()：
+ * ui-frame 的 squircle 内核（superellipseCorner）按实测盒尺寸算出折线，Chromium / WebKit
+ * 都认。
  *
- * 尺寸为什么要实测：`clip-path: path()` 用的是像素坐标，不能写百分比。转屏、
- * 改字号、以及 ≤480 高度那档（.tabbar__item 改成横排）都会改盒尺寸，所以挂
- * ResizeObserver 跟着重算。
+ * 尺寸为什么要实测：`clip-path: path()` 用的是像素坐标，不能写百分比。转屏、改字号、
+ * 以及 ≤480 高度那档（.tabbar__item 改成横排）都会改盒尺寸，所以挂 ResizeObserver 跟着重算。
  */
 const tabbarRef = ref<HTMLElement | null>(null)
 const tabbarBox = ref({ width: 0, height: 0 })
 let tabbarObserver: ResizeObserver | null = null
+
+/** 上角的超椭圆「跨度」（px）；量纲的定义见 ui-frame squircle.ts 的 SquircleOptions.radius */
+const DOCK_CORNER_SPAN = 28
+const DOCK_CORNER_EXPONENT = 2.5
+/**
+ * wrapper 那圈 box-shadow 的轮廓半径。
+ *
+ * box-shadow 只跟 border-radius（圆弧）走，而底栏本体是超椭圆——取「与超椭圆的最大
+ * 偏差最小」的等效圆（0.95 × 跨度，最大偏差 ≈1.4px）给阴影定轮廓就够了：阴影本身是
+ * 7~8px 模糊的，这点差别看不出来。不能在 wrapper 上用 clip-path 塑形——那会把
+ * box-shadow 一起裁掉；也不能用 filter: drop-shadow——filter 会建 backdrop root，
+ * 里面的 backdrop-filter 就糊不到页面内容了。
+ */
+const DOCK_SHADOW_RADIUS = 26.6
 
 function measureTabbar(): void {
   const el = tabbarRef.value
@@ -245,20 +262,51 @@ onBeforeUnmount(() => {
 })
 
 /**
- * 底栏的内联样式：超椭圆轮廓 + 把 `border-radius` 归零。
+ * 「底边贴屏幕底、上角连续曲率」的轮廓：TL / TR 两角用超椭圆，底边两角是直角
+ * （底边就在屏幕底上，没有角可言）。`superellipseCorner` 的绕行方向见 squircle.ts：
+ * TL 自己就是顺时针，TR 得 reverse 一下才接得上。
+ */
+function dockOutline(width: number, height: number, span: number): string {
+  const r = Math.max(0, Math.min(span, width / 2, height))
+  const points: SquirclePoint[] = [
+    ...superellipseCorner(0, 0, r, r, 1, 1, DOCK_CORNER_EXPONENT),
+    ...superellipseCorner(width, 0, r, r, -1, 1, DOCK_CORNER_EXPONENT).reverse(),
+    [width, height],
+    [0, height],
+  ]
+  return pointsToClipPath(points)
+}
+
+/**
+ * 玻璃表面（.tabbar-dock__surface）的内联样式：超椭圆轮廓 + 把 `border-radius` 归零。
  *
  * clip-path 与 border-radius 是**取交集**关系——留着圆弧会把超椭圆又裁回圆角
  * 矩形（ui-frame 的 NeumorphismCard 踩过），所以轮廓生效时圆角必须是 0。
- * 还没量到尺寸的首帧返回 undefined：那时用样式表里给的兜底胶囊圆角（32px）。
+ * 还没量到尺寸的首帧返回 undefined：那时用样式表里给的兜底上圆角（28px）。
  */
 const tabbarShapeStyle = computed<Record<string, string> | undefined>(() => {
   const { width, height } = tabbarBox.value
   if (width < 1 || height < 1) return undefined
   return {
-    clipPath: squircleClipPath({ width, height, radius: height / 2, exponent: 2.5 }),
+    clipPath: dockOutline(width, height, DOCK_CORNER_SPAN),
     borderRadius: '0px',
   }
 })
+
+/** 当前选中的标签序号：选中项的磨砂玻璃片（.tabbar-dock__lens）靠它平移 */
+const activeTabSlot = computed(() =>
+  Math.max(0, TAB_ITEMS.findIndex(item => item.key === props.tab)),
+)
+
+/**
+ * dock 根节点的内联样式：`--slot` 交给玻璃片定位；border-radius 只给 box-shadow
+ * 定轮廓（wrapper 不 overflow: hidden，不裁内容）。
+ */
+const tabbarDockStyle = computed<Record<string, string>>(() => ({
+  '--slot': String(activeTabSlot.value),
+  borderTopLeftRadius: `${DOCK_SHADOW_RADIUS}px`,
+  borderTopRightRadius: `${DOCK_SHADOW_RADIUS}px`,
+}))
 </script>
 
 <template>
@@ -394,14 +442,19 @@ const tabbarShapeStyle = computed<Record<string, string> | undefined>(() => {
       </div>
     </section>
 
-    <!-- ═══════════════ 底部导航（悬浮 dock） ═══════════════ -->
+    <!-- ═══════════════ 底部导航（贴底突起的磨砂玻璃 dock） ═══════════════ -->
     <!--
       四项都是页面切换：同一套渲染、同一个 switchTab、同一个高亮态。
-      外面多一层 .tabbar-dock：底栏浮在内容之上（不贴屏幕底），阴影画在 wrapper
-      上用 drop-shadow —— clip-path 会把 nav 自己的 box-shadow 一起裁掉。
+      .tabbar-dock 从屏幕底「凸起」：底边贴屏幕底、左右不留缝，上角是连续曲率（超椭圆）。
+      里面从下到上三层：__surface（超椭圆 clip-path 的磨砂玻璃面）→ __lens（选中项的
+      磨砂玻璃片，靠 --slot 平移）→ nav（按钮）。玻璃面必须和 nav 平级、不能套在
+      clip-path 的元素里面：clip-path 会建 backdrop root，嵌套的话 backdrop-filter
+      就糊不到页面内容了。
     -->
-    <div class="tabbar-dock">
-      <nav ref="tabbarRef" class="tabbar" :style="tabbarShapeStyle" aria-label="主导航">
+    <div class="tabbar-dock" :style="tabbarDockStyle">
+      <div class="tabbar-dock__surface" :style="tabbarShapeStyle" aria-hidden="true" />
+      <span class="tabbar-dock__lens" aria-hidden="true" />
+      <nav ref="tabbarRef" class="tabbar" aria-label="主导航">
         <button
           v-for="item in TAB_ITEMS"
           :key="item.key"
@@ -490,12 +543,12 @@ const tabbarShapeStyle = computed<Record<string, string> | undefined>(() => {
  * 唯一按设备变化的是安全区，用 @supports 式的 env() 兜底（桌面下取 0）。
  */
 /*
- * 底栏浮在内容上（.tabbar-dock 是绝对定位，不占布局）→ 滚动区 / 底部动作区要自己
- * 留出它占的底部空间：dock 高 64 + 底距 12 = 76，再叠一条安全区（刘海机的手势条）。
+ * 底栏从屏幕底「凸起」（.tabbar-dock 是绝对定位，不占布局）→ 滚动区 / 底部动作区要
+ * 自己留出它占的底部空间：dock 高 64（安全区另算，见 .tabbar 的 padding-bottom）。
  * 见 _mobile-page.scss 的 .page__scroll / .page__foot（读 var(--et-dock-space)）。
  */
 .mobile {
-  --et-dock-space: calc(76px + env(safe-area-inset-bottom, 0px));
+  --et-dock-space: calc(64px + env(safe-area-inset-bottom, 0px));
   --line: color-mix(in srgb, var(--nm-text-primary) 10%, transparent);
   --soft: color-mix(in srgb, var(--nm-accent-text) 12%, transparent);
   --secondary: color-mix(in srgb, var(--nm-text-primary) 74%, var(--nm-surface-color));
@@ -568,38 +621,79 @@ const tabbarShapeStyle = computed<Record<string, string> | undefined>(() => {
 .empty { text-align: center; padding: 12vh 16px 0; color: var(--secondary); }
 .empty button { border: 0; background: none; color: var(--nm-accent-text); font-size: 15px; min-height: 44px; }
 /*
- * 悬浮底栏（dock）：不再贴屏幕底 / 左右边，而是浮在内容之上的一枚胶囊。
- * - 位置：左右各 16、底部 12 + 安全区；内容从它下面滚过去（滚动区底部留了
- *   --et-dock-space 的余量）。
- * - 形状：连续曲率角（超椭圆，见 tabbarShapeStyle）—— clip-path 会把 nav 自己的
- *   box-shadow 一起裁掉，所以阴影画在 wrapper 上用 drop-shadow（跟着轮廓走）。
- * - 底色比页面（--nm-surface-color）亮一档（--nm-surface-raised）：浮起来的那块。
+ * 突起底栏（dock）：从屏幕底部凸起的一整条 —— 底边贴齐屏幕底、左右不留缝，
+ * 两个上角是连续曲率（超椭圆，见 tabbarShapeStyle）；内容从它下面滚过去
+ * （滚动区底部留了 --et-dock-space 的余量）。
+ * - 材质：磨砂玻璃。__surface 用 --nm-glass-bg 半透明底 + backdrop-filter 糊住背后滚
+ *   过的内容，顶边压一条高光渐变（--nm-shadow-light，亮/暗主题各自取值）。
+ * - 凸起感：wrapper 上的新拟态双阴影（relief.$raised）。用 box-shadow 而不用
+ *   filter: drop-shadow —— filter 会建 backdrop root，里面就糊不到页面内容了。
+ *   box-shadow 只认 border-radius（圆弧）→ wrapper 的圆角取超椭圆的等效圆（JS 写进
+ *   来，见 DOCK_SHADOW_RADIUS）；阴影是模糊的，1px 上下的偏差看不出来。
+ * - wrapper 自己不能上 clip-path：那会把它的 box-shadow 一起裁掉。
  */
 .tabbar-dock {
   position: absolute;
-  left: 16px;
-  right: 16px;
-  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  left: 0;
+  right: 0;
+  bottom: 0;
   z-index: 5;
   pointer-events: none;
-  filter:
-    drop-shadow(0 6px 14px var(--nm-shadow-dark))
-    drop-shadow(-1px -1px 4px var(--nm-shadow-light));
+  box-shadow: relief.$raised;
 }
-
+.tabbar-dock__surface {
+  position: absolute;
+  inset: 0;
+  /* 兜底：首帧还没量到尺寸时用普通圆角；量到之后由 clip-path 接管（JS 把圆角归零） */
+  border-radius: 28px 28px 0 0;
+  background:
+    linear-gradient(to bottom, color-mix(in srgb, var(--nm-shadow-light) 55%, transparent), transparent 22px),
+    var(--nm-glass-bg);
+  backdrop-filter: blur(var(--nm-glass-blur)) saturate(1.15);
+  -webkit-backdrop-filter: blur(var(--nm-glass-blur)) saturate(1.15);
+}
+/* 不支持 backdrop-filter 时退回近不透明的表面色（同 ui-frame 玻璃组件的兜底） */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .tabbar-dock__surface { background: color-mix(in srgb, var(--nm-surface-color) 94%, transparent); }
+}
+/*
+ * 选中项的磨砂玻璃片：盖在玻璃面上、按钮下面。位置跟 --slot 走（四等分，每边留 4px）：
+ * 宽 = 一列 - 8；平移步长 100% + 8 = 一列（translate 的 % 是自己的宽）。
+ */
+.tabbar-dock__lens {
+  position: absolute;
+  z-index: 1;
+  top: 4px;
+  bottom: calc(4px + env(safe-area-inset-bottom, 0px));
+  left: 12px;
+  width: calc((100% - 16px) / 4 - 8px);
+  border-radius: 20px;
+  transform: translateX(calc(var(--slot, 0) * (100% + 8px)));
+  background: color-mix(in srgb, var(--nm-shadow-light) 50%, transparent);
+  backdrop-filter: blur(14px) saturate(1.3);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--nm-shadow-light) 60%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--nm-shadow-light) 80%, transparent),
+    0 2px 6px color-mix(in srgb, var(--nm-shadow-dark) 60%, transparent);
+  @media (prefers-reduced-motion: no-preference) {
+    transition: transform 305ms cubic-bezier(.25, 1.14, .4, 1);
+  }
+}
 .tabbar {
-  pointer-events: auto;
+  position: relative;
+  z-index: 2;
   display: grid; grid-template-columns: repeat(4, 1fr);
-  padding: 6px 8px;
-  /* 兜底：首帧还没量到尺寸时用胶囊圆角；量到之后由 clip-path 接管（JS 里把圆角归零） */
-  border-radius: 32px;
-  background: var(--nm-surface-raised);
+  /* 底边留出安全区：dock 一直铺到屏幕底，玻璃面也跟着铺到那儿 */
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+  pointer-events: none;
 }
 .tabbar__item {
+  pointer-events: auto;
   flex-direction: column; gap: 3px; font-size: 12px; min-height: 52px;
+  border-radius: 20px;
   &--active { color: var(--nm-accent-text); font-weight: 700; }
   .nav-icon { transition: transform 240ms relief.$spring; }
-  &--active .nav-icon { background: var(--soft); box-shadow: relief.$well; }
   &:active .nav-icon { transform: translateY(2px) scale(.93); transition-duration: 70ms; }
   @media (prefers-reduced-motion: reduce) {
     .nav-icon, &:active .nav-icon { transform: none; transition: none; }
