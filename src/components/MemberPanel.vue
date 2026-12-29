@@ -17,15 +17,16 @@ import {
   NeumorphismAlert,
   NeumorphismAvatar,
   NeumorphismButton,
+  NeumorphismCheckbox,
   NeumorphismIcon,
   NeumorphismInput,
   NeumorphismModal,
   NeumorphismStatusDot,
   useToast,
 } from '@echolab-auto/ui-frame'
-import { changePassword, errorMessage } from '../api/http'
+import { addChannelMembers, changePassword, errorMessage } from '../api/http'
 import type { AgentCapabilities, Channel, Member } from '../api/types'
-import { agentActivityOf, membersOfChannel } from '../stores/channels'
+import { agentActivityOf, channelState, membersOfChannel, upsertChannel } from '../stores/channels'
 import { isAdminRole, session } from '../stores/session'
 import { initialsOf } from '../utils/format'
 import MemberManageModal from './MemberManageModal.vue'
@@ -103,6 +104,93 @@ const canManageMembers = computed(() => isAdminRole(me.value?.role))
 const showManage = ref(false)
 /** 组织管理弹窗（子组织树 + 频道）。 */
 const showTeams = ref(false)
+
+// ─────────────────────────── 添加现有成员 / Agent 到本频道 ───────────────────────────
+//
+// 分组标题旁的「+ 添加」是**往当前频道加人**（从工作区已有的成员 / Agent 里挑），
+// 不是新建账号——新建账号 / 建 Agent 仍然在「管理成员」里。
+// 公开频道的成员是显式名单（0.3.63 起），所以公开频道也要能「加人」。
+// 服务端 `POST /api/channels/{id}/members`：频道成员或管理员都能加；私聊不能加。
+
+/** 当前频道还能不能加人：私聊固定两位；访客不能。 */
+const canAddToChannel = computed<boolean>(() => {
+  const channel = props.channel
+  if (channel === null) return false
+  return channel.kind !== 'dm' && me.value?.role !== 'guest'
+})
+
+const addOpen = ref(false)
+/** 这次要加的是「成员」还是「Agent」 */
+const addKind = ref<'human' | 'agent'>('agent')
+const addPick = ref<string[]>([])
+const addError = ref('')
+const adding = ref(false)
+
+/** 候选 = 工作区里还没进这个频道的同类成员（停用账号不进候选）。 */
+const addCandidates = computed<Member[]>(() => {
+  const channel = props.channel
+  if (channel === null) return []
+  const inChannel = new Set(channel.member_ids)
+  return channelState.members.filter(
+    member =>
+      member.kind === addKind.value && !member.disabled && !inChannel.has(member.id),
+  )
+})
+
+const addTitle = computed(() => (addKind.value === 'agent' ? '添加 Agent' : '添加成员'))
+const addNoun = computed(() => (addKind.value === 'agent' ? 'Agent' : '成员'))
+
+/** 加密频道不能加 Agent（服务端 `allow_join_encrypted` 会拒）——提前说明，别让人选了才报错。 */
+const addBlockedReason = computed<string | null>(() => {
+  const channel = props.channel
+  if (channel === null) return null
+  if (addKind.value === 'agent' && channel.encrypted) {
+    return '加密频道不能加入 Agent：Agent 拿不到频道密钥'
+  }
+  return null
+})
+
+function openAdd(kind: 'human' | 'agent'): void {
+  if (props.channel === null) return
+  addKind.value = kind
+  addPick.value = []
+  addError.value = ''
+  addOpen.value = true
+}
+
+function toggleAddPick(id: string, checked: boolean): void {
+  if (adding.value) return
+  addError.value = ''
+  addPick.value = checked
+    ? addPick.value.includes(id) ? addPick.value : [...addPick.value, id]
+    : addPick.value.filter(item => item !== id)
+}
+
+async function submitAdd(): Promise<void> {
+  const channel = props.channel
+  if (channel === null || adding.value || addPick.value.length === 0) return
+  adding.value = true
+  addError.value = ''
+  try {
+    const updated = await addChannelMembers(channel.id, addPick.value)
+    upsertChannel(updated)
+    const count = addPick.value.length
+    const added = addKind.value === 'agent' ? `${count} 个 Agent` : `${count} 位成员`
+    toast.addToast({ message: `已添加 ${added} 到「${channel.name}」`, type: 'success' })
+    addOpen.value = false
+    addPick.value = []
+  } catch (cause) {
+    addError.value = errorMessage(cause)
+  } finally {
+    adding.value = false
+  }
+}
+
+/** 没有想要的？去「管理成员」新建（邀请成员 / 添加 Agent）。 */
+function openManageFromAdd(): void {
+  addOpen.value = false
+  showManage.value = true
+}
 
 /**
  * 自己是否在当前频道的成员列表里。
@@ -222,7 +310,18 @@ async function submitPassword(): Promise<void> {
 
     <div class="member-panel__scroll">
       <section class="member-group" aria-label="人类成员">
-        <h3 class="member-group__title">成员 · {{ humans.length }}</h3>
+        <h3 class="member-group__title">
+          成员 · {{ humans.length }}
+          <button
+            v-if="canAddToChannel"
+            type="button"
+            class="member-group__action"
+            title="把工作区里已有的成员加进这个频道"
+            @click="openAdd('human')"
+          >
+            + 添加
+          </button>
+        </h3>
         <div
           v-for="member in humans"
           :key="member.id"
@@ -262,11 +361,11 @@ async function submitPassword(): Promise<void> {
         <h3 class="member-group__title">
           Agent · {{ agents.length }}
           <button
-            v-if="canManageMembers"
+            v-if="canAddToChannel"
             type="button"
             class="member-group__action"
-            title="添加一个 Agent（签发令牌）"
-            @click="showManage = true"
+            title="把工作区里已有的 Agent 加进这个频道"
+            @click="openAdd('agent')"
           >
             + 添加
           </button>
@@ -332,6 +431,88 @@ async function submitPassword(): Promise<void> {
         <p v-if="agents.length === 0" class="member-group__empty">当前频道没有 Agent</p>
       </section>
     </div>
+
+    <!--
+      「+ 添加」：从工作区里**已有的**同类成员里挑人进当前频道（不是新建账号）。
+      新建账号 / 建 Agent 仍走「管理成员」——弹窗底部留了入口。
+    -->
+    <NeumorphismModal v-model="addOpen" :title="addTitle" :size="420" :footer="false">
+      <div class="add-existing">
+        <p class="add-existing__hint">
+          从工作区里已有的{{ addNoun }}中选——选中的会加入「{{ props.channel?.name ?? '' }}」。
+        </p>
+
+        <NeumorphismAlert
+          v-if="addBlockedReason !== null"
+          type="warning"
+          title="不能添加"
+          :message="addBlockedReason"
+          :closable="false"
+        />
+        <template v-else>
+          <ul v-if="addCandidates.length > 0" class="add-existing__list">
+            <li v-for="candidate in addCandidates" :key="candidate.id">
+              <!-- Checkbox 根节点是 label：套在可点行里时用 click.stop 避免"行 + 控件"各触发一次 -->
+              <div
+                class="add-existing__row"
+                :class="{ 'add-existing__row--picked': addPick.includes(candidate.id) }"
+                role="checkbox"
+                :aria-checked="addPick.includes(candidate.id)"
+                tabindex="0"
+                @click="toggleAddPick(candidate.id, !addPick.includes(candidate.id))"
+                @keydown.space.prevent="toggleAddPick(candidate.id, !addPick.includes(candidate.id))"
+                @keydown.enter.prevent="toggleAddPick(candidate.id, !addPick.includes(candidate.id))"
+              >
+                <span class="add-existing__check" @click.stop>
+                  <NeumorphismCheckbox
+                    :model-value="addPick.includes(candidate.id)"
+                    :size="14"
+                    :disabled="adding"
+                    @update:model-value="toggleAddPick(candidate.id, $event)"
+                  />
+                </span>
+                <NeumorphismAvatar :initials="initialsOf(candidate.display_name)" :size="24" shape="circle" />
+                <span class="add-existing__text">
+                  <span class="add-existing__name">{{ candidate.display_name }}</span>
+                  <span class="add-existing__username">@{{ candidate.username }}</span>
+                </span>
+                <span v-if="candidate.kind === 'agent'" class="add-existing__tag">Agent</span>
+              </div>
+            </li>
+          </ul>
+          <p v-else class="add-existing__empty">
+            工作区里没有还能加入的{{ addNoun }}了。
+          </p>
+
+          <NeumorphismAlert
+            v-if="addError"
+            type="error"
+            title="添加失败"
+            :message="addError"
+            :closable="false"
+          />
+
+          <div class="add-existing__actions">
+            <NeumorphismButton variant="ghost" :size="34" :disabled="adding" @click="addOpen = false">
+              取消
+            </NeumorphismButton>
+            <NeumorphismButton
+              variant="primary"
+              :size="34"
+              :loading="adding"
+              :disabled="adding || addPick.length === 0"
+              @click="submitAdd"
+            >
+              添加{{ addPick.length > 0 ? `（${addPick.length}）` : '' }}
+            </NeumorphismButton>
+          </div>
+        </template>
+
+        <p v-if="canManageMembers" class="add-existing__more">
+          要新建{{ addNoun }}？<button type="button" class="add-existing__link" @click="openManageFromAdd">打开「管理成员」</button>
+        </p>
+      </div>
+    </NeumorphismModal>
 
     <MemberManageModal v-model="showManage" />
     <TeamManageModal v-model="showTeams" />
@@ -724,6 +905,112 @@ async function submitPassword(): Promise<void> {
       position: absolute;
       inset: -11px -8px;
     }
+  }
+}
+
+/* ── 「+ 添加」弹窗：从工作区已有的成员 / Agent 里挑人进当前频道 ── */
+.add-existing {
+  display: flex;
+  flex-direction: column;
+  gap: var(--et-gap-block);
+}
+
+.add-existing__hint {
+  margin: 0;
+  font-size: var(--nm-font-xs);
+  line-height: 1.6;
+  color: var(--nm-text-placeholder);
+}
+
+.add-existing__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 300px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.add-existing__row {
+  display: flex;
+  align-items: center;
+  gap: var(--et-gap-inline);
+  padding: 6px 8px;
+  border-radius: var(--nm-border-radius-sm);
+  cursor: pointer;
+
+  &:hover {
+    background-color: color-mix(in srgb, var(--nm-shadow-ambient-md) 60%, transparent);
+  }
+
+  &--picked {
+    background-color: color-mix(in srgb, var(--nm-accent-text) 12%, transparent);
+  }
+}
+
+.add-existing__check {
+  display: inline-flex;
+  flex: none;
+}
+
+.add-existing__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.add-existing__name {
+  font-size: var(--nm-font-sm);
+  color: var(--nm-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.add-existing__username {
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-placeholder);
+  font-family: var(--nm-font-mono);
+}
+
+.add-existing__tag {
+  flex: none;
+  font-size: 10px;
+  color: var(--nm-text-placeholder);
+}
+
+.add-existing__empty {
+  margin: 0;
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-disabled);
+}
+
+.add-existing__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--et-gap-inline);
+}
+
+.add-existing__more {
+  margin: 0;
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-placeholder);
+}
+
+.add-existing__link {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--nm-accent-text);
+  cursor: pointer;
+
+  &:hover {
+    text-decoration: underline;
   }
 }
 </style>

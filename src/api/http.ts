@@ -280,6 +280,28 @@ export function createChannel(input: CreateChannelRequest): Promise<Channel> {
   return request<Channel>('/api/channels', { method: 'POST', body: input })
 }
 
+/**
+ * 把成员加进频道（`POST /api/channels/{id}/members`）。
+ *
+ * 私聊不能加（固定两位）；公开 / 私有频道都可以——公开频道成员是**显式名单**
+ * （创建者 / 被邀请 / 发过言的人），所以「加人」在公开频道也有意义。
+ * 服务端返回更新后的整条频道（带新的 `member_ids`），调用方直接 upsert。
+ */
+export function addChannelMembers(channelId: string, memberIds: string[]): Promise<Channel> {
+  return request<Channel>(`/api/channels/${encodeURIComponent(channelId)}/members`, {
+    method: 'POST',
+    body: { member_ids: memberIds },
+  })
+}
+
+/** 把成员移出频道（自己退 / 管理员移除他人）。返回更新后的频道。 */
+export function removeChannelMember(channelId: string, memberId: string): Promise<Channel> {
+  return request<Channel>(
+    `/api/channels/${encodeURIComponent(channelId)}/members/${encodeURIComponent(memberId)}`,
+    { method: 'DELETE' },
+  )
+}
+
 export function health(): Promise<HealthResponse> {
   return request<HealthResponse>('/api/health', { auth: false })
 }
