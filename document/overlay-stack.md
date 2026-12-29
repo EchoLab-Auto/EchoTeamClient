@@ -69,7 +69,7 @@ graph LR
 
 ## 不在返回栈里的弹窗
 
-`NeumorphismModal` 家族——成员管理（`MemberManageModal`）、组织管理（`TeamManageModal`）、桌面侧栏的频道设置（`ChannelSettingsModal`）、修改密码、新建工作区（`NewWorkspaceModal`）——**没有**登记 `useBackLayer`：靠 Esc / 遮罩 / 按钮关闭，返回手势不会关它们。（手机聊天页的频道设置是挂在 `AppShell` 的另一份实例，已登记。）
+`NeumorphismModal` 家族——成员管理（`MemberManageModal`）、组织管理（`TeamManageModal`）、文档空间（`DocSpaceModal`）、桌面侧栏的频道设置（`ChannelSettingsModal`）、修改密码、新建工作区（`NewWorkspaceModal`）——**没有**登记 `useBackLayer`：靠 Esc / 遮罩 / 按钮关闭，返回手势不会关它们。（手机聊天页的频道设置是挂在 `AppShell` 的另一份实例，已登记。）
 （`NewChannelModal`、`EditMessageModal` 虽然也是 modal，但它们在 AppShell 里被 v-model 托管，所以登记了。搜索（`showSearch`）同样登记了——桌面端它虽然只是右栏的一列，仍然是一个可返回手势关掉的层。）
 
 ## 关层时顺带做的事

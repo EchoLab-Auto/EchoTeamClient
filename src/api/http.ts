@@ -26,6 +26,8 @@ import type {
   Message,
   Role,
   SearchHit,
+  TeamDoc,
+  TeamDocSummary,
   TeamView,
   UpdateRelease,
   UploadResponse,
@@ -278,6 +280,45 @@ export function syncChannelTeam(
 
 export function createChannel(input: CreateChannelRequest): Promise<Channel> {
   return request<Channel>('/api/channels', { method: 'POST', body: input })
+}
+
+// ─────────────────────────── 组织文档（文档空间） ───────────────────────────
+//
+// 文档挂在团队（组织 / 子组织）下：`/api/teams/{id}/docs` 是某个团队的文档空间，
+// `/api/docs/{id}` 是单份文档。列表只回摘要（不带正文）；正文单独取。
+
+export function listTeamDocs(teamId: string): Promise<TeamDocSummary[]> {
+  return request<TeamDocSummary[]>(`/api/teams/${encodeURIComponent(teamId)}/docs`)
+}
+
+export function createTeamDoc(
+  teamId: string,
+  input: { title: string; body?: string },
+): Promise<TeamDoc> {
+  return request<TeamDoc>(`/api/teams/${encodeURIComponent(teamId)}/docs`, {
+    method: 'POST',
+    body: input,
+  })
+}
+
+export function getTeamDoc(docId: string): Promise<TeamDoc> {
+  return request<TeamDoc>(`/api/docs/${encodeURIComponent(docId)}`)
+}
+
+export function updateTeamDoc(
+  docId: string,
+  input: { title?: string; body?: string },
+): Promise<TeamDoc> {
+  return request<TeamDoc>(`/api/docs/${encodeURIComponent(docId)}`, {
+    method: 'PATCH',
+    body: input,
+  })
+}
+
+export function deleteTeamDoc(docId: string): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(`/api/docs/${encodeURIComponent(docId)}`, {
+    method: 'DELETE',
+  })
 }
 
 /**

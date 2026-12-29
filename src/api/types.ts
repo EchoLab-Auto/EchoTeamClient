@@ -112,6 +112,26 @@ export interface GroupView {
   created_at: number
 }
 
+/**
+ * 组织文档（文档空间）的列表项：挂在团队（组织 / 子组织）下的一份文档摘要。
+ * 列表接口不带正文；正文由 `GET /api/docs/{id}` 单独取（`TeamDoc.body`）。
+ */
+export interface TeamDocSummary {
+  id: string
+  team_id: string
+  title: string
+  created_by: string
+  updated_by: string
+  created_at: number
+  updated_at: number
+}
+
+/** 一份完整文档（含 Markdown 正文）。 */
+export interface TeamDoc extends TeamDocSummary {
+  workspace_id: string
+  body: string
+}
+
 /** 授权主体：成员 / 团队 / 用户组。 */
 export type GrantSubject = 'member' | 'team' | 'group'
 

@@ -40,6 +40,7 @@ import { orgStack, popOrg, pushOrg, replaceOrg, unwindOrgTo, type OrgScreen } fr
 import { squareImageDataUrl } from '../utils/avatar'
 import { channelIcon } from '../utils/channel'
 import { initialsOf } from '../utils/format'
+import DocSpaceModal from './DocSpaceModal.vue'
 
 const toast = useToast({ maxCount: 4 })
 
@@ -370,6 +371,9 @@ async function pickParent(value: string): Promise<void> {
 const confirmDeleteTeam = ref(false)
 const confirmDeleteGroup = ref(false)
 
+/** 文档空间弹窗（当前选中的子组织 / 组织） */
+const docSpaceOpen = ref(false)
+
 /*
  * 换屏幕时：清空选择器的搜索词、收起就地确认，并把「新建」页的初始值摆好。
  *
@@ -630,6 +634,22 @@ async function doDeleteGroup(): Promise<void> {
                 <span class="row__sub">
                   {{ canCreateChannel ? `建在「${selected.name}」下面` : '访客不能新建频道' }}
                 </span>
+              </span>
+              <NeumorphismIcon name="chevron-right" size="xs" tone="muted" />
+            </button>
+          </div>
+
+          <!-- 文档空间：这个子组织自己的文档（Markdown 编辑器在弹窗里） -->
+          <div class="group">
+            <h2 class="group__title">文档</h2>
+
+            <button type="button" class="row" @click="docSpaceOpen = true">
+              <span class="row__icon">
+                <NeumorphismIcon name="file-text" size="sm" tone="muted" />
+              </span>
+              <span class="row__body">
+                <span class="row__title">文档空间</span>
+                <span class="row__sub">这个子组织的文档：新建、编辑、删除</span>
               </span>
               <NeumorphismIcon name="chevron-right" size="xs" tone="muted" />
             </button>
@@ -1081,6 +1101,13 @@ async function doDeleteGroup(): Promise<void> {
       </template>
     </div>
   </section>
+
+  <!-- 文档空间：当前子组织 / 组织自己的文档 -->
+  <DocSpaceModal
+    v-model="docSpaceOpen"
+    :team-id="selected?.id ?? null"
+    :team-name="selected?.name ?? ''"
+  />
 </template>
 
 <style scoped lang="scss">

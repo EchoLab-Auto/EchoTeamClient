@@ -46,6 +46,7 @@ import { session } from '../stores/session'
 import { squareImageDataUrl } from '../utils/avatar'
 import { channelIcon } from '../utils/channel'
 import { initialsOf } from '../utils/format'
+import DocSpaceModal from './DocSpaceModal.vue'
 import NewChannelModal from './NewChannelModal.vue'
 
 const props = defineProps<{
@@ -236,6 +237,8 @@ async function createGroupNow(): Promise<void> {
 const canCreateChannel = computed<boolean>(() => session.me?.role !== 'guest')
 
 const newChannelOpen = ref(false)
+/** 文档空间弹窗（这个团队自己的文档：列表 + Markdown 编辑器） */
+const docSpaceOpen = ref(false)
 
 /**
  * 建完频道：不再关弹窗、也不再补一次 PATCH。
@@ -722,6 +725,26 @@ watch(
               </button>
             </div>
           </div>
+
+          <!-- 文档空间：这个子组织自己的文档（组织 / 子组织一视同仁，都是团队节点） -->
+          <div class="org__section">
+            <div class="org__section-head">
+              <span class="org__section-title">文档空间</span>
+              <NeumorphismButton
+                variant="ghost"
+                :size="28"
+                title="打开这个子组织的文档空间"
+                @click="docSpaceOpen = true"
+              >
+                <NeumorphismIcon name="file-text" size="xs" />
+                打开文档空间
+              </NeumorphismButton>
+            </div>
+            <p class="org__note">
+              这个子组织自己的文档空间：新建、编辑（Markdown）、删除。工作区成员都能看、都能编辑；
+              删除限创建者或管理员。
+            </p>
+          </div>
         </template>
       </section>
       </div>
@@ -969,6 +992,13 @@ watch(
     initial-kind="public"
     :initial-team-id="selected?.id ?? ''"
     @created="onChannelCreated"
+  />
+
+  <!-- 文档空间：这个团队（组织 / 子组织）自己的文档 -->
+  <DocSpaceModal
+    v-model="docSpaceOpen"
+    :team-id="selected?.id ?? null"
+    :team-name="selected?.name ?? ''"
   />
 </template>
 
