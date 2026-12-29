@@ -152,7 +152,7 @@ const kindHint = computed(() => {
     case 'private':
       return '仅被邀请的成员可见'
     default:
-      return '工作区所有成员可见'
+      return '工作区所有成员都能看到；成员 = 你邀请的人 + 之后在这里发言的人'
   }
 })
 const emptyMemberText = computed(() => {

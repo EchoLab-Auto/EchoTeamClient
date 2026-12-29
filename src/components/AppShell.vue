@@ -674,10 +674,18 @@ watch(searchQuery, value => {
   }, 300)
 })
 
+/**
+ * 搜索范围 = **当前频道**（`channel_id`）。
+ *
+ * 服务端在 `channel_id` 缺省时搜 `visible_channels`（我可见的全部频道），
+ * 但右侧搜索栏与成员栏同一列、挨着当前频道——在「当前频道」旁边搜出别的
+ * 频道的内容既意外又要再跳一次。没选频道（空工作区）时才退回全工作区。
+ */
 async function runSearch(query: string): Promise<void> {
   const token = ++searchToken
+  const channelId = currentChannel.value?.id
   try {
-    const hits = await searchMessages(query, 30)
+    const hits = await searchMessages(query, 30, channelId)
     if (token === searchToken) searchHits.value = hits
   } catch (cause) {
     if (token === searchToken) {
@@ -689,9 +697,26 @@ async function runSearch(query: string): Promise<void> {
   }
 }
 
+/** 搜索面板开着的时候换了频道 → 按新频道重搜一次（否则结果还是上一个频道的） */
+watch(
+  () => currentChannel.value?.id,
+  () => {
+    if (!showSearch.value) return
+    const query = searchQuery.value.trim()
+    if (query.length < 2) return
+    searchLoading.value = true
+    void runSearch(query)
+  }
+)
+
 function openSearch(): void {
   showSearch.value = true
 }
+
+/** 搜索栏标题里显示的频道名（当前频道 → 结果都来自它） */
+const searchScopeName = computed<string>(() =>
+  currentChannel.value === null ? '' : channelTitle(currentChannel.value, session.me?.id ?? '')
+)
 
 /** 桌面端工具条的 🔍：展开 / 收起右栏的搜索面板（和 👥 一样是 toggle）。 */
 function toggleSearch(): void {
@@ -1256,6 +1281,7 @@ onBeforeUnmount(() => {
             :loading="searchLoading"
             :query="searchQuery"
             :member-names="memberNames"
+            :channel-name="searchScopeName"
             @update:query="(value: string) => (searchQuery = value)"
             @select="onSearchSelect"
             @close="closeSearch"
@@ -1336,6 +1362,7 @@ onBeforeUnmount(() => {
         :loading="searchLoading"
         :query="searchQuery"
         :member-names="memberNames"
+        :channel-name="searchScopeName"
         @update:query="(value: string) => (searchQuery = value)"
         @select="onSearchSelect"
         @close="closeSearch"

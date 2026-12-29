@@ -330,7 +330,6 @@ const syncBlockedReason = computed<string | null>(() => {
   const channel = current.value
   if (channel === null) return null
   if (channel.team_id == null || channel.team_id === '') return '先选一个归属子组织'
-  if (isPublic.value) return '公开频道本来就全员可见，不需要同步'
   if (channel.encrypted) return '加密频道的成员要逐人确认，不支持批量同步'
   return null
 })

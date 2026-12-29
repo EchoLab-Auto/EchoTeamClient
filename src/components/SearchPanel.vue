@@ -41,8 +41,13 @@ const props = withDefaults(
     query: string
     /** member_id → 展示名；没有时退回 sender_id */
     memberNames?: Record<string, string>
+    /**
+     * 搜索范围的频道名（当前频道）。给了就只搜这个频道——placeholder / 空态
+     * 都写明范围，否则用户以为搜的是全工作区。
+     */
+    channelName?: string
   }>(),
-  { loading: false, memberNames: () => ({}) }
+  { loading: false, memberNames: () => ({}), channelName: '' }
 )
 
 const emit = defineEmits<{
@@ -249,17 +254,25 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
         <NeumorphismInput
           :model-value="query"
           :size="40"
-          placeholder="搜索消息"
-          aria-label="搜索消息"
+          :placeholder="channelName === '' ? '搜索消息' : `在「${channelName}」里搜索`"
+          :aria-label="channelName === '' ? '搜索消息' : `搜索「${channelName}」里的消息`"
           @update:model-value="onQueryChange"
         />
       </div>
       <span v-if="loading" class="search-panel__hint">搜索中…</span>
     </header>
+    <p v-if="channelName !== ''" class="search-panel__scope">
+      只搜当前频道 · {{ channelName }}
+    </p>
 
     <div class="search-panel__body">
       <div v-if="viewState === 'initial'" class="search-panel__state">
-        <NeumorphismEmpty :size="64" description="输入关键词搜索消息（至少 2 个字符）" />
+        <NeumorphismEmpty
+          :size="64"
+          :description="channelName === ''
+            ? '输入关键词搜索消息（至少 2 个字符）'
+            : `输入关键词搜索「${channelName}」里的消息（至少 2 个字符）`"
+        />
       </div>
 
       <div v-else-if="viewState === 'loading'" class="search-panel__state">
@@ -339,6 +352,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
 .search-panel__field :deep(.nm-input) {
   border: 1px solid var(--nm-border-medium);
   background-color: var(--nm-surface-raised);
+}
+
+.search-panel__scope {
+  margin: 0;
+  padding: 0 16px 8px;
+  font-size: var(--nm-font-xs);
+  color: var(--nm-text-placeholder);
 }
 
 .search-panel__hint {

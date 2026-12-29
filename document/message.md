@@ -132,7 +132,8 @@ graph LR
 
 - **搜索框要看得见**：`.search-panel__field :deep(.nm-input)` 加 `border: 1px solid var(--nm-border-medium)` + `background-color: var(--nm-surface-raised)`。`NeumorphismInput` 平时只有 inset 阴影、无边框，暗色下和表面色同色，在 WKWebView 里阴影还会被 `overflow`+圆角裁掉（macOS 截图里搜索框是一行平的占位文字）。
 - **聚焦环不能被裁**：`NeumorphismInput` 的聚焦环是 `box-shadow: … 0 0 0 3px var(--nm-primary-color)`（画在盒子外 3px）。`.search-panel` 与 `.search-col__body` 以前是 `overflow: hidden`，而输入框和它们同宽同顶 → 环的上 / 左 / 右三边被裁掉，只剩底边一条绿线。两处都改 `overflow: visible`（滚动仍由 `.search-panel__body { overflow-y: auto }` 管；左右 4px 的 `--et-pad-gutter` 正好放得下这 3px，顶上是 `.search-col` 12px 的 gap）。
-- placeholder 只写「搜索消息」——「至少 2 个字符」是规则，写在空态的说明里。
+- **搜索范围 = 当前频道**（0.3.63 起）：`runSearch` 调 `searchMessages(query, 30, currentChannel.id)`（带 `channel_id`，服务端 `http_channels.rs::search` 只搜该频道；以前不传 = 搜我可见的全部频道）。`SearchPanel` 新增 `channelName` prop：有当前频道时 input 下多一行 `.search-panel__scope`「只搜当前频道 · {名}」、placeholder 变成「在「{名}」里搜索」、空态文案也写出频道名；**搜索面板开着时换频道**会按新频道重搜一次（`watch(currentChannel.id)`，`searchLoading` 先置 true）。只有没选频道（空工作区）才退回全工作区。
+- placeholder 默认仍是「搜索消息」（没有当前频道时）——「至少 2 个字符」是规则，写在空态的说明里。
 - 空态（初始 / 加载中 / 无结果）**贴着输入框下面**（`.search-panel__state` 不再 `flex:1` 居中，`padding-top: 24`），不飘在整列正中。
 - 有命中时列表头顶多一行 `.search-panel__count`「找到 N 条消息」（`--nm-font-xs`、占位色、`tabular-nums`）。
 
