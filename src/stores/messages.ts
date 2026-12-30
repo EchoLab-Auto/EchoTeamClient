@@ -8,22 +8,23 @@
  *
  * 乐观发送的数据流（协议 §2 "前端渲染约定"）：
  *   addLocalMessage → 本地消息 id = `local:<client_msg_id>`、seq = 0
- *   → message_created（服务端消息的 meta.client_msg_id 与本地相同）→ 原位替换
- *   → ack（兜底：把还没被替换的本地 id 改成服务端 id）
- * 两条路径都做，是因为服务端广播与 ack 的先后顺序不保证。
+ *   ACK 只补服务端 id；广播或 history 给出正式 seq 后再归并排序。
  */
 
 import { reactive } from 'vue'
 import type { Block, Message, MessageState } from '../api/types'
 
-export type DeliveryState = 'sending' | 'failed'
+import type { Outbox } from './outbox'
+
+export type DeliveryState = 'sending' | 'failed' | 'review'
 
 interface MessagesState {
   byChannel: Record<string, Message[]>
   hasMore: Record<string, boolean>
-  /** client_msg_id → 投递状态；收到 ack / message_created 后删除 */
+  /** (channel_id, sender_id, client_msg_id) → 投递状态 */
   delivery: Record<string, DeliveryState>
   /** 内容版本号：任何变更 +1。吸底滚动用它当 watchSource（无需深监听大数组） */
+  storageFailed: boolean
   revision: number
 }
 
@@ -31,6 +32,7 @@ export const messageState = reactive<MessagesState>({
   byChannel: {},
   hasMore: {},
   delivery: {},
+  storageFailed: false,
   revision: 0,
 })
 
@@ -122,35 +124,23 @@ export function replyCountOf(messageId: string): number {
   return messageUi.replyCount[messageId] ?? 0
 }
 
-/**
- * 已经统计过的回复（去重键，见 `replyKeyOf`）。
- *
- * 同一条回复会经过多个入口进入 store（history 帧、message_created、重连后
- * 的重复补发、我们自己乐观插入再被服务端回声替换），必须去重，
- * 否则"查看线程 (N)"的 N 会随着每次重连一路涨上去。
- */
-const countedReplies = new Set<string>()
-
-/**
- * 去重键优先用 `client_msg_id`：本地乐观消息的 id 是 `local:<cid>`，
- * 服务端回声的 id 是 `msg_xxx`，只有 `client_msg_id` 能证明"这两条是同一条"。
- * 只用 id 的话，自己发的线程回复会被算两次（本地一次、回声一次）。
- */
-function replyKeyOf(message: Message): string {
-  const clientMsgId = message.meta?.client_msg_id
-  if (clientMsgId !== null && clientMsgId !== undefined && clientMsgId !== '') {
-    return `cid:${clientMsgId}`
-  }
-  return `id:${message.id}`
+function deliveryKey(message: Message): string {
+  return JSON.stringify([message.channel_id, message.sender_id, message.meta?.client_msg_id])
 }
 
-function noteReply(message: Message): void {
-  const parentId = message.reply_to
-  if (parentId === null || parentId === undefined || parentId === '') return
-  const key = replyKeyOf(message)
-  if (countedReplies.has(key)) return
-  countedReplies.add(key)
-  messageUi.replyCount[parentId] = (messageUi.replyCount[parentId] ?? 0) + 1
+function sameClientMessage(a: Message, b: Message): boolean {
+  const cid = a.meta?.client_msg_id
+  return !!cid && cid === b.meta?.client_msg_id &&
+    a.channel_id === b.channel_id && a.sender_id === b.sender_id
+}
+
+/** 只统计已落库的回复，让 ThreadPanel 在正式消息到达时刷新。 */
+function adjustReply(message: Message, delta: 1 | -1): void {
+  const parent = message.reply_to
+  if (!parent || message.seq === 0) return
+  const count = (messageUi.replyCount[parent] ?? 0) + delta
+  if (count > 0) messageUi.replyCount[parent] = count
+  else delete messageUi.replyCount[parent]
 }
 
 /** 本地乐观消息的 id 前缀：seq = 0，永远排在服务端消息之后。 */
@@ -165,10 +155,6 @@ const LOCAL_PREFIX = 'local:'
  */
 export function newClientMsgId(): string {
   return `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-}
-
-function isLocalMessage(message: Message): boolean {
-  return message.id.startsWith(LOCAL_PREFIX)
 }
 
 function touch(): void {
@@ -187,25 +173,13 @@ function findMessage(channelId: string, messageId: string): Message | undefined 
   return messagesOf(channelId).find(message => message.id === messageId)
 }
 
-/**
- * 按 seq 插入。本地消息（seq=0）插到"本地段"的最前面，服务端消息插到
- * 第一条 seq 更大的消息之前——历史补发、乱序广播都能得到稳定的升序。
- */
+/** 正式消息按 seq 升序；包括已 ACK 的占位符在内，所有 seq=0 消息稳定留在末尾。 */
 function insertBySeq(list: Message[], message: Message): void {
-  let index = list.length
-  for (let i = 0; i < list.length; i += 1) {
-    const candidate = list[i]
-    if (candidate === undefined) continue
-    if (isLocalMessage(candidate)) {
-      index = i
-      break
-    }
-    if (candidate.seq > message.seq) {
-      index = i
-      break
-    }
-  }
-  list.splice(index, 0, message)
+  const index = message.seq > 0
+    ? list.findIndex(item => item.seq === 0 || item.seq > message.seq)
+    : -1
+  if (index < 0) list.push(message)
+  else list.splice(index, 0, message)
 }
 
 /**
@@ -216,32 +190,31 @@ function insertBySeq(list: Message[], message: Message): void {
  */
 export function upsertMessage(message: Message): void {
   const list = ensureList(message.channel_id)
-  const clientMsgId = message.meta?.client_msg_id ?? null
-  const existingIndex = list.findIndex(
-    item =>
-      item.id === message.id ||
-      (clientMsgId !== null && item.meta?.client_msg_id === clientMsgId)
-  )
-
-  if (existingIndex >= 0) {
-    const existing = list[existingIndex]
-    // 历史补发可能比本地已应用的增量更旧（重连时）：保留本地更新的一份。
-    // 本地乐观消息必须无条件替换成服务端版本。
-    if (
-      existing !== undefined &&
-      !isLocalMessage(existing) &&
-      message.updated_at < existing.updated_at
-    ) {
-      return
-    }
-    list.splice(existingIndex, 1, message)
-  } else {
-    insertBySeq(list, message)
+  // ACK 可能已改写 id，但 seq=0 仍是占位符，不能用客户端时钟拒绝正式消息。
+  const matches = list.filter(item => {
+    if (item.sender_id !== message.sender_id) return false
+    if (sameClientMessage(item, message)) return true
+    // 只有正式 id（含 ACK 补上的 id）才能在缺少 cid 时关联。
+    return item.id === message.id && !item.id.startsWith(LOCAL_PREFIX) &&
+      (item.seq > 0 || !item.meta?.client_msg_id || !message.meta?.client_msg_id)
+  })
+  let merged = message
+  for (const item of matches) {
+    if (item.seq > 0 && (merged.seq <= 0 || item.updated_at > merged.updated_at)) merged = item
   }
-
-  if (clientMsgId !== null) delete messageState.delivery[clientMsgId]
-  // 线程角标依赖"这条消息是不是某条消息的回复"，所有入口都在这里汇合，统一记账
-  noteReply(message)
+  if (matches.length === 1 && merged !== message) return
+  const cid = merged.meta?.client_msg_id || message.meta?.client_msg_id ||
+    matches.find(item => item.meta?.client_msg_id)?.meta?.client_msg_id
+  if (cid && !merged.meta?.client_msg_id) {
+    merged = { ...merged, meta: { ...merged.meta, client_msg_id: cid } }
+  }
+  for (const item of matches) {
+    list.splice(list.indexOf(item), 1)
+    adjustReply(item, -1)
+    if (merged.seq > 0 && item.seq === 0) confirmLocal(item)
+  }
+  insertBySeq(list, merged)
+  adjustReply(merged, 1)
   touch()
 }
 
@@ -255,7 +228,72 @@ export function setHistory(channelId: string, messages: Message[], hasMore: bool
   messageState.hasMore[channelId] = hasMore
   touch()
 }
+interface HistoryWindow {
+  anchor: number
+  before: number
+  pages: number
+  waiting: boolean
+  older: boolean
+}
 
+// subscribe 和 load_more 共用 history，没有请求 ID；每频道只允许一个在途游标。
+const windows = new Map<string, HistoryWindow>()
+
+function latestSeq(channelId: string): number {
+  const list = messagesOf(channelId)
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (list[i].seq > 0) return list[i].seq
+  }
+  return 0
+}
+
+export function beginHistory(channelId: string): void {
+  // 再次断线不能把已合入的尾页当作连续水位。
+  const previous = windows.get(channelId)
+  windows.set(channelId, {
+    anchor: previous?.anchor ?? latestSeq(channelId),
+    older: previous?.older ?? messageState.hasMore[channelId] ?? false,
+    before: Infinity, pages: 0, waiting: true,
+  })
+}
+
+export function pauseHistory(channelId: string): void {
+  const page = windows.get(channelId)
+  if (page) page.waiting = false
+}
+
+// markRead 即使传旧 seq 也会清空本地未读数，缺口期间必须完全跳过。
+export function readableSeq(channelId: string): number {
+  return windows.has(channelId) ? 0 : latestSeq(channelId)
+}
+
+export function receiveHistory(
+  channelId: string, messages: Message[], hasMore: boolean,
+  request: (before: number, limit: number) => boolean,
+): void {
+  const page = windows.get(channelId)
+  if (!page?.waiting) return
+  const valid = messages.filter(m => m.channel_id === channelId && Number.isSafeInteger(m.seq) && m.seq > 0)
+  const fresh = valid.filter(m => m.seq < page.before)
+  // 重发/乱序的尾页不能触发第二个请求，也不能结束真正的在途请求。
+  if (valid.length && !fresh.length) return
+  page.waiting = false
+  if (valid.length !== messages.length || (!fresh.length && (hasMore || page.anchor > 0))) return
+  const min = fresh.reduce((seq, m) => Math.min(seq, m.seq), Infinity)
+  const gap = page.anchor > 0 && min > page.anchor + 1
+  // hasMore 描述整个缓存最早端，而不是本次补洞页的前端。
+  const older = page.anchor > 0 && min > (messagesOf(channelId)[0]?.seq ?? 0)
+    ? page.older : hasMore
+  setHistory(channelId, fresh, older)
+  if (!gap) {
+    windows.delete(channelId)
+    return
+  }
+  // 异常耗尽、发送失败或达到上限：保持未读保护，下一次订阅从原基线重试。
+  if (!hasMore || ++page.pages > 100) return
+  page.before = min
+  page.waiting = request(min, Math.min(100, min - page.anchor - 1))
+}
 /** `block_delta`：把增量追加到目标块的 text（reasoning/notice 同样处理）。 */
 export function applyDelta(
   channelId: string,
@@ -288,24 +326,39 @@ export function applyState(channelId: string, messageId: string, state: MessageS
   touch()
 }
 
-/**
- * `ack`：客户端临时 id → 服务端 id。
- *
- * 正常情况下 `message_created` 已经用 client_msg_id 替换了本地气泡，这里
- * 只是兜底（广播比 ack 慢时，先把 id 换成权威值，避免后续 delta 找不到目标）。
- */
-export function applyAck(clientMsgId: string, messageId: string): void {
+/** 旧协议 ACK 不含频道。只接受唯一的未确认本地气泡，歧义时等广播。 */
+function pendingMessage(cid: string, senderId?: string, channelId?: string): Message | undefined {
+  if (!cid) return undefined
+  let result: Message | undefined
   for (const list of Object.values(messageState.byChannel)) {
-    const message = list.find(item => item.meta?.client_msg_id === clientMsgId)
-    if (message !== undefined) {
-      message.id = messageId
-      delete messageState.delivery[clientMsgId]
-      touch()
-      return
+    for (const item of list) {
+      if (item.seq !== 0 || item.meta?.client_msg_id !== cid || !deliveryOf(item)) continue
+      if (senderId !== undefined && item.sender_id !== senderId) continue
+      if (channelId !== undefined && item.channel_id !== channelId) continue
+      if (result) return undefined
+      result = item
     }
   }
-  // 本地气泡已经不存在（例如频道被切换后重新拉取），只需清掉投递标记
-  delete messageState.delivery[clientMsgId]
+  return result
+}
+
+export function applyAck(clientMsgId: string, messageId: string, senderId?: string): void {
+  if (!clientMsgId || !messageId) return
+  const pending = pendingMessage(clientMsgId, senderId)
+  if (!pending) return
+  for (const list of Object.values(messageState.byChannel)) {
+    const known = list.find(item => item.id === messageId)
+    if (!known) continue
+    // 无 cid 的历史可能先到；已知 id 属于别的发送者或频道时不能认领。
+    if (known.seq > 0 && known.channel_id === pending.channel_id &&
+        known.sender_id === pending.sender_id && !known.meta?.client_msg_id) {
+      upsertMessage({ ...known, meta: { ...known.meta, client_msg_id: clientMsgId } })
+    }
+    return
+  }
+  pending.id = messageId
+  confirmLocal(pending)
+  touch()
 }
 
 export interface LocalMessageInput {
@@ -347,21 +400,25 @@ export function addLocalMessage(input: LocalMessageInput): Message {
     depth: 0,
   }
   const list = ensureList(input.channelId)
+  const existing = list.find(item => sameClientMessage(item, message))
+  if (existing) return existing
+  if (list.some(item => item.id === message.id)) message.id += `:${input.senderId}`
   list.push(message)
-  messageState.delivery[input.clientMsgId] = 'sending'
+  messageState.delivery[deliveryKey(message)] = 'sending'
   touch()
   return message
 }
 
-export function markSendFailed(clientMsgId: string): void {
-  messageState.delivery[clientMsgId] = 'failed'
+export function markSendFailed(clientMsgId: string, channelId?: string, senderId?: string): void {
+  const pending = pendingMessage(clientMsgId, senderId, channelId)
+  if (!pending) return
+  messageState.delivery[deliveryKey(pending)] = 'failed'
   touch()
 }
 
 export function deliveryOf(message: Message): DeliveryState | undefined {
-  const clientMsgId = message.meta?.client_msg_id
-  if (clientMsgId === undefined || clientMsgId === null) return undefined
-  return messageState.delivery[clientMsgId]
+  if (message.seq > 0 || !message.meta?.client_msg_id) return undefined
+  return messageState.delivery[deliveryKey(message)]
 }
 
 /** 当前频道里最后一条仍在流式生成的消息（"停止"按钮的取消目标）。 */
@@ -403,7 +460,73 @@ export function isNoticeOnly(blocks: Block[]): boolean {
   return blocks.length > 0 && blocks.every(block => block.type === 'notice')
 }
 
+// 不依赖 session / WS：恢复路径没有发送能力。对象身份也是异步操作的代际标识。
+let active: Outbox | undefined
+export function currentOutbox() { return active }
+
+function confirmLocal(message: Message): void {
+  if (!deliveryOf(message)) return
+  delete messageState.delivery[deliveryKey(message)]
+  const box = active
+  if (box && box.user === message.sender_id) {
+    void box.remove(message).catch(() => {
+      if (active === box) messageState.storageFailed = true
+    })
+  }
+}
+
+/** 仅用户发送入口调用；先等事务提交，再允许调用方发 WS。 */
+export async function stageLocal(input: LocalMessageInput, encrypted: boolean, box: Outbox | undefined) {
+  if (!box || active !== box || box.user !== input.senderId) return false
+  if (messagesOf(input.channelId).some(m => m.sender_id === input.senderId &&
+      m.meta?.client_msg_id === input.clientMsgId)) return false
+  const message = addLocalMessage(input)
+  if (deliveryOf(message) !== 'sending') return false
+  try { await box.put(message, encrypted) }
+  catch { if (active === box) messageState.storageFailed = true }
+  return active === box && deliveryOf(message) === 'sending'
+}
+
+export async function restoreOutbox(box: Outbox, channelEncryption: (id: string) => boolean | undefined,
+  valid: (value: unknown) => value is Message) {
+  if (active && active !== box) resetMessages()
+  active = box
+  try {
+    const rows = await box.load()
+    if (active !== box) return
+    const restored: Message[] = []
+    for (const value of rows) {
+      if (!value || typeof value !== 'object') continue
+      const row = value as Record<string, unknown>
+      if (row.sender_id !== box.user || typeof row.cid !== 'string' || !row.cid ||
+          typeof row.channel_id !== 'string' || typeof row.encrypted !== 'boolean' ||
+          row.encrypted !== channelEncryption(row.channel_id) || !Array.isArray(row.blocks)) continue
+      const message = { id: LOCAL_PREFIX + row.cid, seq: 0, sender_id: box.user,
+        channel_id: row.channel_id, meta: { client_msg_id: row.cid }, depth: 0,
+        state: 'final', created_at: row.created_at, updated_at: row.created_at, reply_to: row.reply_to,
+        blocks: row.blocks.length ? row.blocks : [{ type: 'notice', text: '附件内容未缓存，待核对' }] }
+      if (!valid(message) || (row.encrypted && row.blocks.some(b => b.type !== 'encrypted'))) continue
+      restored.push(message)
+    }
+    for (const message of restored.sort((a, b) => a.created_at - b.created_at)) {
+      const list = ensureList(message.channel_id)
+      const existing = list.find(m => sameClientMessage(m, message))
+      if (existing) {
+        if (!deliveryOf(existing)) await box.remove(message)
+        if (active !== box) return
+        continue
+      }
+      list.push(message)
+      messageState.delivery[deliveryKey(message)] = 'review'
+      touch()
+    }
+  } catch { if (active === box) messageState.storageFailed = true }
+}
+
 export function resetMessages(): void {
+  active = undefined
+  messageState.storageFailed = false
+  windows.clear()
   messageState.byChannel = {}
   messageState.hasMore = {}
   messageState.delivery = {}
@@ -413,5 +536,5 @@ export function resetMessages(): void {
   messageUi.editingId = null
   messageUi.threadRootId = null
   messageUi.replyCount = {}
-  countedReplies.clear()
+  closeMessageActions()
 }

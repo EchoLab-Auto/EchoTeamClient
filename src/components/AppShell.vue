@@ -8,7 +8,7 @@
  * - 传输层（api/ws.ts）刻意与框架无关，stores 只暴露纯函数；
  *   把它们粘起来的职责落在外壳组件，依赖方向是 组件 → store → api。
  *
- * 所有下行帧都在 `handleFrame` 的 switch 里显式处理：漏掉一种帧类型会被
+ * 所有下行帧都在 `handleFrame` 中显式分派，消息域交给 `handleMessageFrame`：漏掉一种帧类型会被
  * TypeScript 的 never 检查拦住（协议升级时编译器直接指出要补哪一支）。
  *
  * 另外这里是少量"跨组件"状态的归属地：
@@ -29,6 +29,7 @@ import { createChannel, errorMessage, getToken, listAgents, searchMessages } fro
 import {
   PROTOCOL_VERSION,
   type ApprovalView,
+  type ClientFrame,
   type Channel,
   type ChannelKind,
   type Message,
@@ -44,28 +45,25 @@ import {
   channelTitle,
   isChannelVisible,
   memberById,
-  noteTyping,
   removeChannel,
   removeMemberById,
   setAgentActivity,
   setCurrentChannel,
   setPresence,
-  touchChannel,
   upsertChannel,
   upsertMember,
 } from '../stores/channels'
 import {
-  applyAck,
-  applyDelta,
-  applyState,
   clearReplyTo,
   closeEditor,
   closeThread,
   messageState,
   messageUi,
   messagesOf,
-  setHistory,
-  upsertMessage,
+  beginHistory,
+  pauseHistory,
+  readableSeq,
+  resetMessages,
 } from '../stores/messages'
 import {
   decide as decideApprovalInStore,
@@ -84,7 +82,11 @@ import {
   reset as resetUpdate,
   update as updateState,
 } from '../stores/update'
-import { applyUnreadSummary, markRead, noteIncomingMessage, resetUnread } from '../stores/unread'
+import { handleMessageFrame } from '../runtime/messageFrames'
+import * as messagesStore from '../stores/messages'
+import * as channelsStore from '../stores/channels'
+import * as unreadStore from '../stores/unread'
+import { markRead, resetUnread } from '../stores/unread'
 import { notifyMessage } from '../stores/desktop-notify'
 import ChannelSidebar from './ChannelSidebar.vue'
 import ChannelSettingsModal from './ChannelSettingsModal.vue'
@@ -349,7 +351,10 @@ function subscribeKnownChannels(): void {
   const sent = realtime.send({ type: 'subscribe', channel_ids: ids })
   if (!sent) return
   // 发送成功才记账：连接未就绪时保持"未订阅"，等 open 后重试
-  for (const id of ids) subscribed.add(id)
+  for (const id of ids) {
+    beginHistory(id)
+    subscribed.add(id)
+  }
 }
 
 /**
@@ -384,9 +389,25 @@ watch(
   }
 )
 
+const messageContext = {
+  messages: messagesStore,
+  channels: channelsStore,
+  unread: unreadStore,
+  session,
+  connected,
+  subscribed,
+  send: (frame: ClientFrame) => realtime.send(frame),
+  notifyIncoming,
+}
+
 function handleFrame(frame: ServerFrame): void {
   switch (frame.type) {
     case 'hello': {
+      if (session.me?.id !== frame.me.id) {
+        subscribed.clear()
+        resetMessages()
+        resetUnread()
+      }
       applyHello(frame.server, frame.me)
       if (frame.server.protocol_version !== PROTOCOL_VERSION) {
         showBanner(
@@ -398,6 +419,18 @@ function handleFrame(frame: ServerFrame): void {
       break
     }
     case 'snapshot': {
+      if (session.workspace?.id !== frame.workspace.id || session.me?.id !== frame.me.id) {
+        subscribed.clear()
+        resetMessages()
+        resetUnread()
+      } else {
+        const visible = new Set(frame.channels.map(channel => channel.id))
+        for (const id of subscribed) {
+          if (visible.has(id)) continue
+          pauseHistory(id)
+          subscribed.delete(id)
+        }
+      }
       applySnapshot(frame.workspace, frame.me)
       applyChannelSnapshot(frame.channels, frame.members)
       // 侧栏的「组织（团队）→ 频道」分组要读团队树；snapshot 是连接建立 /
@@ -408,40 +441,16 @@ function handleFrame(frame: ServerFrame): void {
       void loadPending()
       break
     }
-    case 'history': {
-      setHistory(frame.channel_id, frame.messages, frame.has_more)
+    case 'history':
+    case 'message_created':
+    case 'message_updated':
+    case 'block_delta':
+    case 'message_state_changed':
+    case 'ack':
+    case 'typing':
+    case 'unread_summary':
+      handleMessageFrame(frame, messageContext)
       break
-    }
-    case 'message_created': {
-      upsertMessage(frame.message)
-      // 侧栏的"最近消息时间 / 新消息标记"靠水位推进
-      touchChannel(frame.message.channel_id, frame.message.seq, frame.message.created_at)
-      // 别人发来的消息立刻点亮红点（服务端不会因"新消息"推 unread_summary，
-      // 只在自己的 read 帧 / 订阅 / 连接时推；本地乐观 +1 由下次汇总覆盖）
-      noteIncomingMessage({
-        channelId: frame.message.channel_id,
-        seq: frame.message.seq,
-        fromSelf: frame.message.sender_id === (session.me?.id ?? ''),
-      })
-      // 桌面壳里没有 Web Push（WebView 没有浏览器的推送身份），
-      // 由壳直接调系统通知中心。浏览器形态下 notifyMessage 自己会短路。
-      if (frame.message.sender_id !== (session.me?.id ?? '')) {
-        notifyIncoming(frame.message)
-      }
-      break
-    }
-    case 'message_updated': {
-      upsertMessage(frame.message)
-      break
-    }
-    case 'block_delta': {
-      applyDelta(frame.channel_id, frame.message_id, frame.block_index, frame.delta)
-      break
-    }
-    case 'message_state_changed': {
-      applyState(frame.channel_id, frame.message_id, frame.state)
-      break
-    }
     case 'presence_changed': {
       setPresence(frame.member_id, frame.presence)
       break
@@ -457,17 +466,10 @@ function handleFrame(frame: ServerFrame): void {
         upsertChannel(frame.channel)
         subscribeKnownChannels()
       } else {
+        pauseHistory(frame.channel.id)
         subscribed.delete(frame.channel.id)
         removeChannel(frame.channel.id)
       }
-      break
-    }
-    case 'typing': {
-      noteTyping(frame.channel_id, frame.member_id)
-      break
-    }
-    case 'ack': {
-      applyAck(frame.client_msg_id, frame.message_id)
       break
     }
     case 'member_changed': {
@@ -483,10 +485,6 @@ function handleFrame(frame: ServerFrame): void {
     case 'approval_decided': {
       // 两种帧的数据形状一样（都是完整的 ApprovalView），用同一个 upsert 收敛
       upsertApproval(frame.approval)
-      break
-    }
-    case 'unread_summary': {
-      applyUnreadSummary(frame.counts)
       break
     }
     case 'call_state':
@@ -575,27 +573,12 @@ async function directMessage(id: string): Promise<void> {
 
 // ─────────────────────────── 未读 ───────────────────────────
 
-/** 当前频道已加载消息里最大的 seq（本地消息 seq=0，跳过）。 */
-function latestSeqOf(channelId: string): number {
-  const list = messagesOf(channelId)
-  for (let i = list.length - 1; i >= 0; i -= 1) {
-    const message = list[i]
-    if (message !== undefined && message.seq > 0) return message.seq
-  }
-  return 0
-}
-
-/**
- * 把当前频道标成已读。
- *
- * 用"已渲染出来的最大 seq"而不是 `channel.last_seq`：后者是服务端水位，
- * 可能比本地真正看到的更靠前（例如历史页还没到），用它会把没看过的也标已读。
- */
+/** 只在当前订阅历史补齐后，按已渲染的正式 seq 标记，不使用服务端 last_seq。 */
 function markCurrentRead(): void {
   if (isMobile.value && !mobileChatOpen.value) return
   const channel = currentChannel.value
-  if (channel === null) return
-  const seq = latestSeqOf(channel.id)
+  if (!connected.value || !channel || !subscribed.has(channel.id)) return
+  const seq = readableSeq(channel.id)
   if (seq > 0) markRead(channel.id, seq)
 }
 
@@ -633,7 +616,8 @@ watch(
   () => messageState.revision,
   () => {
     if (atBottom.value) markCurrentRead()
-  }
+  },
+  { flush: 'post' }
 )
 
 // ─────────────────────────── 搜索 ───────────────────────────

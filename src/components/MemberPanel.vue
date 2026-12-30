@@ -29,6 +29,7 @@ import type { AgentCapabilities, Channel, Member } from '../api/types'
 import { agentActivityOf, channelState, membersOfChannel, upsertChannel } from '../stores/channels'
 import { isAdminRole, session } from '../stores/session'
 import { initialsOf } from '../utils/format'
+import AgentTaskHistory from './AgentTaskHistory.vue'
 import MemberManageModal from './MemberManageModal.vue'
 import TeamManageModal from './TeamManageModal.vue'
 
@@ -370,6 +371,7 @@ async function submitPassword(): Promise<void> {
             + 添加
           </button>
         </h3>
+        <AgentTaskHistory v-if="channel" :channel-id="channel.id" />
         <div v-if="agents.length > 0" class="agent-list">
           <article
             v-for="agent in agents"

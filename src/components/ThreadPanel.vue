@@ -23,11 +23,16 @@ import {
   useToast,
 } from '@echolab-auto/ui-frame'
 import { errorMessage, listReplies } from '../api/http'
-import type { Message } from '../api/types'
+import type { Block, Message } from '../api/types'
 import { realtime } from '../api/ws'
-import { memberById } from '../stores/channels'
+import { encryptBlocks } from '../stores/e2ee'
+import { channelState, memberById } from '../stores/channels'
 import {
-  addLocalMessage,
+  currentOutbox,
+  stageLocal,
+  deliveryOf,
+  upsertMessage,
+  markSendFailed,
   hasVisibleContent,
   messagesOf,
   newClientMsgId,
@@ -56,6 +61,11 @@ const open = computed({
 })
 
 const replies = ref<Message[]>([])
+const displayedReplies = computed(() => [
+  ...replies.value,
+  ...messagesOf(props.channelId).filter(m => m.seq === 0 && m.reply_to === props.rootMessageId &&
+    !replies.value.some(reply => reply.id === m.id)),
+])
 const loading = ref(false)
 const draft = ref('')
 const sending = ref(false)
@@ -82,9 +92,16 @@ async function load(): Promise<void> {
   const token = ++requestToken
   loading.value = true
   try {
+    const box = currentOutbox()
     const list = await listReplies(rootId)
     // 丢弃过期响应：快速切换线程时，先发的请求可能后返回
-    if (token === requestToken) replies.value = list
+    if (token !== requestToken || box !== currentOutbox() || props.rootMessageId !== rootId) return
+    replies.value = list
+    for (const reply of list) {
+      if (reply.channel_id === props.channelId && reply.reply_to === rootId && reply.seq > 0 &&
+          messagesOf(props.channelId).some(m => m.seq === 0 && m.sender_id === reply.sender_id &&
+            (m.id === reply.id || m.meta?.client_msg_id === reply.meta?.client_msg_id))) upsertMessage(reply)
+    }
   } catch (cause) {
     if (token === requestToken) {
       replies.value = []
@@ -137,29 +154,35 @@ function send(): void {
   const text = draft.value.trim()
   if (rootId === null || me === null || text === '' || sending.value) return
 
-  const clientMsgId = newClientMsgId()
-  addLocalMessage({
-    channelId: props.channelId,
-    senderId: me.id,
-    text,
-    clientMsgId,
-    replyTo: rootId,
-  })
-  const sent = realtime.send({
-    type: 'send',
-    channel_id: props.channelId,
-    text,
-    blocks: [{ type: 'text', text }],
-    reply_to: rootId,
-    client_msg_id: clientMsgId,
-  })
-  if (!sent) {
-    toast.addToast({ message: '实时连接未建立，回复没有发出去', type: 'error' })
-    return
+  const channel = channelState.channels.find(c => c.id === props.channelId)
+  const box = currentOutbox()
+  if (!channel || !box || channel.workspace_id !== box.workspace) return
+  sending.value = true
+  void submit().catch(cause => toast.addToast({ message: errorMessage(cause), type: 'error' }))
+    .finally(() => { sending.value = false })
+
+  async function submit() {
+    if (!channel || !me || !box) return
+    const clientMsgId = newClientMsgId()
+    const plain: Block[] = [{ type: 'text', text }]
+    const blocks = channel.encrypted ? await encryptBlocks(channel, me.id, plain) : plain
+    const ready = await stageLocal({
+      channelId: channel.id, senderId: me.id, text: '', blocks, clientMsgId, replyTo: rootId,
+    }, channel.encrypted, box)
+    if (!ready || box !== currentOutbox()) return
+    const sent = realtime.send({
+      type: 'send', channel_id: channel.id, blocks,
+      text: channel.encrypted ? undefined : text,
+      reply_to: rootId, client_msg_id: clientMsgId,
+    })
+    if (!sent) {
+      markSendFailed(clientMsgId, channel.id, me.id)
+      toast.addToast({ message: '实时连接未建立，回复没有发出去', type: 'error' })
+      return
+    }
+    if (props.rootMessageId === rootId && draft.value.trim() === text) draft.value = ''
+    scrollToLatest()
   }
-  draft.value = ''
-  // 乐观：先把自己这条放到列表末尾，服务端广播回来后会由 load() 校正
-  scrollToLatest()
 }
 
 function senderNameOf(message: Message): string {
@@ -199,12 +222,12 @@ function senderNameOf(message: Message): string {
         </div>
 
         <NeumorphismEmpty
-          v-else-if="replies.length === 0"
+          v-else-if="displayedReplies.length === 0"
           description="还没有回复。在下面写第一条。"
           :size="64"
         />
 
-        <article v-for="reply in replies" :key="reply.id" class="reply">
+        <article v-for="reply in displayedReplies" :key="reply.id" class="reply">
           <header class="reply__head">
             <NeumorphismAvatar
               :initials="initialsOf(senderNameOf(reply))"
@@ -215,6 +238,9 @@ function senderNameOf(message: Message): string {
             <time class="reply__time" :title="formatFullTime(reply.created_at)">
               {{ formatClock(reply.created_at) }}
             </time>
+            <span v-if="deliveryOf(reply) === 'review'">待核对 · 不会自动重发</span>
+            <span v-else-if="deliveryOf(reply) === 'failed'">发送失败</span>
+            <span v-else-if="deliveryOf(reply) === 'sending'">发送中…</span>
             <span v-if="reply.edited_at" class="reply__edited">（已编辑）</span>
           </header>
           <div v-if="reply.state === 'deleted'" class="reply__deleted">此消息已撤回</div>

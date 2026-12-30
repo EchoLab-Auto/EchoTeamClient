@@ -13,8 +13,11 @@
 import { reactive } from 'vue'
 import * as http from '../api/http'
 import type { Member, Role, ServerInfo, Workspace } from '../api/types'
-import { applySnapshot as applyChannelSnapshot, resetChannels } from './channels'
-import { resetMessages } from './messages'
+import { applySnapshot as applyChannelSnapshot, channelState, isChannelVisible, resetChannels } from './channels'
+import { currentOutbox, resetMessages, restoreOutbox } from './messages'
+import { createOutbox } from './outbox'
+import { apiBase } from '../api/base'
+import { isMessage } from '../api/types'
 import { resetTeams } from './teams'
 
 export type SessionStatus = 'anonymous' | 'restoring' | 'authenticating' | 'authenticated'
@@ -50,27 +53,45 @@ export const session = reactive<SessionState>({
   error: null,
 })
 
+function bindOutbox(workspace: Workspace, me: Member): void {
+  const server = apiBase() || location.origin
+  const current = currentOutbox()
+  if (current?.user === me.id && current.workspace === workspace.id && current.server === server) return
+  const box = createOutbox(server, me.id, workspace.id)
+  // WS snapshot 在同一调用栈稍后替换频道表，读回时以最新权限为准。
+  void restoreOutbox(box, id => channelState.channels.find(c =>
+    c.id === id && c.workspace_id === workspace.id && isChannelVisible(c, me.id))?.encrypted, isMessage)
+}
+
+let generation = 0
+
 /** 拉取引导数据（工作区 + 频道 + 成员 + server）。登录与刷新恢复共用。 */
 async function loadBootstrap(): Promise<void> {
+  const epoch = generation
   const data = await http.bootstrap()
+  if (epoch !== generation) throw new Error('会话已结束')
   session.me = data.me
   session.workspace = data.workspace
   session.server = data.server
   // 频道/成员进入 channels store；消息由 WS 的 history 帧补
   applyChannelSnapshot(data.channels, data.members)
+  bindOutbox(data.workspace, data.me)
 }
 
 export async function login(username: string, password: string): Promise<void> {
+  const epoch = ++generation
   session.status = 'authenticating'
   session.error = null
   try {
     const result = await http.login(username, password)
+    if (epoch !== generation) throw new Error('会话已结束')
     http.setToken(result.token)
     session.me = result.me
     session.expiresAt = result.expires_at
     await loadBootstrap()
-    session.status = 'authenticated'
+    if (epoch === generation) session.status = 'authenticated'
   } catch (error) {
+    if (epoch !== generation) throw error
     session.status = 'anonymous'
     session.error = http.errorMessage(error)
     throw error
@@ -87,12 +108,13 @@ export async function login(username: string, password: string): Promise<void> {
  * 而不是 `restore()` 吞掉异常后留下的那句笼统文案。
  */
 export async function enter(): Promise<void> {
+  const epoch = ++generation
   session.error = null
   try {
     await loadBootstrap()
-    session.status = 'authenticated'
+    if (epoch === generation) session.status = 'authenticated'
   } catch (error) {
-    logout()
+    if (epoch === generation) logout()
     throw error
   }
 }
@@ -106,17 +128,21 @@ export async function restore(): Promise<void> {
     session.status = 'anonymous'
     return
   }
+  const epoch = ++generation
   session.status = 'restoring'
   session.error = null
   try {
     await loadBootstrap()
-    session.status = 'authenticated'
+    if (epoch === generation) session.status = 'authenticated'
   } catch {
-    logout()
+    if (epoch === generation) logout()
   }
 }
 
 export function logout(): void {
+  generation++
+  const box = currentOutbox()
+  if (box) void box.clear().catch(() => console.warn('本机待确认发件箱清理失败'))
   http.setToken(null)
   session.status = 'anonymous'
   session.me = null
@@ -139,6 +165,7 @@ export function applyHello(server: ServerInfo, me: Member): void {
 export function applySnapshot(workspace: Workspace, me: Member): void {
   session.workspace = workspace
   session.me = me
+  if (session.status === 'authenticated') bindOutbox(workspace, me)
 }
 
 // 401（token 过期/被吊销）统一登出：HTTP 层只负责通知，业务语义在 store 里。

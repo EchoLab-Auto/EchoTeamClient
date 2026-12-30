@@ -28,7 +28,12 @@ import { currentChannel, membersOfChannel, channelState } from '../stores/channe
 import { composerDraftState, takeStagedAttachments } from '../stores/composerDraft'
 import { e2eeAvailable, encryptBlocks } from '../stores/e2ee'
 import {
-  addLocalMessage,
+  currentOutbox,
+  stageLocal,
+  deliveryOf,
+  messagePlainText,
+  messagesOf,
+  messageState,
   clearReplyTo,
   lastStreamingMessage,
   markSendFailed,
@@ -65,6 +70,8 @@ function syncMobile(event: MediaQueryListEvent): void {
 }
 
 const input = ref('')
+const review = computed(() => messagesOf(channelState.currentChannelId).filter(m => deliveryOf(m) === 'review'))
+let staging = false
 const rootRef = ref<HTMLElement | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const activeIndex = ref(0)
@@ -415,58 +422,73 @@ async function handleSend(text: string): Promise<void> {
   if (body !== '') blocks.push({ type: 'text', text: body })
   blocks.push(...attachments)
 
-  const replyTarget = messageUi.replyTo?.messageId ?? null
-  const clientMsgId = newClientMsgId()
-
-  // 加密频道：正文必须换成密文块再发，否则服务端会直接 400
-  // （它拒绝在加密频道里出现明文——这是防"以为加密了其实没加"的硬约束）
-  let outgoingBlocks = blocks
-  let outgoingText: string | undefined = body === '' ? undefined : body
-  if (channel.encrypted) {
-    if (!e2eeAvailable()) {
-      emit('error', '当前环境不支持端到端加密（需要 HTTPS 或 localhost）')
+  if (staging) return
+  staging = true
+  try {
+    const box = currentOutbox()
+    if (!box || box.workspace !== channel.workspace_id) {
+      emit('error', '会话正在切换，请稍后再试')
       return
     }
-    try {
-      outgoingBlocks = await encryptBlocks(channel, me.id, blocks)
-      // 明文绝不能再带 text 字段
-      outgoingText = undefined
-    } catch (cause) {
-      emit('error', cause instanceof Error ? cause.message : '加密失败，消息未发送')
-      return
+    const originalInput = input.value
+    const originalAttachments = [...pending.value]
+    const replyTarget = messageUi.replyTo?.messageId ?? null
+    const clientMsgId = newClientMsgId()
+
+    // 加密频道：正文必须换成密文块再发，否则服务端会直接 400
+    // （它拒绝在加密频道里出现明文——这是防"以为加密了其实没加"的硬约束）
+    let outgoingBlocks = blocks
+    let outgoingText: string | undefined = body === '' ? undefined : body
+    if (channel.encrypted) {
+      if (!e2eeAvailable()) {
+        emit('error', '当前环境不支持端到端加密（需要 HTTPS 或 localhost）')
+        return
+      }
+      try {
+        outgoingBlocks = await encryptBlocks(channel, me.id, blocks)
+        // 明文绝不能再带 text 字段
+        outgoingText = undefined
+      } catch (cause) {
+        emit('error', cause instanceof Error ? cause.message : '加密失败，消息未发送')
+        return
+      }
     }
+
+    // 乐观插入用**加密后**的块：本地显示必须与服务端收到的完全一致，
+    // 否则"自己发的是明文、刷新后变密文"会让人以为消息坏了。
+    const ready = await stageLocal({
+      channelId: channel.id,
+      senderId: me.id,
+      text: channel.encrypted ? '' : body,
+      blocks: outgoingBlocks,
+      clientMsgId,
+      replyTo: replyTarget,
+    }, channel.encrypted, box)
+    if (!ready || currentOutbox() !== box) return
+
+    const sent = realtime.send({
+      type: 'send',
+      channel_id: channel.id,
+      // 有块就以块为准（服务端 blocks_from_input 也是这个优先级）；只发纯文本时省掉空 blocks
+      blocks: outgoingBlocks,
+      text: outgoingText,
+      reply_to: replyTarget,
+      client_msg_id: clientMsgId,
+    })
+    if (!sent) {
+      markSendFailed(clientMsgId, channel.id, me.id)
+      emit('error', '实时连接未建立，这条消息没有发出去')
+    }
+
+    if (currentChannel.value?.id !== channel.id) return
+    if (input.value === originalInput) input.value = ''
+    dismissed.value = true
+    for (const item of originalAttachments) releasePreview(item)
+    pending.value = pending.value.filter(item => !originalAttachments.includes(item))
+    if (messageUi.replyTo?.messageId === replyTarget) clearReplyTo()
+  } finally {
+    staging = false
   }
-
-  // 乐观插入用**加密后**的块：本地显示必须与服务端收到的完全一致，
-  // 否则"自己发的是明文、刷新后变密文"会让人以为消息坏了。
-  addLocalMessage({
-    channelId: channel.id,
-    senderId: me.id,
-    text: channel.encrypted ? '' : body,
-    blocks: outgoingBlocks,
-    clientMsgId,
-    replyTo: replyTarget,
-  })
-
-  const sent = realtime.send({
-    type: 'send',
-    channel_id: channel.id,
-    // 有块就以块为准（服务端 blocks_from_input 也是这个优先级）；只发纯文本时省掉空 blocks
-    blocks: outgoingBlocks,
-    text: outgoingText,
-    reply_to: replyTarget,
-    client_msg_id: clientMsgId,
-  })
-  if (!sent) {
-    markSendFailed(clientMsgId)
-    emit('error', '实时连接未建立，这条消息没有发出去')
-  }
-
-  input.value = ''
-  dismissed.value = true
-  for (const item of pending.value) releasePreview(item)
-  pending.value = []
-  clearReplyTo()
 }
 
 /** 停止：只取消当前频道最后一条还在流式生成的消息。 */
@@ -656,6 +678,13 @@ function toggleVoice(): void {
     （见样式层 ≥769px 的块）。手机端仍是贴底输入条。
   -->
   <div class="composer-card">
+    <div v-if="messageState.storageFailed" role="alert">本地发件箱不可用，重启后可能无法核对发送状态。</div>
+    <details v-if="review.length" class="outbox-review">
+      <summary>待核对 {{ review.length }} 条 · 未收到发送确认，不会自动重发</summary>
+      <div v-for="m in review" :key="m.id">
+        {{ new Date(m.created_at).toLocaleString() }} · {{ messagePlainText(m).slice(0, 80) || '附件或加密消息' }}
+      </div>
+    </details>
     <div ref="rootRef" class="composer-bar" @paste="handlePaste">
       <MentionSuggest
         v-if="mentionVisible"
@@ -824,6 +853,13 @@ function toggleVoice(): void {
 // 透出主栏那口凹陷井（见 AppShell .shell__main），与消息区相连。
 // 外边距：左右与消息列同一条竖线（12px）；上沿 8px 挨着消息流的井底、
 // 下沿 12px 与消息列的内边距同档。
+.outbox-review {
+  max-height: 7em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+
 .composer-card {
   flex: none;
   margin: var(--et-gap-inline) var(--et-pad-panel) var(--et-pad-panel);
