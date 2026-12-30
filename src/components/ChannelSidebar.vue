@@ -28,7 +28,6 @@ import { useTheme } from '@echolab-auto/ui-frame/composables/useTheme'
 import { createTeam, errorMessage } from '../api/http'
 import type { Channel } from '../api/types'
 import ChannelSettingsModal from './ChannelSettingsModal.vue'
-import DocSpaceModal from './DocSpaceModal.vue'
 import TeamManageModal from './TeamManageModal.vue'
 import {
   channelTitle,
@@ -72,11 +71,7 @@ const settingsTarget = ref<Channel | null>(null)
 
 /** 组织管理弹窗（组织名 / 描述、子组织树、负责人、成员、用户组、频道） */
 const showOrgSettings = ref(false)
-/**
- * 文档空间弹窗：侧栏「文档」入口点开的——默认是**当前组织**（`orgTeam`）的文档。
- * 组织管理里选中的子组织也能打开它（那一份挂在 TeamManageModal 内）。
- */
-const showDocs = ref(false)
+const props = defineProps<{ docsActive: boolean; leaveDocs: () => boolean }>()
 /**
  * 从「＋ 新建」菜单直接进某个新建表单（'new-team' / 'new-group'）：作为
  * `initial-action` 传给 TeamManageModal，弹窗关掉时清回 null（消费一次即止）。
@@ -84,6 +79,7 @@ const showDocs = ref(false)
 const orgSettingsRequest = ref<'new-team' | 'new-group' | null>(null)
 
 function openOrgManage(action: 'new-team' | 'new-group' | null = null): void {
+  if (!props.leaveDocs()) return
   orgSettingsRequest.value = action
   showOrgSettings.value = true
   newMenuOpen.value = false
@@ -97,6 +93,7 @@ function onOrgChannelOpen(channel: Channel): void {
 }
 
 const emit = defineEmits<{
+  (e: 'open-docs'): void
   (e: 'new-channel', kind?: 'dm' | 'public', teamId?: string): void
   /** 新建 / 打开了频道：交给 AppShell 统一接管（并入列表 / 订阅 / 切过去） */
   (e: 'channel-created', channel: Channel): void
@@ -163,6 +160,7 @@ function newChannelFromMenu(): void {
 
 /** 选中一个组织：切过去（`currentOrgId` 决定侧栏那棵树画谁），收起下拉。 */
 function pickOrg(teamId: string): void {
+  if (teamId !== orgTeam.value?.id && !props.leaveDocs()) return
   setCurrentOrg(teamId)
   orgMenuOpen.value = false
 }
@@ -223,7 +221,7 @@ async function createOrg(): Promise<void> {
     // 组织 = 顶层团队（parent_id 为 null）
     const created = await createTeam({ name, parent_id: null })
     await loadTeams()
-    setCurrentOrg(created.id)
+    if (props.leaveDocs()) setCurrentOrg(created.id)
     newOrgOpen.value = false
     toast.addToast({ message: `已创建组织「${created.name}」`, type: 'success' })
   } catch (cause) {
@@ -234,7 +232,7 @@ async function createOrg(): Promise<void> {
 }
 
 function selectChannel(channel: Channel): void {
-  setCurrentChannel(channel.id)
+  if (props.leaveDocs()) setCurrentChannel(channel.id)
 }
 
 /**
@@ -433,7 +431,7 @@ function channelHint(channel: Channel): string {
             v-else
             type="button"
             class="channel"
-            :class="{ 'channel--active': row.channel.id === channelState.currentChannelId }"
+            :class="{ 'channel--active': !docsActive && row.channel.id === channelState.currentChannelId }"
             :style="{ '--depth': row.depth }"
             :title="channelHint(row.channel)"
             @click="selectChannel(row.channel)"
@@ -442,7 +440,7 @@ function channelHint(channel: Channel): string {
               :name="channelIcon(row.channel)"
               size="sm"
               class="channel__icon"
-              :tone="row.channel.id === channelState.currentChannelId ? 'accent' : 'muted'"
+              :tone="!docsActive && row.channel.id === channelState.currentChannelId ? 'accent' : 'muted'"
             />
             <span class="channel__name">{{ channelTitle(row.channel, me?.id ?? '') }}</span>
             <span v-if="row.channel.last_seq === 0" class="channel__badge">新</span>
@@ -479,7 +477,7 @@ function channelHint(channel: Channel): string {
           :key="channel.id"
           type="button"
           class="channel"
-          :class="{ 'channel--active': channel.id === channelState.currentChannelId }"
+          :class="{ 'channel--active': !docsActive && channel.id === channelState.currentChannelId }"
           :title="channelHint(channel)"
           @click="selectChannel(channel)"
         >
@@ -487,7 +485,7 @@ function channelHint(channel: Channel): string {
             name="users"
             size="sm"
             class="channel__icon"
-            :tone="channel.id === channelState.currentChannelId ? 'accent' : 'muted'"
+            :tone="!docsActive && channel.id === channelState.currentChannelId ? 'accent' : 'muted'"
           />
           <span class="channel__name">{{ channelTitle(channel, me?.id ?? '') }}</span>
           <span v-if="unreadLabel(channel)" class="channel__unread" :aria-label="`${unreadLabel(channel)} 条未读`">
@@ -503,12 +501,13 @@ function channelHint(channel: Channel): string {
     <button
       type="button"
       class="sidebar__org-settings sidebar__docs"
-      aria-label="文档"
-      title="文档：当前组织的文档空间"
-      @click="showDocs = true"
+      aria-label="文档中心"
+      title="文档中心"
+      :aria-current="docsActive ? 'page' : undefined"
+      @click="emit('open-docs')"
     >
       <NeumorphismIcon name="file-text" size="xs" />
-      <span class="sidebar__org-settings-label">文档</span>
+      <span class="sidebar__org-settings-label">文档中心</span>
     </button>
 
     <!-- 组织管理：侧栏最下方的常驻入口。点开就是「组织管理」那套页面
@@ -602,12 +601,6 @@ function channelHint(channel: Channel): string {
       @update:model-value="value => { if (!value) orgSettingsRequest = null }"
       @channel-created="emit('channel-created', $event)"
       @channel-open="onOrgChannelOpen"
-    />
-    <!-- 文档：当前组织（顶层团队）的文档空间。子组织的那份从组织管理里点进去 -->
-    <DocSpaceModal
-      v-model="showDocs"
-      :team-id="orgTeam?.id ?? null"
-      :team-name="orgTeam?.name ?? orgName"
     />
   </aside>
 </template>
@@ -1048,6 +1041,12 @@ function channelHint(channel: Channel): string {
 }
 
 /* 「文档」入口：就在「组织管理」上面，同款行样式；多给一条分隔线让它与频道列表分开 */
+.sidebar__docs[aria-current="page"] {
+  color: var(--nm-accent);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  font-weight: 600;
+}
+
 .sidebar__docs {
   margin-bottom: calc(var(--et-gap-block) * -1);
 }

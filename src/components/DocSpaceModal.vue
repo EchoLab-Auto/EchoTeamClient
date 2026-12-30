@@ -4,7 +4,7 @@
  *
  * ## 是什么
  *
- * 左侧列表 + 右侧编辑器的弹窗（窄屏上是单列：列表 → 文档）。每篇文档 = 标题 +
+ * 主区页面或弹窗共用列表 → 编辑视图。每篇文档 = 标题 +
  * Markdown 正文，存服务端 `team_docs` 表（`/api/teams/{id}/docs`、`/api/docs/{id}`）。
  *
  * ## 权限（与服务端一致）
@@ -44,18 +44,14 @@ import { renderMarkdown } from '../utils/markdown'
 
 const props = defineProps<{
   modelValue: boolean
+  /** 侧栏入口直接占用主区，其他入口默认仍为弹窗。 */
+  inline?: boolean
   /** 文档空间属于哪个团队（组织 / 子组织） */
   teamId: string | null
   /** 显示用的团队名（标题 / 面包屑） */
   teamName?: string
 }>()
 const emit = defineEmits<{ (e: 'update:modelValue', value: boolean): void }>()
-
-const open = computed({
-  get: () => props.modelValue,
-  set: (value: boolean) => emit('update:modelValue', value),
-})
-
 const toast = useToast({ maxCount: 3 })
 const me = computed(() => session.me)
 /** 访客只读（服务端 `Capability::EditDocs`）；普通成员都能建 / 改 */
@@ -148,7 +144,19 @@ function startNew(): void {
   confirmDelete.value = false
 }
 
+function canLeave(): boolean {
+  return !dirty.value || window.confirm('文档有未保存的改动，确定放弃吗？')
+}
+
+defineExpose({ canLeave })
+
+function setOpen(value: boolean): void {
+  if (!value && !canLeave()) return
+  emit('update:modelValue', value)
+}
+
 function backToList(): void {
+  if (!canLeave()) return
   editing.value = null
   preview.value = false
   confirmDelete.value = false
@@ -208,8 +216,8 @@ async function doDelete(): Promise<void> {
 // ─────────────────────────── 开关 / 快捷键 ───────────────────────────
 
 watch(
-  () => props.modelValue,
-  isOpen => {
+  [() => props.modelValue, () => props.teamId],
+  ([isOpen]) => {
     if (!isOpen) return
     editing.value = null
     preview.value = false
@@ -218,17 +226,7 @@ watch(
     confirmDelete.value = false
     void loadDocs()
   },
-)
-
-/** 打开期间换了团队（组织管理里切节点）：回到列表、重新拉 */
-watch(
-  () => props.teamId,
-  () => {
-    if (!props.modelValue) return
-    editing.value = null
-    preview.value = false
-    void loadDocs()
-  },
+  { immediate: true },
 )
 
 function onKeydown(event: KeyboardEvent): void {
@@ -244,8 +242,25 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 </script>
 
 <template>
-  <NeumorphismModal v-model="open" :title="`文档空间 · ${title}`" :size="820" :footer="false">
+  <component
+    :is="inline ? 'section' : NeumorphismModal"
+    v-if="!inline || modelValue"
+    v-bind="inline ? { class: 'doc-page' } : {
+      modelValue,
+      'onUpdate:modelValue': setOpen,
+      title: `文档空间 · ${title}`,
+      size: 820,
+      footer: false,
+    }"
+  >
     <div class="doc-space">
+      <header v-if="inline" class="doc-space__head">
+        <h2 class="doc-page__title">文档中心</h2>
+        <NeumorphismButton variant="ghost" :size="34" @click="setOpen(false)">
+          <NeumorphismIcon name="arrow-left" size="xs" />
+          返回聊天
+        </NeumorphismButton>
+      </header>
       <!-- ═══════════ 列表视图 ═══════════ -->
       <template v-if="editing === null">
         <div class="doc-space__head">
@@ -361,7 +376,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         <NeumorphismTextarea
           v-if="!preview"
           v-model="editing.body"
-          :size="380"
+          class="doc-space__body"
+          :size="inline ? 36 : 380"
           placeholder="用 Markdown 写文档……（# 标题、**粗体**、`代码`、- 列表、> 引用）"
           aria-label="文档正文"
           :disabled="!canEdit || saving"
@@ -384,7 +400,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         </p>
       </template>
     </div>
-  </NeumorphismModal>
+  </component>
 </template>
 
 <style scoped lang="scss">
@@ -394,7 +410,54 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   gap: var(--et-gap-block);
   min-height: 320px;
 }
+.doc-page {
+  box-sizing: border-box;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  padding: var(--et-gap-block);
+  overflow: auto;
 
+  .doc-space {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .doc-space > * {
+    flex-shrink: 0;
+  }
+
+  .doc-space__list,
+  .doc-space__preview,
+  .doc-space__body {
+    flex: 1 1 0;
+    min-height: 10rem;
+    max-height: none;
+  }
+
+  .doc-space__body,
+  .doc-space__body :deep(.nm-textarea) {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .doc-space__body :deep(.nm-textarea),
+  .doc-space__body :deep(textarea) {
+    flex: 1;
+    min-height: 0;
+    resize: none;
+  }
+}
+
+.doc-page__title {
+  margin: 0;
+  flex: 1;
+  font-size: var(--nm-font-lg);
+  color: var(--nm-text-primary);
+}
 .doc-space__head {
   display: flex;
   align-items: center;

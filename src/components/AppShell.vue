@@ -88,6 +88,8 @@ import * as channelsStore from '../stores/channels'
 import * as unreadStore from '../stores/unread'
 import { markRead, resetUnread } from '../stores/unread'
 import { notifyMessage } from '../stores/desktop-notify'
+import DocSpaceModal from './DocSpaceModal.vue'
+import { orgTeam } from '../stores/teams'
 import ChannelSidebar from './ChannelSidebar.vue'
 import ChannelSettingsModal from './ChannelSettingsModal.vue'
 import ComposerBar from './ComposerBar.vue'
@@ -126,7 +128,28 @@ const initialKind = ref<ChannelKind>('public')
  * （桌面组织管理 / 手机子组织详情）；普通入口传空串 = 不归属。
  */
 const initialTeamId = ref('')
+const docsOpen = ref(false)
+const docsPage = ref<InstanceType<typeof DocSpaceModal> | null>(null)
+
+function openDocs(): void {
+  closeSearch()
+  closeThread()
+  docsOpen.value = true
+}
+
+function leaveDocs(): boolean {
+  if (docsOpen.value && docsPage.value?.canLeave() === false) return false
+  docsOpen.value = false
+  return true
+}
+
+watch(() => session.workspace?.id, () => { docsOpen.value = false })
+watch(docsOpen, open => {
+  if (!open && atBottom.value) void nextTick(markCurrentRead)
+})
+
 function startConversation(kind: ChannelKind = 'public', teamId = ''): void {
+  if (!leaveDocs()) return
   initialKind.value = kind
   initialTeamId.value = teamId
   showNewChannel.value = true
@@ -575,6 +598,7 @@ async function directMessage(id: string): Promise<void> {
 
 /** 只在当前订阅历史补齐后，按已渲染的正式 seq 标记，不使用服务端 last_seq。 */
 function markCurrentRead(): void {
+  if (docsOpen.value) return
   if (isMobile.value && !mobileChatOpen.value) return
   const channel = currentChannel.value
   if (!connected.value || !channel || !subscribed.has(channel.id)) return
@@ -694,6 +718,7 @@ watch(
 )
 
 function openSearch(): void {
+  if (!leaveDocs()) return
   showSearch.value = true
 }
 
@@ -1010,8 +1035,8 @@ onBeforeUnmount(() => {
         <span class="shell__brand-sub">Agent 是一等成员</span>
       </div>
       <div class="shell__channel">
-        <span class="shell__channel-name">{{ title }}</span>
-        <span v-if="currentChannel?.topic" class="shell__channel-topic">
+        <span class="shell__channel-name">{{ docsOpen ? '文档中心' : title }}</span>
+        <span v-if="!docsOpen && currentChannel?.topic" class="shell__channel-topic">
           {{ currentChannel.topic }}
         </span>
       </div>
@@ -1039,7 +1064,7 @@ onBeforeUnmount(() => {
         onPermissionRequest 授权回调，那是另一件事。
       -->
       <NeumorphismButton
-        v-if="currentChannel && callState.current === null"
+        v-if="!docsOpen && currentChannel && callState.current === null"
         class="shell__call"
         variant="ghost"
         shape="square"
@@ -1051,7 +1076,7 @@ onBeforeUnmount(() => {
         语音
       </NeumorphismButton>
       <NeumorphismButton
-        v-if="currentChannel && callState.current === null"
+        v-if="!docsOpen && currentChannel && callState.current === null"
         class="shell__call"
         variant="ghost"
         shape="square"
@@ -1112,6 +1137,9 @@ onBeforeUnmount(() => {
     >
       <!-- 桌面三栏：整组只在非移动端渲染。移动端它们由 MobileShell 与聊天页替代。 -->
       <ChannelSidebar
+        :docs-active="docsOpen"
+        :leave-docs="leaveDocs"
+        @open-docs="openDocs"
         v-if="!isMobile"
         @new-channel="startConversation"
         @channel-created="handleChannelCreated"
@@ -1124,7 +1152,7 @@ onBeforeUnmount(() => {
         与下面的 <main> 是**互斥**的两页，用 v-if 切换而不是叠加。
       -->
       <MobileShell
-        v-if="isMobile && !mobileChatOpen"
+        v-if="!docsOpen && isMobile && !mobileChatOpen"
         :tab="mobileTab"
         @update:tab="mobileTab = $event"
         @open-channel="openMobileChannel"
@@ -1139,8 +1167,18 @@ onBeforeUnmount(() => {
         的滚动位置、已加载历史、输入框草稿都还在原地。v-if 会把这些全部丢弃，
         用户回来看到的是"跳回最新一条"（甚至要重新拉历史）。
       -->
+      <main v-if="docsOpen" class="shell__docs" aria-label="文档中心">
+        <DocSpaceModal
+          :key="orgTeam?.id"
+          ref="docsPage"
+          v-model="docsOpen"
+          inline
+          :team-id="orgTeam?.id ?? null"
+          :team-name="orgTeam?.name ?? session.workspace?.name"
+        />
+      </main>
       <main
-        v-show="!isMobile || mobileChatOpen"
+        v-show="!docsOpen && (!isMobile || mobileChatOpen)"
         ref="mainRef"
         class="shell__main"
         :class="{ 'shell__main--mobile': isMobile }"
@@ -1276,7 +1314,7 @@ onBeforeUnmount(() => {
       <MemberPanel
         @direct-message="directMessage"
         @collapse="setMemberPanelCollapsed(true)"
-        v-else-if="!isMobile"
+        v-else-if="!isMobile && !docsOpen"
         class="member-panel"
         :class="{ 'is-open': membersOpen }"
         :channel="currentChannel"
@@ -1479,6 +1517,15 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: var(--et-gap-block);
   padding: var(--et-pad-panel) var(--et-pad-panel) 0 0;
+}
+
+.shell__docs {
+  grid-column: 2 / -1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  @media (max-width: 768px) { grid-column: 1 / -1; flex: 1; }
 }
 
 .shell__body {
